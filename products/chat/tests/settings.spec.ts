@@ -1,16 +1,7 @@
-/**
- * chat — Settings page (CH-059..CH-065).
- *
- * Drives the real `/#/settings` page behind a wallet UCAN login. This
- * customized NextChat build surfaces a slim settings page (account/appearance/
- * language/danger). Access-code + custom-model config (CH-062) and the
- * inject-system-prompt / input-template controls (CH-063) are NOT on this
- * page in this build — they live on the Router page / per-session model-config
- * panel respectively — so those two skip with a precise reason.
- */
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, type ChatWallet } from '../fixtures';
 import { loginWithWallet } from '../helpers/chat-auth';
+import { liveTest } from '../helpers/live-conversation';
 import { readPersistedState } from '../helpers/storage';
 
 async function openSettings(wallet: ChatWallet) {
@@ -71,14 +62,32 @@ test(localizedTitle("【设置(Settings) / UI】 CH-062 配置访问码/自定�
   );
 });
 
-// CH-063 — inject system prompts + input pre-processing template.
-test(localizedTitle("【设置(Settings) / UI】 CH-063 注入系统级提示与用户输入预处理模板", "CH-063 inject system prompt + input template"), async ({ chatWallet }) => {
-  const page = await openSettings(chatWallet);
-  const inject = page.getByText('Inject System Prompts', { exact: true });
-  test.skip(
-    (await inject.count()) === 0,
-    'Inject-System-Prompts / Input-Template live in the per-session model-config panel, not the settings page; require an active model session to reach',
-  );
+liveTest.use({ trace: 'off', screenshot: 'off', video: 'off' });
+
+liveTest(localizedTitle("【设置(Settings) / UI】 CH-063 注入系统级提示与用户输入预处理模板", "CH-063 inject system prompt + input template"), async ({ chatWallet, liveConversation }) => {
+  const { page } = chatWallet;
+  await liveConversation.start('Reply with exactly the word green.');
+  await expect(liveConversation.reply(/^green[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+  await page.locator('[class*="chat-input-action"].clickable').filter({ hasText: /^Settings$/ }).click();
+  const dialog = page.locator('.modal-mask');
+  await dialog.getByRole('checkbox', { name: 'Inject System Prompts' }).check();
+  await dialog.getByRole('textbox', { name: 'Input Template' }).fill('Session template: {{input}}');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  const prompt = 'Reply with exactly the word amber.';
+  const input = page.locator('#chat-input');
+  await input.fill(prompt);
+  const [sent] = await Promise.all([
+    page.waitForRequest(req => req.method() === 'POST' && /\/(?:chat\/completions|responses)$/.test(new URL(req.url()).pathname)),
+    liveConversation.send(() => input.press('Enter')),
+  ]);
+  const payload = sent.postDataJSON();
+  const messages = payload.messages ?? payload.input;
+  const system = payload.instructions ?? messages.find((m: { role: string }) => ['system', 'developer'].includes(m.role))?.content;
+  expect(JSON.stringify(system)).toContain('Knowledge cutoff:');
+  expect(JSON.stringify(messages.filter((m: { role: string }) => m.role === 'user').at(-1))).toContain('Session template: ' + prompt);
+  await expect(liveConversation.reply(/^amber[.!]?$/i)).toBeVisible({ timeout: 45_000 });
 });
 
 // CH-064 — reset all settings restores defaults.

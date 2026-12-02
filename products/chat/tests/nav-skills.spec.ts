@@ -258,16 +258,17 @@ test(
       return state?.skills ? Object.keys(state.skills).length : 0;
     };
     const before = await skillCount();
-    await page.getByText('Create Local Skill', { exact: true }).click();
-    await expect.poll(skillCount).toBe(before + 1);
-
-    const editor = page.locator('.modal-mask');
-    await expect(editor).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(editor).toBeHidden();
-    const customSkill = page.locator('[class*="mask-item"]').filter({
-      has: page.getByRole('button', { name: /Delete|删除/i }),
+    const name = 'Removable skill ' + Date.now();
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByRole('button', { name: /Import/ }).click(),
+    ]);
+    await chooser.setFiles({
+      name: 'skill.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ name, description: 'A launchable local test skill' })),
     });
+    await expect.poll(skillCount).toBe(before + 1);
+    const customSkill = page.locator('[class*="mask-item"]').filter({ has: page.getByText(name, { exact: true }) });
     await customSkill.hover();
     await customSkill.getByRole('button', { name: /Delete|删除/i }).click();
     const confirm = page
@@ -276,5 +277,11 @@ test(
       .getByRole('button', { name: /Confirm|确认/ });
     await confirm.click();
     await expect.poll(skillCount).toBe(before);
+    await expect(customSkill).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator(SIDEBAR).first()).toBeVisible({ timeout: 30_000 });
+    await openRoute(page, '/skills');
+    await expect(page.getByPlaceholder('Search Skills')).toBeVisible({ timeout: 15_000 });
+    await expect(customSkill).toHaveCount(0);
   },
 );

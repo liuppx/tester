@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect } from '../fixtures';
+import { readPersistedState } from '../helpers/storage';
 import { liveTest } from '../helpers/live-conversation';
 
 const LLM_REASON = 'requires a dedicated live conversation scenario with an upstream model';
@@ -249,15 +250,41 @@ liveTest(
     await expect(divider).toContainText(/Clear|清除/);
   },
 );
-test(
+liveTest(
   localizedTitle(
     '【LLM 会话(依赖 key/令牌) / E2E】 CH-042 历史过长自动摘要压缩',
     'CH-042 auto-summary compression of long history',
   ),
-  async () => {
-    test.skip(
-      true,
-      LLM_REASON + ' Additionally needs SUMMARIZE_MODEL and an over-threshold history.',
-    );
+  async ({ chatWallet, liveConversation }) => {
+    const { page } = chatWallet;
+    await liveConversation.start('Reply with exactly the word ready.');
+    await expect(liveConversation.reply(/^ready[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+    await page.locator('[class*="chat-input-action"].clickable').filter({ hasText: /^Settings$/ }).click();
+    const dialog = page.locator('.modal-mask');
+    await dialog.getByRole('checkbox', { name: 'Memory Prompt' }).check();
+    await dialog.getByRole('spinbutton', { name: 'History Compression Threshold' }).fill('500');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    const code = 'Orba-' + randomBytes(3).toString('hex');
+    const input = page.locator('#chat-input');
+    const background = 'The crew reviewed the launch checklist. '.repeat(72);
+    await input.fill(background + ' The mission code is ' + code + '. Remember it. Reply only ACK.');
+    await liveConversation.send(() => input.press('Enter'));
+    await expect(liveConversation.reply(/^ACK[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+    const memory = async () => {
+      const state = await readPersistedState(page, 'chat-next-web-store');
+      const current = state?.sessions?.[state.currentSessionIndex];
+      return current?.lastSummarizeIndex > 0 ? String(current.memoryPrompt) : '';
+    };
+    await expect.poll(memory, { timeout: 60_000 }).toContain(code);
+    const summary = await memory();
+    await input.fill('What is the mission code? Reply only with the code.');
+    const [sent] = await Promise.all([
+      page.waitForRequest(req => req.method() === 'POST' && /\/(?:chat\/completions|responses)$/.test(new URL(req.url()).pathname)),
+      liveConversation.send(() => input.press('Enter')),
+    ]);
+    expect(sent.postData()).toContain(JSON.stringify(summary).slice(1, -1));
+    await expect(liveConversation.reply(new RegExp(code))).toBeVisible({ timeout: 45_000 });
   },
 );
