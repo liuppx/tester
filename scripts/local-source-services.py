@@ -764,6 +764,27 @@ def prepare_orchestrator_identity(node_url: str, work_dir: Path, web_url: str) -
     }
 
 
+def start_social_short_ttl_issuer(repo: Path, runtime: Path, logs: Path, env: dict[str, str], started: list[dict]) -> str:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    command = [
+        "bash", "-ec",
+        'set -a; if [[ -f "$1" ]]; then source "$1"; fi; shift; exec "${JAVA_BIN:-java}" ${JAVA_OPTS:-} "$@"',
+        "social-short-ttl", str(repo / "config/runtime.env"),
+        "-jar", str(repo / "web3-identity/target/web3-identity.jar"),
+        f"--spring.config.additional-location=file:{repo}/config/web3-identity/",
+        "--server.address=127.0.0.1", f"--server.port={port}", "--jwt.accessToken.expireIn=5",
+    ]
+    with (logs / "social-short-ttl.log").open("a", encoding="utf-8") as stream:
+        process = subprocess.Popen(command, cwd=runtime, env=env, stdout=stream,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
+    started.append({"name": "social-short-ttl", "pid": process.pid, "cwd": str(runtime), "command": command})
+    url = f"http://127.0.0.1:{port}"
+    wait_port(url)
+    return url
+
+
 def command_for(name: str, sources: dict[str, Path], ports: dict[str, int], warehouse_s3_master_key: str | None = None) -> tuple[Path, list[str], dict[str, str]] | None:
     repo = lambda project: sources[project]
     if name == "node-api":
@@ -1187,6 +1208,10 @@ def start(args: argparse.Namespace) -> int:
             if name in SOCIAL_BACKEND_SERVICES:
                 for key in ("SOCIAL_BASE_URL", "SOCIAL_SERVER_PORT", "SOCIAL_RTC_PORT", "SOCIAL_IDENTITY_URL"):
                     wait_port(overrides[key])
+                if "social" in projects:
+                    overrides["SOCIAL_SHORT_TTL_IDENTITY_URL"] = start_social_short_ttl_issuer(
+                        cwd, args.runtime, logs, process_env, started,
+                    )
             elif url_key:
                 wait_port(overrides[url_key])
             if name == "project-api":

@@ -44,7 +44,7 @@
       "services": ["postgresql", "redis", "mailpit", "node-api", "chat-web", "router-api", "warehouse-webdav"]
     },
     "social": {
-      "repositories": ["social", "node"],
+      "repositories": ["social", "node", "wallet"],
       "services": ["mysql", "postgresql", "redis", "mailpit", "minio", "node-api", "node-web", "social-platform", "social-server", "social-rtc", "social-identity", "social-web"]
     },
     "project": {
