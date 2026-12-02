@@ -218,7 +218,7 @@ liveTest(
     const modelOptions = await modelSelect
       .locator('option')
       .evaluateAll((options) =>
-        options.map((option) => (option as { value: string }).value).filter(Boolean),
+        options.map((option) => (option as HTMLOptionElement).value).filter(Boolean),
       );
     expect(modelOptions.length).toBeGreaterThan(0);
     const selectedModel = modelOptions[0];

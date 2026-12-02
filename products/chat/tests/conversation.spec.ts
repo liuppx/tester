@@ -225,14 +225,15 @@ liveTest(
     await liveConversation.start('Reply with exactly the word ready.');
     await expect(liveConversation.reply(/^ready[.!]?$/i)).toBeVisible({ timeout: 45_000 });
     const colors = ['red', 'green', 'blue', 'yellow'];
-    const color = colors[randomBytes(1)[0] % colors.length];
+    const color = colors[randomBytes(1).readUInt8(0) % colors.length];
+    if (!color) throw new Error('Missing fixture color');
     const png = await page.evaluate((fill) => {
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 128;
       const ctx = canvas.getContext('2d')!;
       ctx.fillStyle = fill;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL('image/png').split(',')[1];
+      return canvas.toDataURL('image/png').slice('data:image/png;base64,'.length);
     }, color);
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser'),
@@ -244,7 +245,7 @@ liveTest(
     const loopback = await preview.evaluate(el => {
       const background = (el as HTMLElement).style.backgroundImage;
       const match = /^url\(["']?(.*?)["']?\)$/.exec(background);
-      if (!match) throw new Error('Chat did not attach an image URL');
+      if (!match?.[1]) throw new Error('Chat did not attach an image URL');
       return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(match[1], location.href).hostname);
     });
     expect(loopback, 'The remote vision model needs a reachable Warehouse image link; the uploaded image has a loopback URL').toBe(false);
