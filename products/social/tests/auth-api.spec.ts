@@ -113,15 +113,16 @@ test(localizedTitle("【鉴权与会话守卫 / API】 SO-API-011 受保护接�
 test(localizedTitle("【鉴权与会话守卫 / API】 SO-API-012 非法/篡改 accessToken 被拒", "SO-API-012 tampered accessToken is rejected"), async () => {
   skipIfNoPlatform();
   test.skip(!identityURL(), 'SOCIAL_IDENTITY_URL not configured');
-  // Mint a real JWT, then flip one char of its signature segment so the
-  // payload still parses but the HMAC check fails -> INVALID_TOKEN (401).
+  // Mutate a signature byte so the negative fixture always has a different HMAC.
   const wallet = Wallet.createRandom();
   const { envelope } = await siweLogin(identityURL()!, wallet.privateKey);
   expect(envelope.code).toBe(200);
   const parts = envelope.data.accessToken.split('.');
-  const s = parts[2] ?? '';
-  const flipped = s.slice(0, -1) + (s.slice(-1) === 'A' ? 'B' : 'A');
-  const tampered = `${parts[0]}.${parts[1]}.${flipped}`;
+  expect(parts).toHaveLength(3);
+  const signature = Buffer.from(parts[2]!, 'base64url');
+  expect(signature.length).toBeGreaterThan(0);
+  signature.writeUInt8(signature.readUInt8(0) ^ 1, 0);
+  const tampered = `${parts[0]}.${parts[1]}.${signature.toString('base64url')}`;
 
   const ctx = await platformCtx(platformURL()!, tampered);
   try {
