@@ -92,13 +92,23 @@ test(localizedTitle("【技能/面具/插件/工具/发现 / E2E】 CH-082 启�
   await expect(page.getByPlaceholder('Search tools')).toBeVisible();
 });
 
-test(localizedTitle("【技能/面具/插件/工具/发现 / UI】 CH-083 工具未启用时降级", "CH-083 disabled tool runtime redirects users out of the tool marketplace"), async ({ chatWallet, request }) => {
-  const config = await request.get('/api/config');
-  expect(config.ok()).toBe(true);
-  test.skip((await config.json()).enableTools, 'Disabled tool runtime scenario requires ENABLE_TOOLS=0');
-  const { page } = chatWallet;
-  await loginWithWallet(chatWallet);
-  await openRoute(page, '/tools');
-  await expect(page).toHaveURL(/#\/(?:setup(?:\?.*)?)?$/, { timeout: 20_000 });
-  await expect(page.getByPlaceholder('Search tools')).toBeHidden();
+test.describe('disabled tool runtime', () => {
+  const url = process.env.CHAT_ACCESS_CODE_BASE_URL || baseURLFor('chat');
+  test.use({ baseURL: url, chatOrigin: url });
+
+  test(localizedTitle("【技能/面具/插件/工具/发现 / UI】 CH-083 工具未启用时降级", "CH-083 disabled tool runtime redirects users out of the tool marketplace"), async ({ chatWallet, request }) => {
+    const config = await request.get('/api/config');
+    expect(config.ok()).toBe(true);
+    const enabled = (await config.json()).enableTools;
+    if (process.env.TESTER_LOCAL_SOURCE_MODE === '1') {
+      expect(enabled).toBe(false);
+    } else {
+      test.skip(enabled, 'Disabled tool runtime scenario requires ENABLE_TOOLS=0');
+    }
+    const { page } = chatWallet;
+    await loginWithWallet(chatWallet);
+    await openRoute(page, '/tools');
+    await expect(page).toHaveURL(/#\/(?:setup(?:\?.*)?)?$/, { timeout: 20_000 });
+    await expect(page.getByPlaceholder('Search tools')).toBeHidden();
+  });
 });

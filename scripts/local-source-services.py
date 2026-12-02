@@ -401,7 +401,8 @@ def chat_identity_policy(app_id: str, urls: dict[str, str]) -> dict[str, list[di
 
 def configure_chat_identity(database: str, urls: dict[str, str], app_id: str, policy: dict) -> dict[str, str]:
     callback_url = urls["CHAT_BASE_URL"] + "/central-ucan-callback.html"
-    node_test_database(database, node_identity_application_insert_sql(app_id, callback_url, "chat", policy), connect_to_fixture=True)
+    redirects = [callback_url, urls["CHAT_ACCESS_CODE_BASE_URL"] + "/central-ucan-callback.html"]
+    node_test_database(database, node_identity_application_insert_sql(app_id, json.dumps(redirects), "chat", policy), connect_to_fixture=True)
     return {
         "CHAT_APPLICATION_UID": app_id,
         "CENTRAL_UCAN_AUTH_BASE_URL": urls["NODE_API_URL"],
@@ -429,7 +430,7 @@ def configure_chat_backend_trust(sources: dict[str, Path], urls: dict[str, str])
             "trusted_issuer_dids": [issuer_did],
         },
         "cors": {
-            "allowed_origins": [urls["CHAT_BASE_URL"], urls["WAREHOUSE_BASE_URL"]],
+            "allowed_origins": [urls["CHAT_BASE_URL"], urls["CHAT_ACCESS_CODE_BASE_URL"], urls["WAREHOUSE_BASE_URL"]],
         },
     })
 
@@ -557,14 +558,13 @@ def node_web_origin(port: int) -> str:
     return f"http://localhost:{port}"
 
 
-def write_node_runtime_config(original_config: Path, worktree_config: Path, api_port: int, web_port: int, chat_port: int | None = None) -> None:
+def write_node_runtime_config(original_config: Path, worktree_config: Path, api_port: int, web_port: int, chat_port: int | None = None, restricted_chat_port: int | None = None) -> None:
     """Keep Node issuer identity and browser authorization URLs on local ports."""
     worktree_config.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     api_origin = f"http://127.0.0.1:{api_port}"
     web_origin = node_web_origin(web_port)
     origins = [web_origin, f"http://127.0.0.1:{web_port}"]
-    if chat_port is not None:
-        origins.append(f"http://127.0.0.1:{chat_port}")
+    origins.extend(f"http://127.0.0.1:{port}" for port in (chat_port, restricted_chat_port) if port)
     worktree_config.write_text(
         "const source = require(" + json.dumps(str(original_config)) + ");\n"
         "const origins = " + json.dumps(origins) + ";\n"
@@ -613,7 +613,8 @@ def overlay_runtime_configuration(project: str, original: Path, worktree: Path, 
                 target.symlink_to(source)
     if project == "node" and (original / "config.js").is_file():
         write_node_runtime_config(
-            original / "config.js", worktree / "config.js", ports["NODE_API_URL"], ports["NODE_BASE_URL"], ports["CHAT_BASE_URL"]
+            original / "config.js", worktree / "config.js", ports["NODE_API_URL"], ports["NODE_BASE_URL"], ports["CHAT_BASE_URL"],
+            ports.get("CHAT_ACCESS_CODE_BASE_URL"),
         )
     if project == "node":
         server_source = worktree / "src/server.ts"
@@ -793,17 +794,24 @@ def start_chat_access_code_instance(primary: Path, source_root: Path, runtime: P
     modules = variant / "node_modules"
     if not modules.exists():
         modules.symlink_to(primary / "node_modules", target_is_directory=True)
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        gated_port = listener.getsockname()[1]
+    gated_port = ports["CHAT_ACCESS_CODE_BASE_URL"]
+    gated_url = f"http://127.0.0.1:{gated_port}"
     _, gated_command, gated_env = command_for("chat-web", {"chat": variant}, {"CHAT_BASE_URL": gated_port})
     code = secrets.token_urlsafe(24)
     with (logs / "chat-access-code.log").open("w", encoding="utf-8") as stream:
-        gated = subprocess.Popen(gated_command, cwd=variant, env={**process_env, **gated_env, "CODE": code},
+        env = {**process_env, **gated_env, "CODE": code, "ENABLE_TOOLS": "0",
+               "CENTRAL_UCAN_REDIRECT_URI": gated_url + "/central-ucan-callback.html"}
+        subprocess.run(["npm", "run", "skill"], cwd=variant, env=env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        gated = subprocess.Popen(gated_command, cwd=variant, env=env,
                                  stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
     started.append({"name": "chat-access-code", "pid": gated.pid, "cwd": str(variant), "command": gated_command})
-    gated_url = f"http://127.0.0.1:{gated_port}"
     wait_port(gated_url)
+    # Next dev compiles the config route on first request. Finish this during
+    # source preflight, before Playwright's API request timeout starts.
+    with urlopen(gated_url + "/api/config", timeout=90) as response:
+        config = json.load(response)
+    if config.get("needCode") is not True or config.get("enableTools") is not False:
+        raise RuntimeError("Chat access-code instance did not load the requested policies")
     return {"CHAT_ACCESS_CODE_BASE_URL": gated_url, "CHAT_ACCESS_CODE": code}
 
 
@@ -1046,6 +1054,10 @@ def start(args: argparse.Namespace) -> int:
     missing = [project for project in source_projects if not (source_root / project).is_dir()]
     if missing:
         raise RuntimeError("missing source repositories: " + ", ".join(missing))
+    if "chat" in projects:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            ports["CHAT_ACCESS_CODE_BASE_URL"] = listener.getsockname()[1]
     sources: dict[str, Path] = {}
     shas: dict[str, str] = {}
     # Resolve all main commits first so a missing repository or remote branch

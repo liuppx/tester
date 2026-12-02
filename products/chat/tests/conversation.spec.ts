@@ -1,10 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { localizedTitle } from '../../../shared/title';
-import { test, expect } from '../fixtures';
+import { expect } from '../fixtures';
 import { readPersistedState } from '../helpers/storage';
 import { liveTest } from '../helpers/live-conversation';
-
-const LLM_REASON = 'requires a dedicated live conversation scenario with an upstream model';
 
 liveTest.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
@@ -217,13 +215,48 @@ liveTest(
     await expect(assistantMessage.locator('pre code')).toContainText('const answer = 42');
   },
 );
-test(
+liveTest(
   localizedTitle(
     '【LLM 会话(依赖 key/令牌) / E2E】 CH-039 上传图片进行多模态提问',
     'CH-039 multimodal image-upload question',
   ),
-  async () => {
-    test.skip(true, LLM_REASON + ' Additionally needs a VISION_MODELS-capable model.');
+  async ({ chatWallet, liveConversation }) => {
+    const { page } = chatWallet;
+    await liveConversation.start('Reply with exactly the word ready.');
+    await expect(liveConversation.reply(/^ready[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+    const colors = ['red', 'green', 'blue', 'yellow'];
+    const color = colors[randomBytes(1)[0] % colors.length];
+    const png = await page.evaluate((fill) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }, color);
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.locator('[class*="chat-input-action"].clickable').filter({ hasText: /^Upload Images$/ }).click(),
+    ]);
+    await chooser.setFiles({ name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    const preview = page.locator('[class*="attach-image"][style*="background-image"]');
+    await expect(preview).toBeVisible();
+    const loopback = await preview.evaluate(el => {
+      const background = (el as HTMLElement).style.backgroundImage;
+      const match = /^url\(["']?(.*?)["']?\)$/.exec(background);
+      if (!match) throw new Error('Chat did not attach an image URL');
+      return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(match[1], location.href).hostname);
+    });
+    expect(loopback, 'The remote vision model needs a reachable Warehouse image link; the uploaded image has a loopback URL').toBe(false);
+    const input = page.locator('#chat-input');
+    await input.fill('Name the solid color in the attached image. Reply with just one English color word.');
+    const [sent] = await Promise.all([
+      page.waitForRequest(req => req.method() === 'POST' && /\/(?:chat\/completions|responses)$/.test(new URL(req.url()).pathname)),
+      liveConversation.send(() => input.press('Enter')),
+    ]);
+    const payload = sent.postDataJSON();
+    expect(JSON.stringify(payload.messages ?? payload.input)).toMatch(/"type":"(?:image_url|input_image)"/);
+    await expect(liveConversation.reply(new RegExp('^' + color + '[.!]?$', 'i'))).toBeVisible({ timeout: 45_000 });
   },
 );
 liveTest(

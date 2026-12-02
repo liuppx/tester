@@ -1,12 +1,5 @@
-/**
- * chat — Image generation / Sd (CH-084..CH-087).
- *
- * Drives the real `/#/sd` page behind a wallet UCAN login. Actually generating
- * an image (CH-085) needs a STABILITY_API_KEY or an image-capable, funded Router
- * token — none available here — so that case skips with a precise reason after
- * confirming the page/controls are wired. Entering the page (CH-084), the
- * /sd-new → /sd redirect (CH-086), and the history list (CH-087) are real UI.
- */
+import { randomUUID } from 'node:crypto';
+import { liveTest } from '../helpers/live-conversation';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect } from '../fixtures';
 import { loginWithWallet, openRoute } from '../helpers/chat-auth';
@@ -21,21 +14,29 @@ test(localizedTitle("【图像生成(Sd) / UI】 CH-084 进入图像生成页 /s
   });
 });
 
-// CH-085 — submit a prompt to generate an image.
-test(localizedTitle("【图像生成(Sd) / E2E】 CH-085 提交提示词生成图片", "CH-085 submit prompt generates an image"), async ({ chatWallet }) => {
+liveTest.use({ includeImageModel: true, trace: 'off', screenshot: 'off', video: 'off' });
+liveTest(localizedTitle("【图像生成(Sd) / E2E】 CH-085 提交提示词生成图片", "CH-085 submit prompt generates an image"), async ({ chatWallet, liveConversation }) => {
+  // The live fixture imports a funded Router token before opening the image workspace.
+  expect(liveConversation).toBeDefined();
+  liveTest.setTimeout(240_000);
   const { page } = chatWallet;
-  await loginWithWallet(chatWallet);
+  const model = process.env.CHAT_IMAGE_MODEL!.trim();
   await openRoute(page, '/sd');
-  await expect(page.getByText('AI Images', { exact: true }).first()).toBeVisible({
-    timeout: 10_000,
-  });
-  const hasStability = !!process.env.STABILITY_API_KEY?.trim();
-  test.skip(
-    !hasStability,
-    'no STABILITY_API_KEY and Router account is unfunded — cannot exercise a real image generation',
-  );
-  // (When a backend is available, fill the prompt + submit and assert a new
-  // sd-list entry appears.)
+  await page.locator('button[class*="model-selector-trigger"]').click();
+  const options = page.locator('button[class*="model-selector-item"]');
+  await options.filter({ has: page.getByText(model, { exact: true }) }).click();
+  const prompt = 'Draw one green square on a white background. Reference ' + randomUUID();
+  await page.getByPlaceholder(/prompt/i).first().fill(prompt);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/images/generations'), { timeout: 150_000 }),
+    page.locator('button[class*="submit-primary"]').click(),
+  ]);
+  expect(response.request().postDataJSON()).toMatchObject({ model, prompt });
+  expect(response.status()).toBe(200);
+  const image = page.locator('[class*="sd-img-item"]').filter({ has: page.getByTitle(prompt, { exact: true }) })
+    .locator('[class*="sd-img-preview"] img').first();
+  await expect(image).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 });
 
 // CH-086 — /sd-new redirects to /sd.
