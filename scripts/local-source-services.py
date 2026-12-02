@@ -785,6 +785,28 @@ def start_social_short_ttl_issuer(repo: Path, runtime: Path, logs: Path, env: di
     return url
 
 
+def start_chat_access_code_instance(primary: Path, source_root: Path, runtime: Path, sha: str, ports: dict[str, int],
+                                    logs: Path, process_env: dict[str, str], started: list[dict]) -> dict[str, str]:
+    # A separate worktree keeps Next's dev lock and generated assets isolated.
+    variant = source_checkout("chat", source_root, runtime / "access-code-worktrees",
+                              sha, ports, {})
+    modules = variant / "node_modules"
+    if not modules.exists():
+        modules.symlink_to(primary / "node_modules", target_is_directory=True)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        gated_port = listener.getsockname()[1]
+    _, gated_command, gated_env = command_for("chat-web", {"chat": variant}, {"CHAT_BASE_URL": gated_port})
+    code = secrets.token_urlsafe(24)
+    with (logs / "chat-access-code.log").open("w", encoding="utf-8") as stream:
+        gated = subprocess.Popen(gated_command, cwd=variant, env={**process_env, **gated_env, "CODE": code},
+                                 stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+    started.append({"name": "chat-access-code", "pid": gated.pid, "cwd": str(variant), "command": gated_command})
+    gated_url = f"http://127.0.0.1:{gated_port}"
+    wait_port(gated_url)
+    return {"CHAT_ACCESS_CODE_BASE_URL": gated_url, "CHAT_ACCESS_CODE": code}
+
+
 def command_for(name: str, sources: dict[str, Path], ports: dict[str, int], warehouse_s3_master_key: str | None = None) -> tuple[Path, list[str], dict[str, str]] | None:
     repo = lambda project: sources[project]
     if name == "node-api":
@@ -1086,6 +1108,7 @@ def start(args: argparse.Namespace) -> int:
     warehouse_s3_master_key = base64.b64encode(secrets.token_bytes(32)).decode("ascii") if "warehouse-api" in services else None
     node_test_env = {}
     router_test_env = {}
+    chat_test_env = {}
     project_test_env = {}
     chat_app_id = str(uuid4()) if "chat" in projects else None
     chat_policy = chat_identity_policy(chat_app_id, overrides) if chat_app_id else None
@@ -1241,6 +1264,10 @@ def start(args: argparse.Namespace) -> int:
                 )
             if name == "router-api":
                 verify_router_listener(overrides[url_key])
+            if name == "chat-web" and "chat" in projects:
+                chat_test_env = start_chat_access_code_instance(
+                    cwd, source_root, args.runtime, shas["chat"], ports, logs, process_env, started,
+                )
             if name == "router-api" and router_test_env:
                 # The opposite startup flags need a separate process and schema.
                 with socket.socket() as listener:
@@ -1308,7 +1335,7 @@ def start(args: argparse.Namespace) -> int:
     }
     args.manifest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    exports = {**overrides, **node_test_env, **router_test_env, **warehouse_test_env, **project_test_env,
+    exports = {**overrides, **node_test_env, **router_test_env, **warehouse_test_env, **project_test_env, **chat_test_env,
                "TESTER_LOCAL_SOURCE_MANIFEST": str(args.manifest)}
     args.env_output.write_text("".join(f"export {key}={shlex.quote(value)}\n" for key, value in exports.items()), encoding="utf-8")
     args.env_output.chmod(0o600)

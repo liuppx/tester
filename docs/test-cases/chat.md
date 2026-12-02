@@ -555,8 +555,8 @@
 ### CH-054 需要访问码时缺码被拒
 - 优先级:P0
 - 类型:API
-- 状态:⬜ 待实现
-- 前置条件:配置 `CODE`(needCode 为真),未随请求提供合法访问码或用户 Key
+- 状态:✅ 已实现 — products/chat/tests/provider-proxy.spec.ts
+- 前置条件:源码批次使用独立的 Chat 实例和一次性 `CODE`(needCode 为真),未随请求提供合法访问码或用户 Key
 - 步骤:
   1. `POST /api/openai/v1/chat/completions` 不带访问码/Key
 - 预期结果:被拦截,返回错误 `empty access code`(或提供错误码时 `wrong access code`)
@@ -564,11 +564,11 @@
 ### CH-055 携带正确访问码放行
 - 优先级:P1
 - 类型:API
-- 状态:⬜ 待实现
-- 前置条件:配置 `CODE`,已知一个合法访问码
+- 状态:✅ 已实现 — products/chat/tests/provider-proxy.spec.ts
+- 前置条件:源码批次使用独立的 Chat 实例和一次性 `CODE`,已知一个合法访问码
 - 步骤:
   1. `Authorization: Bearer nk-<code>` 发起对话请求
-- 预期结果:访问码校验通过(md5 命中白名单),注入系统 Key 并转发
+- 预期结果:使用该实例的系统 Key 转发请求，返回 HTTP 200 和包含指定单词的助手回复
 
 ### CH-056 HIDE_USER_API_KEY 时拒绝自带 Key
 - 优先级:P1
