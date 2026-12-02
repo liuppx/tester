@@ -112,11 +112,51 @@ class LocalSourceModeTests(unittest.TestCase):
         self.assertEqual(result["remote"], "origin")
         self.assertEqual(run.call_args.args[0][4], "origin")
 
+    def test_repository_readiness_accepts_project_remote_override_from_environment(self):
+        path = ROOT / "scripts/local_test_readiness.py"
+        spec = importlib.util.spec_from_file_location("tester_local_test_readiness_project_remote", path)
+        readiness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(readiness)
+        remote_head = "d" * 40
+        config = {
+            "full_run_projects": ["chat"],
+            "projects": {"chat": {"repositories": ["chat"], "services": []}},
+            "services": {},
+        }
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=f"{remote_head}\trefs/heads/main\n", stderr=""
+        )
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(readiness, "run_git", side_effect=[".git", "origin\nupstream"]), \
+             mock.patch.object(readiness.subprocess, "run", return_value=completed) as run, \
+             mock.patch.object(readiness, "tcp_ready", return_value=False):
+            (Path(folder) / "chat").mkdir()
+            result = readiness.plan(
+                config,
+                Path(folder),
+                ["chat"],
+                {"TESTER_SOURCE_REMOTE_CHAT": "origin"},
+                False,
+                0,
+            )
+
+        self.assertEqual(result["repositories"][0]["remote"], "origin")
+        self.assertEqual(run.call_args.args[0][4], "origin")
+
     def test_source_manager_uses_explicit_source_remote(self):
         manager = load_manager()
         with mock.patch.object(manager, "git", return_value="origin\nupstream"), \
              mock.patch.dict(os.environ, {"TESTER_SOURCE_REMOTE": "origin"}):
             self.assertEqual(manager.main_remote(Path("/source/chat")), "origin")
+
+    def test_project_source_remote_overrides_global_source_remote(self):
+        manager = load_manager()
+        with mock.patch.object(manager, "git", return_value="origin\nupstream\ncandidate"), \
+             mock.patch.dict(os.environ, {
+                 "TESTER_SOURCE_REMOTE": "upstream",
+                 "TESTER_SOURCE_REMOTE_CHAT": "candidate",
+             }):
+            self.assertEqual(manager.main_remote(Path("/source/chat")), "candidate")
 
     def test_local_source_readiness_requires_middleware_and_free_product_ports(self):
         path = ROOT / "scripts/local_test_readiness.py"

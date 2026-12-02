@@ -1,6 +1,13 @@
 # 本地源码测试模式
 
-本模式默认以社区产品仓库 `upstream/main` 的精确 commit 为被测服务。若 checkout 没有 `upstream` remote，则回退到 `origin/main`。通过 `TESTER_SOURCE_REMOTE` 可以显式选择一个已配置的 remote，例如在验证 contributor fork 的最新 `main` 时设置为 `origin`。启动器在 GPU 测试机上创建受管理的 detached worktree、启动产品服务、运行 Playwright，然后回收本轮启动的进程。它用于验证产品源码之间的真实集成；Tester 本身仍由已部署制品提供。
+本模式默认以社区产品仓库 `upstream/main` 的精确 commit 为被测服务。若 checkout 没有 `upstream` remote，则回退到 `origin/main`。通过 `TESTER_SOURCE_REMOTE_<REPOSITORY>` 可为单个源码仓库选择已配置的 remote，通过 `TESTER_SOURCE_REMOTE` 可为整批选择 remote。它们适用于验证 contributor fork 上尚未合并的候选提交。默认优先级为仓库专属设置、批次设置、已有 remote 自动选择。启动器在 GPU 测试机上创建受管理的 detached worktree、启动产品服务、运行 Playwright，然后回收本轮启动的进程。它用于验证产品源码之间的真实集成；Tester 本身仍由已部署制品提供。
+
+例如只用 fork 的 Chat 与 Social `main`，其他仓库仍用社区 `main`：
+
+```text
+TESTER_SOURCE_REMOTE_CHAT=origin
+TESTER_SOURCE_REMOTE_SOCIAL=origin
+```
 
 本模式与制品模式的结果必须分别标记。制品模式连接既有服务，不会自动启动产品；本地源码模式启动依赖闭包，但需要共享 middleware 和产品运行配置预先就绪。
 
@@ -45,7 +52,7 @@ Book 源码批次会为 `reader/` 安装依赖，并校验 VitePress 生成的�
 
 ## 前置条件
 
-- `/root/code` 下的产品仓库是可 fetch 的 Git checkout。默认需要社区 `main` remote 可访问（优先 `upstream`，没有时使用 `origin`），使用 `TESTER_SOURCE_REMOTE` 时需要指定 remote 在每个依赖仓库中都存在且可访问。
+- `/root/code` 下的产品仓库是可 fetch 的 Git checkout。默认需要社区 `main` remote 可访问（优先 `upstream`，没有时使用 `origin`）。为单个仓库设置 `TESTER_SOURCE_REMOTE_<REPOSITORY>` 时，指定的 remote 需要在该仓库中存在且可访问；批次设置 `TESTER_SOURCE_REMOTE` 时，remote 需要在所有依赖仓库中存在且可访问。
 - PostgreSQL、Redis、MySQL、Mailpit 等项目依赖 middleware 已按依赖图启动，账号、数据库和 migration 完成。
 - `/opt/deploy/tester/.env.local` 等私有配置有效且权限受限。
 - Node `run/secrets.enc.json` 与解密口令、Router 配置已准备好。Node identity client 由源码启动器写入每批隔离数据库，不依赖预先创建的共享 Node 测试库。

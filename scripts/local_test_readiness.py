@@ -42,13 +42,21 @@ def run_git(repo: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def configured_source_remote(name: str, env: dict[str, str]) -> str:
+    for key in (f"TESTER_SOURCE_REMOTE_{name.upper().replace('-', '_')}", "TESTER_SOURCE_REMOTE"):
+        value = os.environ.get(key, env.get(key, "")).strip()
+        if value:
+            return value
+    return ""
+
+
 def repository_status(name: str, repo: Path, preferred_remote: str | None = None) -> dict:
     if not repo.is_dir():
         return {"name": name, "status": "missing", "detail": "repository directory not found"}
     if not (repo / ".git").exists() and run_git(repo, "rev-parse", "--git-dir") is None:
         return {"name": name, "status": "invalid", "detail": "not a Git checkout"}
     remotes = (run_git(repo, "remote") or "").splitlines()
-    remote = preferred_remote or os.environ.get("TESTER_SOURCE_REMOTE", "").strip()
+    remote = preferred_remote or configured_source_remote(name, {})
     if remote and remote not in remotes:
         return {
             "name": name,
@@ -128,9 +136,12 @@ def plan(
         for project in projects
         for service in config["projects"][project]["services"]
     })
-    preferred_remote = env.get("TESTER_SOURCE_REMOTE") or None
     repositories = [
-        repository_status(name, source_root / name, preferred_remote)
+        repository_status(
+            name,
+            source_root / name,
+            configured_source_remote(name, env),
+        )
         for name in repository_names
     ]
     services = []

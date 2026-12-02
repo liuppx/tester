@@ -29,7 +29,7 @@ from urllib.parse import unquote, urlparse, urlunparse
 from urllib.request import urlopen
 from uuid import uuid4
 
-from local_test_readiness import DEFAULT_CONFIG, LOOPBACK_HOSTS, read_env, select_projects
+from local_test_readiness import DEFAULT_CONFIG, LOOPBACK_HOSTS, configured_source_remote, read_env, select_projects
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -512,9 +512,9 @@ def git(repo: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def main_remote(repo: Path) -> str:
+def main_remote(repo: Path, env: dict[str, str] | None = None) -> str:
     remotes = (git(repo, "remote") or "").splitlines()
-    configured = os.environ.get("TESTER_SOURCE_REMOTE", "").strip()
+    configured = configured_source_remote(repo.name, env or {})
     if configured:
         if configured not in remotes:
             raise RuntimeError(
@@ -524,8 +524,8 @@ def main_remote(repo: Path) -> str:
     return "upstream" if "upstream" in remotes else "origin"
 
 
-def fetch_main_commit(repo: Path) -> str | None:
-    remote = main_remote(repo)
+def fetch_main_commit(repo: Path, env: dict[str, str]) -> str | None:
+    remote = main_remote(repo, env)
     subprocess.run(["git", "-C", str(repo), "fetch", "--no-tags", remote, "main"], check=True)
     return git(repo, "rev-parse", "FETCH_HEAD")
 
@@ -1010,7 +1010,7 @@ def start(args: argparse.Namespace) -> int:
     fetched: dict[str, str] = {}
     for project in source_projects:
         original = source_root / project
-        sha = fetch_main_commit(original)
+        sha = fetch_main_commit(original, base)
         if not sha or len(sha) != 40:
             raise RuntimeError(f"could not resolve community main for {project}")
         fetched[project] = sha
