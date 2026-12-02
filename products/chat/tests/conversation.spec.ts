@@ -242,21 +242,23 @@ liveTest(
     await chooser.setFiles({ name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
     const preview = page.locator('[class*="attach-image"][style*="background-image"]');
     await expect(preview).toBeVisible();
-    const loopback = await preview.evaluate(el => {
-      const background = (el as HTMLElement).style.backgroundImage;
-      const match = /^url\(["']?(.*?)["']?\)$/.exec(background);
-      if (!match?.[1]) throw new Error('Chat did not attach an image URL');
-      return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(match[1], location.href).hostname);
-    });
-    expect(loopback, 'The remote vision model needs a reachable Warehouse image link; the uploaded image has a loopback URL').toBe(false);
     const input = page.locator('#chat-input');
     await input.fill('Name the solid color in the attached image. Reply with just one English color word.');
-    const [sent] = await Promise.all([
-      page.waitForRequest(req => req.method() === 'POST' && /\/(?:chat\/completions|responses)$/.test(new URL(req.url()).pathname)),
+    const inference = page.waitForRequest(req => req.method() === 'POST'
+      && /\/(?:chat\/completions|responses)$/.test(new URL(req.url()).pathname));
+    await Promise.all([
+      inference.then(req => {
+        const payload = req.postDataJSON();
+        const messages = payload.messages ?? payload.input;
+        const parts = messages.flatMap((message: { content?: unknown }) => Array.isArray(message.content) ? message.content : []);
+        const image = parts.find((part: { type: string }) => ['image_url', 'input_image'].includes(part.type));
+        const url = typeof image?.image_url === 'string' ? image.image_url : image?.image_url?.url;
+        expect(typeof url, 'Inference request includes an image URL').toBe('string');
+        expect(['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname),
+          'The remote vision model cannot download a loopback image URL from the inference request').toBe(false);
+      }),
       liveConversation.send(() => input.press('Enter')),
     ]);
-    const payload = sent.postDataJSON();
-    expect(JSON.stringify(payload.messages ?? payload.input)).toMatch(/"type":"(?:image_url|input_image)"/);
     await expect(liveConversation.reply(new RegExp('^' + color + '[.!]?$', 'i'))).toBeVisible({ timeout: 45_000 });
   },
 );
