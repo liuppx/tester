@@ -92,9 +92,10 @@ liveTest(
     const { page } = chatWallet;
     expect(liveConversation).toBeDefined();
     let modelRequests = 0;
+    let catalogUnavailable = true;
     await page.route('**/v1/models**', async (route) => {
       modelRequests += 1;
-      if (modelRequests === 1) {
+      if (catalogUnavailable) {
         await route.fulfill({
           status: 503,
           contentType: 'application/json',
@@ -108,6 +109,7 @@ liveTest(
     await page.reload();
     const retry = page.getByRole('button', { name: /Retry|重试/i });
     await expect(retry).toBeVisible({ timeout: 15_000 });
+    catalogUnavailable = false;
     await retry.click();
     await expect(page.locator('[class*="model-selector"] select')).toBeVisible({ timeout: 30_000 });
     expect(modelRequests).toBeGreaterThanOrEqual(2);
@@ -259,8 +261,13 @@ test(
     await page.getByText('Create Local Skill', { exact: true }).click();
     await expect.poll(skillCount).toBe(before + 1);
 
-    const skills = page.locator('[class*="mask-item"]');
-    const customSkill = skills.last();
+    const editor = page.locator('.modal-mask');
+    await expect(editor).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+    const customSkill = page.locator('[class*="mask-item"]').filter({
+      has: page.getByRole('button', { name: /Delete|删除/i }),
+    });
     await customSkill.hover();
     await customSkill.getByRole('button', { name: /Delete|删除/i }).click();
     const confirm = page

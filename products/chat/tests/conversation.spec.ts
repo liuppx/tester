@@ -55,7 +55,7 @@ liveTest(
       .last();
     await assistantMessage.hover();
     const stop = assistantMessage
-      .locator('[class*="chat-input-action"]')
+      .locator('[class*="chat-input-action"].clickable')
       .filter({ hasText: /^Stop$/ });
     await expect(stop).toBeVisible({ timeout: 15_000 });
     await stop.click();
@@ -105,10 +105,12 @@ liveTest(
     const editDialog = page.locator('.modal-mask').last();
     await editDialog.locator('textarea').fill(updatedPrompt);
     await editDialog.getByRole('button', { name: /Confirm|确认/ }).click();
-    await expect(userMessage).toContainText(updatedPrompt);
+    await expect(userMessage).toHaveCount(0);
+    const editedMessage = page.locator('[class*="chat-message-user"]').filter({ hasText: updatedPrompt });
+    await editedMessage.hover();
 
-    const retry = userMessage
-      .locator('[class*="chat-input-action"]')
+    const retry = editedMessage
+      .locator('[class*="chat-input-action"].clickable')
       .filter({ hasText: /^Retry$/ });
     await liveConversation.send(() => retry.click());
     await expect(liveConversation.reply(/^amber[.!]?$/i)).toBeVisible({ timeout: 45_000 });
@@ -125,11 +127,11 @@ liveTest(
     await liveConversation.start(answer);
     const assistantMessage = page
       .locator('[class*="chat-message-container"]')
-      .filter({ has: liveConversation.reply(/^teal[.!]?$/i) })
+      .filter({ has: page.getByText(/^teal[.!]?$/i) })
       .last();
-    await assistantMessage.hover();
+    await assistantMessage.hover({ timeout: 45_000 });
     await assistantMessage
-      .locator('[class*="chat-input-action"]')
+      .locator('[class*="chat-input-action"].clickable')
       .filter({ hasText: /^Delete$/ })
       .click();
     await expect(liveConversation.reply(/^teal[.!]?$/i)).toHaveCount(0);
@@ -147,11 +149,11 @@ liveTest(
 
     const assistantMessage = page
       .locator('[class*="chat-message-container"]')
-      .filter({ has: liveConversation.reply(/^indigo[.!]?$/i) })
+      .filter({ has: page.getByText(/^indigo[.!]?$/i) })
       .last();
-    await assistantMessage.hover();
+    await assistantMessage.hover({ timeout: 45_000 });
     await assistantMessage
-      .locator('[class*="chat-input-action"]')
+      .locator('[class*="chat-input-action"].clickable')
       .filter({ hasText: /^Copy$/ })
       .click();
     await expect
@@ -207,8 +209,10 @@ liveTest(
     '【LLM 会话(依赖 key/令牌) / E2E】 CH-040 无效/错误 API Key 时优雅报错',
     'CH-040 invalid/wrong API key graceful error',
   ),
-  async ({ chatWallet }) => {
+  async ({ chatWallet, liveConversation }) => {
     const { page } = chatWallet;
+    await expect(page.locator('textarea[class*="launch-input"]')).toBeVisible();
+    expect(liveConversation).toBeDefined();
     await page.route(/\/(?:chat\/completions|responses)$/, async (route) => {
       await route.fulfill({
         status: 401,
@@ -240,7 +244,7 @@ liveTest(
     const { page } = chatWallet;
     await liveConversation.start('Reply with exactly the word context.');
     await page.keyboard.press('Control+Shift+Backspace');
-    const divider = page.locator('[class*="clear-context"]');
+    const divider = page.locator('[class*="clear-context-tips"]');
     await expect(divider).toBeVisible();
     await expect(divider).toContainText(/Clear|清除/);
   },
