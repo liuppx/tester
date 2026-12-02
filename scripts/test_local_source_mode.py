@@ -92,6 +92,32 @@ class LocalSourceModeTests(unittest.TestCase):
         self.assertIn("origin/main", result["detail"])
         self.assertEqual(run.call_args.args[0][4], "origin")
 
+    def test_repository_readiness_uses_explicit_source_remote(self):
+        path = ROOT / "scripts/local_test_readiness.py"
+        spec = importlib.util.spec_from_file_location("tester_local_test_readiness_explicit_remote", path)
+        readiness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(readiness)
+        remote_head = "c" * 40
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "chat"
+            repo.mkdir()
+            completed = subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=f"{remote_head}\trefs/heads/main\n", stderr=""
+            )
+            with mock.patch.object(readiness, "run_git", side_effect=[".git", "origin\nupstream"]), \
+                 mock.patch.object(readiness.subprocess, "run", return_value=completed) as run:
+                result = readiness.repository_status("chat", repo, "origin")
+
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["remote"], "origin")
+        self.assertEqual(run.call_args.args[0][4], "origin")
+
+    def test_source_manager_uses_explicit_source_remote(self):
+        manager = load_manager()
+        with mock.patch.object(manager, "git", return_value="origin\nupstream"), \
+             mock.patch.dict(os.environ, {"TESTER_SOURCE_REMOTE": "origin"}):
+            self.assertEqual(manager.main_remote(Path("/source/chat")), "origin")
+
     def test_local_source_readiness_requires_middleware_and_free_product_ports(self):
         path = ROOT / "scripts/local_test_readiness.py"
         spec = importlib.util.spec_from_file_location("tester_local_test_readiness", path)

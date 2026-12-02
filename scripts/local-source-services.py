@@ -514,6 +514,13 @@ def git(repo: Path, *args: str) -> str | None:
 
 def main_remote(repo: Path) -> str:
     remotes = (git(repo, "remote") or "").splitlines()
+    configured = os.environ.get("TESTER_SOURCE_REMOTE", "").strip()
+    if configured:
+        if configured not in remotes:
+            raise RuntimeError(
+                f"TESTER_SOURCE_REMOTE={configured} is not configured for {repo}"
+            )
+        return configured
     return "upstream" if "upstream" in remotes else "origin"
 
 
