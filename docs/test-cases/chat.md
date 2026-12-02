@@ -140,12 +140,12 @@
 ### CH-012 中心化通行证(central UCAN)登录链路
 - 优先级:P1
 - 类型:E2E
-- 状态:⬜ 待实现
-- 前置条件:配置 `CENTRAL_UCAN_APP_ID`/`CENTRAL_UCAN_REDIRECT_URI`,`UCAN_LOGIN_FORCE_MODE=central` 或 auto
+- 状态:✅ 已实现 — products/chat/tests/central-passport.spec.ts
+- 前置条件:源码模式启动 Node 与 Chat，初始化测试应用及回调地址，浏览器支持 WebAuthn。
 - 步骤:
-  1. 在 `/#/auth` 发起通行证授权
-  2. 完成回调 `central-ucan-callback`
-- 预期结果:授权请求创建成功并回调换取会话;成功后提示 `钱包身份登录成功`,`getCentralUcanExpiresAt()` 返回有效期
+  1. 在 Chat 登录页切换到通行证，打开 Node 授权页。
+  2. 为本批次的独立身份注册浏览器通行证，在授权页确认，等待页面回到 Chat。
+- 预期结果:Chat 换取 UCAN 会话，当前 DID 和钱包地址与已注册的身份一致，用户可以进入工作区。
 
 ### CH-013 在钱包中拒绝身份授权后仍未登录
 - 优先级:P1
@@ -387,12 +387,12 @@
 ### CH-037 会话内切换模型
 - 优先级:P1
 - 类型:UI
-- 状态:✅ 已实现 — products/chat/tests/conversation.spec.ts(依赖 provider key/令牌,当前无 key 整体跳过)
-- 前置条件:存在多个可用模型
+- 状态:✅ 已实现 — products/chat/tests/conversation.spec.ts
+- 前置条件:源码模式配置同一 BYOK 上游的两个可用文本模型，分别为 `ROUTER_PERSONAL_UPSTREAM_MODEL` 和 `CHAT_SWITCH_MODEL`。
 - 步骤:
   1. 点击输入区模型选择(`Chat.InputActions` 模型)
   2. 选择另一模型
-- 预期结果:后续消息使用新模型,当前会话模型标识更新
+- 预期结果:当前会话模型标识更新，下一条推理请求携带新模型 ID，页面展示新模型的回复。
 
 ### CH-038 Markdown/代码块渲染
 - 优先级:P2

@@ -100,15 +100,17 @@ export async function requestAndConfirmEmail(
   identity: SelfAssertedIdentity,
   account: LinkedAccount,
   email: string,
+  username?: string,
 ) {
+  const types = username ? ['email', 'username'] : ['email'];
   const requestedAt = Date.now();
   const verification = await postData<{ verificationId: string }>(
     request,
     '/api/v1/public/identity/verifications/request',
-    { types: ['email'], identity: identity.did, account, email },
+    { types, identity: identity.did, account, email, username },
   );
   const code = await readMailpitCode(request, mailpitUrl, email, requestedAt);
   return request.post('/api/v1/public/identity/verifications/confirm', {
-    data: { types: ['email'], verificationId: verification.verificationId, code },
+    data: { types, verificationId: verification.verificationId, code },
   });
 }

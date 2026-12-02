@@ -30,6 +30,7 @@ interface TestUpstream {
   baseURL: string;
   apiKey: string;
   model: string;
+  additionalModels?: string[];
 }
 
 /**
@@ -39,13 +40,14 @@ interface TestUpstream {
 export async function createTestToken(baseURL: string, name: string, upstream?: TestUpstream, ownerAuthorization?: string): Promise<TestToken> {
   const authorization = ownerAuthorization ?? `Bearer ${(await acquireRouterToken(baseURL)).token}`;
   const ctx = await apiContext(baseURL, { Authorization: authorization });
+  const models = upstream ? [upstream.model, ...(upstream.additionalModels ?? [])] : [];
   const tokenBody = {
     name,
     unlimited_quota: true,
     unlimited_request_count: true,
     expired_time: upstream ? Math.floor(Date.now() / 1000) + 3600 : -1,
     ...(upstream ? { route_policy: 'personal_only' } : {}),
-    models: upstream?.model ?? '',
+    models: models.join(','),
   };
   let tokenId = '';
   let connectionId = '';
@@ -61,7 +63,7 @@ export async function createTestToken(baseURL: string, name: string, upstream?: 
         throw new Error(`could not create E2E token: ${create.message ?? 'unknown error'}`);
       }
 
-      const model = upstream?.model ?? envFor('router')['ROUTER_PERSONAL_UPSTREAM_MODEL'] ?? 'gpt-4o-mini';
+      const fallbackModel = envFor('router')['ROUTER_PERSONAL_UPSTREAM_MODEL'] ?? 'gpt-4o-mini';
       const connection = (await (
         await ctx.post(PERSONAL_CONNECTIONS, {
           data: {
@@ -69,7 +71,7 @@ export async function createTestToken(baseURL: string, name: string, upstream?: 
             protocol: 'openai',
             base_url: upstream?.baseURL ?? '',
             api_key: upstream?.apiKey ?? 'sk-e2e-test-only',
-            models: [model],
+            models: upstream ? models : [fallbackModel],
             status: 1,
           },
         })

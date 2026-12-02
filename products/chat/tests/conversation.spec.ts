@@ -170,15 +170,36 @@ liveTest(
       .toBe('indigo');
   },
 );
-test(
-  localizedTitle(
+liveTest.describe('Conversation model selection', () => {
+  liveTest.use({ includeSwitchModel: true });
+
+  liveTest(localizedTitle(
     '【LLM 会话(依赖 key/令牌) / UI】 CH-037 会话内切换模型',
     'CH-037 switch model within a conversation',
-  ),
-  async () => {
-    test.skip(true, LLM_REASON + ' Would need multiple available models and an open chat.');
-  },
-);
+  ), async ({ chatWallet, liveConversation }) => {
+    const { page } = chatWallet;
+    const firstModel = process.env.ROUTER_PERSONAL_UPSTREAM_MODEL!.trim();
+    const secondModel = process.env.CHAT_SWITCH_MODEL!.trim();
+    await liveConversation.start('Reply with exactly the word blue.');
+    await expect(liveConversation.reply(/^blue[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+
+    const controls = page.locator('[class*="chat-input-action"].clickable');
+    await controls.filter({ has: page.getByText(firstModel, { exact: true }) }).click();
+    const choices = page.locator('[class*="selector-content"]');
+    await choices.getByText(secondModel + ' (', { exact: false }).click();
+    await expect(controls.filter({ has: page.getByText(secondModel, { exact: true }) })).toBeVisible();
+
+    const input = page.locator('#chat-input');
+    await input.fill('Reply with exactly the word orange.');
+    const [inference] = await Promise.all([
+      page.waitForRequest(req => req.method() === 'POST' && /\/(?:chat\/completions|responses)$/.test(new URL(req.url()).pathname)
+        && JSON.stringify(req.postDataJSON()).includes('exactly the word orange')),
+      liveConversation.send(() => input.press('Enter')),
+    ]);
+    expect(inference.postDataJSON().model).toBe(secondModel);
+    await expect(liveConversation.reply(/^orange[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+  });
+});
 liveTest(
   localizedTitle(
     '【LLM 会话(依赖 key/令牌) / UI】 CH-038 Markdown/代码块渲染',
