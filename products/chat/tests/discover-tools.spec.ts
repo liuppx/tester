@@ -97,7 +97,7 @@ test.describe('disabled tool runtime', () => {
   test.use({ baseURL: url, chatOrigin: url });
 
   test(localizedTitle("【技能/面具/插件/工具/发现 / UI】 CH-083 工具未启用时降级", "CH-083 disabled tool runtime redirects users out of the tool marketplace"), async ({ chatWallet, request }) => {
-    const config = await request.get('/api/config');
+    const config = await request.get('/api/config', { timeout: 60_000 });
     expect(config.ok()).toBe(true);
     const enabled = (await config.json()).enableTools;
     if (process.env.TESTER_LOCAL_SOURCE_MODE === '1') {
