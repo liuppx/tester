@@ -1,12 +1,5 @@
-/**
- * chat — session management (CH-043..CH-050).
- *
- * The workspace bootstraps with a single default session ("通用问答"). Creating
- * additional message-bearing sessions requires a usable model, which is absent
- * here (empty Router catalog, no provider key). So list/switch, search, and
- * persistence are exercised REALLY with the default session; multi-session
- * create/delete/rename/pin/summary/import are skipped with their reasons.
- */
+import type { Page } from '@playwright/test';
+import { liveTest } from '../helpers/live-conversation';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect } from '../fixtures';
 import { loginWithWallet, waitForSidebar, SIDEBAR } from '../helpers/chat-auth';
@@ -53,18 +46,56 @@ test(localizedTitle("【会话管理 / E2E】 CH-049 会话持久化(刷新后�
     .toBeGreaterThanOrEqual(before);
 });
 
-// The following need a second/model-backed session or a feature that isn't present.
-test(localizedTitle("【会话管理 / E2E】 CH-044 新建并删除会话", "CH-044 create and delete a session"), async () => {
-  test.skip(
-    true,
-    'creating a real session requires a usable model; the workspace resets to a single default session offline, so create+delete cannot be exercised deterministically.',
-  );
+liveTest.use({ trace: 'off', screenshot: 'off', video: 'off' });
+
+async function renameSession(page: Page, title: string) {
+  const header = page.locator('[class*="chat-body-main-title"]');
+  await header.click();
+  const dialog = page.locator('.modal-mask');
+  await dialog.locator('input[type="text"]').fill(title);
+  await dialog.getByRole('button', { name: /Confirm/ }).click();
+  await expect(header).toHaveText(title);
+}
+
+liveTest(localizedTitle("【会话管理 / E2E】 CH-044 新建并删除会话", "CH-044 create and delete a session"), async ({ chatWallet, liveConversation }) => {
+  const { page } = chatWallet;
+  const titles = page.locator('[class*="chat-item-title"]');
+  await expect(titles.first()).toBeVisible();
+  const originalTitles = await titles.allTextContents();
+  await liveConversation.start('Reply with exactly the word blue.');
+  await expect(liveConversation.reply(/^blue[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+  await expect(titles).toHaveCount(originalTitles.length + 1);
+  const selected = page.locator('[class*="chat-item-selected"]');
+  await selected.hover();
+  await selected.locator('[class*="chat-item-delete"]').click();
+  await expect(titles).toHaveText(originalTitles);
+  await page.reload();
+  await expect(titles).toHaveText(originalTitles);
 });
-test(localizedTitle("【会话管理 / UI】 CH-045 修改会话标题", "CH-045 rename a session title"), async () => {
-  test.skip(true, 'the session-title edit UI is only reachable inside the model-gated chat view; no model available.');
+
+liveTest(localizedTitle("【会话管理 / UI】 CH-045 修改会话标题", "CH-045 rename a session title"), async ({ chatWallet, liveConversation }) => {
+  const { page } = chatWallet;
+  await liveConversation.start('Reply with exactly the word violet.');
+  await expect(liveConversation.reply(/^violet[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+  const title = 'Renamed conversation ' + Date.now();
+  await renameSession(page, title);
+  await page.reload();
+  await expect(page.locator('[class*="chat-body-main-title"]')).toHaveText(title);
+  await expect(page.locator('[class*="chat-item-selected"] [class*="chat-item-title"]')).toHaveText(title);
 });
-test(localizedTitle("【会话管理 / UI】 CH-046 刷新/自动生成标题", "CH-046 refresh / auto-generate title"), async () => {
-  test.skip(true, 'needs AutoGenerateTitle with a live model (SUMMARIZE/text model) and session content.');
+
+liveTest(localizedTitle("【会话管理 / UI】 CH-046 刷新/自动生成标题", "CH-046 refresh / auto-generate title"), async ({ chatWallet, liveConversation }) => {
+  const { page } = chatWallet;
+  await liveConversation.start('The topic is Saturn. What planet has rings? Reply with just Saturn.');
+  await expect(liveConversation.reply(/^Saturn[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+  await renameSession(page, 'Before refresh');
+  const [response] = await Promise.all([
+    page.waitForResponse(item => item.request().method() === 'POST' &&
+      /\/(?:chat\/completions|responses)$/.test(new URL(item.url()).pathname), { timeout: 45_000 }),
+    page.getByTitle('Refresh Title', { exact: true }).click(),
+  ]);
+  expect(response.ok(), 'Title generation HTTP ' + response.status()).toBe(true);
+  await expect(page.locator('[class*="chat-body-main-title"]')).toHaveText(/Saturn|rings?|土星|行星环/i, { timeout: 45_000 });
 });
 test(localizedTitle("【会话管理 / UI】 CH-047 会话置顶/取消置顶", "CH-047 pin / unpin a session"), async () => {
   test.skip(

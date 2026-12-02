@@ -1,7 +1,7 @@
 /**
  * project — authentication & session (P1).
  *
- * Covers PJ-007, PJ-008, PJ-010, PJ-011(skip), PJ-014, PJ-016, PJ-017(UI),
+ * Covers PJ-007, PJ-008, PJ-010, PJ-014, PJ-016, PJ-017(UI),
  * PJ-018, PJ-019, PJ-020, PJ-021.
  *
  * Auth strategy mirrors the P0 auth spec: throwaway accounts registered over the
@@ -86,15 +86,6 @@ test.describe(localizedTitle("【鉴权与会话守卫】项目认证与会话�
     expect(typeof body.data.token).toBe('string');
     expect(body.data.token.length).toBeGreaterThan(0);
     expect(Number(body.data.userid)).toBeGreaterThan(0);
-  });
-
-  // PJ-011 注册关闭/需邀请码校验
-  test(localizedTitle("【鉴权与会话守卫 / API】 PJ-011 注册关闭/需邀请码校验", "PJ-011 registration close/invite validation"), async () => {
-    test.skip(
-      true,
-      'registration mode is a server-side DB setting (system.reg=open here), not a client param — ' +
-        'switching to reg=close / reg=invite requires admin reconfiguration which is not available',
-    );
   });
 
   // PJ-014 token/expire 查询过期时间

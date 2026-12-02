@@ -3,7 +3,7 @@
  *
  * Covers PJ-046 (transfer owner), PJ-047 (top / un-top), PJ-048 (personal
  * project ordering), PJ-057 (column sort, only_column), PJ-081 (delete
- * workflow), PJ-089 (department read-only view — admin, skipped), PJ-092 (tag
+ * workflow), PJ-092 (tag
  * count capped at 100).
  *
  * Env vars consumed:
@@ -112,11 +112,6 @@ test.describe(localizedTitle("【项目管理】项目管理（P2 API）（proje
     const after = await apiGet(baseURL!, `/api/project/flow/list?project_id=${pid}`, user.token);
     expect(after.ret).toBe(1);
     expect((after.data ?? []).length).toBe(0);
-  });
-
-  // PJ-089 部门只读视角查看项目
-  test(localizedTitle("【项目成员与权限 / API】 PJ-089 部门只读视角查看项目", "PJ-089 department read-only project view"), async () => {
-    test.skip(true, 'Requires an admin-configured department + department-scoped read role; the site admin account is captcha-locked so this cannot be provisioned with a throwaway user.');
   });
 
   // PJ-092 标签数超 100 被拒

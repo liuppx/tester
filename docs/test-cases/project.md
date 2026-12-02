@@ -133,8 +133,8 @@
 ### PJ-011 注册关闭/需邀请码校验
 - 优先级:P1
 - 类型:API
-- 状态:✅ 已实现 — products/project/tests/auth-session-p1.spec.ts
-- 前置条件:分别配置 `reg=close` 与 `reg=invite`
+- 状态:✅ 已实现 — products/project/tests/admin.spec.ts
+- 前置条件:源码模式隔离实例及临时管理员。分别配置 `reg=close` 与 `reg=invite`
 - 步骤:
   1. `reg=close` 时提交注册
   2. `reg=invite` 时提交空/错误 `invite`
@@ -877,8 +877,8 @@
 ### PJ-089 部门只读视角查看项目
 - 优先级:P2
 - 类型:API
-- 状态:⬜ 待实现（受阻）— 部门只读视角需管理员配置部门/角色;管理员账号被验证码锁定,无法以临时账号提供,已在 spec 以 test.skip 记录(products/project/tests/project-p2.spec.ts)
-- 前置条件:部门负责人对下属部门项目开放只读视角
+- 状态:✅ 已实现 — products/project/tests/admin.spec.ts
+- 前置条件:源码模式隔离实例及临时管理员。部门负责人对下属部门项目开放只读视角
 - 步骤:
   1. 以部门负责人 `api/project/one`/`column/lists` 读取
 - 预期结果:可只读查看,写操作仍被 `userProject` 拦截

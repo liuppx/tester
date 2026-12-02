@@ -132,3 +132,79 @@ test(localizedTitle('【团队/会员管理(管理员) / API】 PJ-129 部门列
   expect(removed.ret).toBe(1);
   expect((await list()).some((item) => item.id === department.id)).toBe(false);
 });
+
+type AdminSession = { url: string; token: string };
+
+async function withSystemSettings(
+  admin: AdminSession,
+  use: (update: (fields: Record<string, string>) => Promise<void>) => Promise<void>,
+) {
+  const settings = await apiGet(admin.url, '/api/system/setting?type=all', admin.token);
+  expect(settings.ret).toBe(1);
+  const save = async (fields: Record<string, string>) => {
+    const result = await apiPost(admin.url, '/api/system/setting?type=save',
+      { ...settings.data, ...fields }, admin.token, { platform: 'web' });
+    expect(result.ret, result.msg).toBe(1);
+  };
+  try {
+    await use(save);
+  } finally {
+    await save({});
+  }
+}
+
+test(localizedTitle('【鉴权与会话守卫 / API】 PJ-011 注册关闭/需邀请码校验', 'PJ-011 registration close/invite validation'), async ({ admin }) => {
+  const { email, password } = member();
+  const register = (invite: string) => apiPost(admin.url, '/api/users/login', { type: 'reg', email, password, invite });
+  await withSystemSettings(admin, async update => {
+    await update({ reg: 'close' });
+    expect(await register('')).toMatchObject({ ret: 0, msg: '未开放注册' });
+    const invitation = randomBytes(8).toString('hex');
+    await update({ reg: 'invite', reg_invite: invitation });
+    for (const invalid of ['', 'invalid']) {
+      expect(await register(invalid)).toMatchObject({ ret: 0, msg: '请输入正确的邀请码' });
+    }
+    const accepted = await register(invitation);
+    expect(accepted.ret, accepted.msg).toBe(1);
+    expect(Number(accepted.data.userid)).toBeGreaterThan(0);
+  });
+});
+
+test(localizedTitle('【项目成员与权限 / API】 PJ-089 部门只读视角查看项目', 'PJ-089 department read-only project view'), async ({ admin }) => {
+  const owner = member();
+  const created = await apiPost(admin.url, '/api/users/createuser', { ...owner, changepass: 0 }, admin.token);
+  expect(created.ret, created.msg).toBe(1);
+  const manager = await loginPassword(admin.url, owner.email, owner.password);
+  expect(manager.ret, manager.msg).toBe(1);
+  const name = 'Dept ' + randomBytes(4).toString('hex');
+  const params = new URLSearchParams({ name, owner_userid: String(created.data.userid) });
+  const added = await apiGet(admin.url, '/api/users/department/add?' + params, admin.token);
+  expect(added.ret, added.msg).toBe(1);
+  const departments = await apiGet<{ id: number; name: string }[]>(admin.url, '/api/users/department/list', admin.token);
+  const department = departments.data.find(row => row.name === name);
+  if (!department) throw new Error('Department missing from admin list');
+  try {
+    const account = member();
+    const assigned = await apiPost(admin.url, '/api/users/createuser', {
+      ...account, changepass: 0, department: [department.id],
+    }, admin.token);
+    expect(assigned.ret, assigned.msg).toBe(1);
+    const staff = await loginPassword(admin.url, account.email, account.password);
+    expect(staff.ret, staff.msg).toBe(1);
+    const project = await createProject(admin.url, staff.data.token, { name });
+    const path = '/api/project/one?project_id=' + project.id + '&department_owner_ids=' + department.id;
+    await withSystemSettings(admin, async update => {
+      await update({ department_owner_project_view: 'open' });
+      const read = await apiGet(admin.url, path, manager.data.token);
+      expect(read.ret, read.msg).toBe(1);
+      expect(read.data).toMatchObject({ name, department_readonly: true });
+      const write = await apiPost(admin.url, '/api/project/update',
+        { project_id: project.id, name: name + ' edit' }, manager.data.token);
+      expect(write).toMatchObject({ ret: -4001, msg: '项目不存在或不在成员列表内' });
+      expect((await apiGet(admin.url, path, staff.data.token)).data.name).toBe(name);
+    });
+  } finally {
+    const removed = await apiGet(admin.url, '/api/users/department/del?id=' + department.id, admin.token);
+    expect(removed.ret, removed.msg).toBe(1);
+  }
+});

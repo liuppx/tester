@@ -457,8 +457,8 @@
 ### CH-044 新建并删除会话
 - 优先级:P0
 - 类型:E2E
-- 状态:⬜ 待实现
-- 前置条件:已登录
+- 状态:✅ 已实现 — products/chat/tests/sessions.spec.ts
+- 前置条件:源码模式、钱包身份及可调用真实模型的 Router BYOK 连接。
 - 步骤:
   1. 新建一个会话
   2. 对其执行删除
@@ -467,8 +467,8 @@
 ### CH-045 修改会话标题
 - 优先级:P1
 - 类型:UI
-- 状态:⬜ 待实现
-- 前置条件:存在会话
+- 状态:✅ 已实现 — products/chat/tests/sessions.spec.ts
+- 前置条件:源码模式、钱包身份及可调用真实模型的 Router BYOK 连接。
 - 步骤:
   1. 编辑会话主题(`Chat.EditMessage`/标题编辑)修改标题
 - 预期结果:标题更新并持久化
@@ -476,8 +476,8 @@
 ### CH-046 刷新/自动生成标题
 - 优先级:P2
 - 类型:UI
-- 状态:⬜ 待实现
-- 前置条件:`AutoGenerateTitle` 开启,会话已有内容
+- 状态:✅ 已实现 — products/chat/tests/sessions.spec.ts
+- 前置条件:源码模式、钱包身份及可调用真实模型的 Router BYOK 连接。
 - 步骤:
   1. 点击"刷新标题(RefreshTitle)"或依赖自动生成
 - 预期结果:根据对话内容生成新的会话标题
