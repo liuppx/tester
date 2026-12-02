@@ -36,9 +36,9 @@ interface TestUpstream {
  * Create an isolated token for E2E assertions. Live callers provide the BYOK
  * upstream. Token lifecycle callers can obtain an entitlement without inference.
  */
-export async function createTestToken(baseURL: string, name: string, upstream?: TestUpstream): Promise<TestToken> {
-  const { token } = await acquireRouterToken(baseURL);
-  const ctx = await apiContext(baseURL, { Authorization: `Bearer ${token}` });
+export async function createTestToken(baseURL: string, name: string, upstream?: TestUpstream, ownerAuthorization?: string): Promise<TestToken> {
+  const authorization = ownerAuthorization ?? `Bearer ${(await acquireRouterToken(baseURL)).token}`;
+  const ctx = await apiContext(baseURL, { Authorization: authorization });
   const tokenBody = {
     name,
     unlimited_quota: true,

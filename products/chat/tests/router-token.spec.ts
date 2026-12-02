@@ -8,8 +8,9 @@
  * panel, and the top-up redirect boundary.
  */
 import { localizedTitle } from '../../../shared/title';
-import { test, expect, type ChatWallet } from '../fixtures';
+import { test, expect, baseURLFor, envFor, type ChatWallet } from '../fixtures';
 import { loginWithWallet, openRoute } from '../helpers/chat-auth';
+import { createTestToken, type TestToken } from '../../router/helpers/test-token';
 import { readPersistedState } from '../helpers/storage';
 
 async function openRouter(wallet: ChatWallet, search = '') {
@@ -34,46 +35,74 @@ test(localizedTitle("【Router 令牌与充值 / UI】 CH-072 Router 页展示�
   expect(optionCount).toBeGreaterThan(0);
 });
 
-// CH-073 — selecting a token persists it into the access store.
-test(localizedTitle("【Router 令牌与充值 / E2E】 CH-073 选择令牌用于会话", "CH-073 selecting a token persists selectedRouterToken"), async ({ chatWallet }) => {
-  const { page } = chatWallet;
-  await openRouter(chatWallet);
-  const select = page.locator('[data-router-section="token"] select');
-  const isDisabled = await select.isDisabled();
-  const values = await select.locator('option').evaluateAll((opts) =>
-    (opts as HTMLOptionElement[]).map((o) => o.value).filter((v) => v.length > 0),
-  );
-  test.skip(
-    isDisabled || values.length === 0,
-    'no selectable public tokens returned by the Router backend — cannot exercise token selection',
-  );
-  await select.selectOption(values[0]);
-  await expect
-    .poll(async () => (await readPersistedState(page, 'access-control'))?.selectedRouterToken, {
-      timeout: 5_000,
-    })
-    .toBe(values[0]);
+const tokenTest = test.extend<{ ownedTokens: TestToken[] }>({
+  ownedTokens: async ({ chatWallet }, use) => {
+    const router = baseURLFor('router');
+    if (!router) throw new Error('Chat token selection requires a Router instance');
+    const { page } = chatWallet;
+    const list = page.waitForRequest(req => new URL(req.url()).origin === new URL(router).origin
+      && new URL(req.url()).pathname === '/api/v1/public/token/' && req.method() === 'GET');
+    await openRouter(chatWallet);
+    const owner = await (await list).headerValue('authorization');
+    if (!owner) throw new Error('Chat did not authorize its Router token list request');
+    const { ROUTER_PERSONAL_UPSTREAM_BASE_URL: baseURL, ROUTER_PERSONAL_UPSTREAM_KEY: apiKey, ROUTER_PERSONAL_UPSTREAM_MODEL: model } = envFor('router');
+    if (!baseURL || !apiKey || !model) throw new Error('Configure the Chat Router BYOK test account');
+    const tokens: TestToken[] = [];
+    try {
+      tokens.push(await createTestToken(router, 'chat-primary', { baseURL, apiKey, model }, owner));
+      tokens.push(await createTestToken(router, 'chat-secondary', undefined, owner));
+      await page.reload();
+      await use(tokens);
+    } finally {
+      for (const token of tokens.reverse()) await token.cleanup();
+    }
+  },
 });
 
-// CH-074 — bootstrap auto-selects an available public token (ensureRouterToken).
-test(localizedTitle("【Router 令牌与充值 / E2E】 CH-074 自动挑选可用公共令牌(引导)", "CH-074 bootstrap auto-picks an available public token"), async ({ chatWallet }) => {
+tokenTest.use({ trace: 'off', screenshot: 'off', video: 'off' });
+
+tokenTest(localizedTitle("【Router 令牌与充值 / E2E】 CH-073 选择令牌用于会话", "CH-073 selecting a token persists selectedRouterToken"), async ({ chatWallet, ownedTokens }) => {
   const { page } = chatWallet;
-  await openRouter(chatWallet);
-  // Give bootstrap a moment to resolve a token.
-  await page.waitForTimeout(1500);
-  const selected =
-    (await readPersistedState(page, 'access-control'))?.selectedRouterToken || '';
-  const options = await page
-    .locator('[data-router-section="token"] select option')
-    .evaluateAll((opts) =>
-      (opts as HTMLOptionElement[]).map((o) => o.value).filter((v) => v.length > 0),
-    );
-  test.skip(
-    options.length === 0,
-    'no public tokens available from the Router backend — nothing to auto-pick',
-  );
-  // With tokens available, a token should be auto-selected on bootstrap.
-  expect(selected.length).toBeGreaterThan(0);
+  const savedToken = async () => (await readPersistedState(page, 'access-control'))?.selectedRouterToken;
+  await expect.poll(async () => Boolean(await savedToken())).toBe(true);
+  await openRoute(page, '/router');
+  const select = page.locator('[data-router-section="token"] select');
+  await expect(select).toBeEnabled();
+  const selected = await select.inputValue();
+  const other = ownedTokens.find(token => token.key !== selected)!;
+  const label = await select.locator('option').filter({ hasText: other.name }).innerText();
+  await select.selectOption({ label });
+  const saved = async () => (await readPersistedState(page, 'access-control'))?.selectedRouterToken === other.key;
+  await expect.poll(saved).toBe(true);
+  await page.reload();
+  await expect.poll(saved).toBe(true);
+  await openRoute(page, '/router');
+  await expect.poll(async () => (await select.inputValue()) === other.key).toBe(true);
+  await openRoute(page, '/new-chat');
+  const model = envFor('router').ROUTER_PERSONAL_UPSTREAM_MODEL!;
+  const selector = page.locator('[class*="model-selector"] select');
+  const value = await selector.locator(`option[value^=${JSON.stringify(model + '@')}]`).first().getAttribute('value');
+  expect(value).toBeTruthy();
+  await selector.selectOption(value!);
+  const prompt = page.locator('textarea[class*="launch-input"]');
+  await prompt.fill('Reply only with the word indigo.');
+  const [reply] = await Promise.all([
+    page.waitForResponse(res => res.request().method() === 'POST'
+      && new URL(res.url()).origin === new URL(baseURLFor('router')!).origin
+      && /\/(?:chat\/completions|responses)$/.test(new URL(res.url()).pathname)),
+    prompt.press('Enter'),
+  ]);
+  expect(reply.ok()).toBe(true);
+  expect(await reply.request().headerValue('authorization') === `Bearer ${other.key}`).toBe(true);
+  await expect(page.getByText(/^indigo[.!]?$/i).last()).toBeVisible({ timeout: 45_000 });
+});
+
+tokenTest(localizedTitle("【Router 令牌与充值 / E2E】 CH-074 自动挑选可用公共令牌(引导)", "CH-074 bootstrap auto-picks an available public token"), async ({ chatWallet, ownedTokens }) => {
+  const { page } = chatWallet;
+  await expect.poll(async () => {
+    const key = (await readPersistedState(page, 'access-control'))?.selectedRouterToken;
+    return ownedTokens.some(token => token.key === key);
+  }).toBe(true);
 });
 
 // CH-075 — token usage / balance status panel is rendered.
