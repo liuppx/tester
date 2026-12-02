@@ -326,9 +326,10 @@ liveTest(
     const code = 'Orba-' + randomBytes(3).toString('hex');
     const input = page.locator('#chat-input');
     const background = 'The crew reviewed the launch checklist. '.repeat(72);
-    await input.fill(background + ' The mission code is ' + code + '. Remember it. Reply only ACK.');
+    await input.fill('Mission briefing for ' + code + '. ' + background
+      + 'The mission code is the one detail to retain for the handover. What is our mission code?');
     await liveConversation.send(() => input.press('Enter'));
-    await expect(liveConversation.reply(/^ACK[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+    await expect(liveConversation.reply(new RegExp(code))).toBeVisible({ timeout: 45_000 });
     const memory = async () => {
       const state = await readPersistedState(page, 'chat-next-web-store');
       const current = state?.sessions?.[state.currentSessionIndex];
@@ -341,7 +342,12 @@ liveTest(
       page.waitForRequest(req => req.method() === 'POST' && /\/(?:chat\/completions|responses)$/.test(new URL(req.url()).pathname)),
       liveConversation.send(() => input.press('Enter')),
     ]);
-    expect(sent.postData()).toContain(JSON.stringify(summary).slice(1, -1));
+    const payload = sent.postDataJSON();
+    const messages = payload.messages ?? payload.input;
+    const instructions = [payload.instructions, ...messages
+      .filter((message: { role: string }) => ['system', 'developer'].includes(message.role))
+      .map((message: { content: unknown }) => message.content)];
+    expect(JSON.stringify(instructions)).toContain(JSON.stringify(summary).slice(1, -1));
     await expect(liveConversation.reply(new RegExp(code))).toBeVisible({ timeout: 45_000 });
   },
 );

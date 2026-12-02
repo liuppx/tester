@@ -75,6 +75,8 @@ test.describe(localizedTitle("【WebDAV 文件访问协议】WebDAV 突变动词
     try {
       const mkcol = await ctx.fetch(dirPath, { method: 'MKCOL' });
       expect(mkcol.status()).toBe(201);
+      const existing = await ctx.fetch(dirPath, { method: 'MKCOL' });
+      expect(existing.status()).toBe(405);
 
       // PROPFIND the parent collection and confirm the new dir is listed.
       const propfind = await ctx.fetch(`${prefix()}/`, {
