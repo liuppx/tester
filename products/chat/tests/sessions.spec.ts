@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { readPersistedState } from '../helpers/storage';
 import type { Page } from '@playwright/test';
 import { liveTest } from '../helpers/live-conversation';
 import { localizedTitle } from '../../../shared/title';
@@ -103,9 +106,41 @@ test(localizedTitle("【会话管理 / UI】 CH-047 会话置顶/取消置顶", 
     'no session-level pin feature exists in this build — the Pin action is message-level (Chat.Actions.Pin), not a sidebar session pin. Flagged as a product gap vs. the case spec.',
   );
 });
-test(localizedTitle("【会话管理 / E2E】 CH-050 会话数据导入/合并", "CH-050 import / merge session data"), async () => {
-  test.skip(
-    true,
-    'no local session-import UI in this build; session import/merge happens only via WebDAV cloud-sync, which needs a configured+ready sync backend and account data.',
-  );
+liveTest(localizedTitle("【会话管理 / E2E】 CH-050 会话数据导入/合并", "CH-050 import / merge session data"), async ({ chatWallet, liveConversation }) => {
+  const { page } = chatWallet;
+  await liveConversation.start('Reply with exactly the word aqua.');
+  await expect(liveConversation.reply(/^aqua[.!]?$/i)).toBeVisible({ timeout: 45_000 });
+  await renameSession(page, 'Local conversation');
+  await page.goto(new URL('/#/storage', page.url()).href);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Local dataExport' }).click(),
+  ]);
+  const file = await download.path();
+  if (!file) throw new Error('Chat did not produce a local backup file');
+  const backup = JSON.parse(await readFile(file, 'utf8'));
+  await download.delete();
+  type Session = { id: string; topic: string; messages: { id: string; content: string }[] };
+  const chat = backup['chat-next-web-store'] as { sessions: Session[] };
+  const local = chat.sessions.find(item => item.topic === 'Local conversation');
+  if (!local) throw new Error('Exported backup is missing the current conversation');
+  const imported = { ...local, id: randomUUID(), topic: 'Imported conversation',
+    messages: local.messages.map(message => ({ ...message, id: randomUUID() })) };
+  chat.sessions.push(imported);
+  const payload = { name: 'conversation-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) };
+  const titles = page.locator('[class*="chat-item-title"]');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByRole('button', { name: 'Local dataImport' }).click(),
+    ]);
+    await Promise.all([page.waitForEvent('domcontentloaded'), chooser.setFiles(payload)]);
+    for (const session of [local, imported]) {
+      await expect(titles.filter({ hasText: session.topic })).toHaveCount(1);
+      const state = await readPersistedState<{ sessions: Session[] }>(page, 'chat-next-web-store');
+      const saved = state?.sessions.find(item => item.id === session.id);
+      expect(saved?.messages.map(m => m.id)).toEqual(session.messages.map(m => m.id));
+      expect(saved?.messages.some(m => typeof m.content === 'string' && /^aqua[.!]?$/i.test(m.content.trim()))).toBe(true);
+    }
+  }
 });
