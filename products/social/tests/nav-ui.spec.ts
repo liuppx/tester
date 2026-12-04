@@ -50,18 +50,6 @@ test(localizedTitle("【SPA 登录界面(钱包 / 通行证) / UI】 SO-UI-010 �
   expect(popup.url()).toContain('/identity/authorize');
 });
 
-// SO-UI-011 (P1) — QR-login polling success -> redirect to chat.
-// DEGRADED SKIP: the poll only flips to `approved` after a real passport device
-// approves the request out-of-band; there is no way to complete the approval
-// from an automated e2e run (no credential probing), so success can't be reached.
-test(localizedTitle("【SPA 登录界面(钱包 / 通行证) / E2E】 SO-UI-011 二维码登录状态轮询成功后跳转聊天页", "SO-UI-011 QR-login polling success redirects to chat"), async () => {
-  test.skip(
-    true,
-    'QR-login completion needs an external passport device to approve the session; ' +
-      'the login/status poll cannot reach `approved` from an automated run.',
-  );
-});
-
 // SO-UI-013 (P1) — left nav renders chat / friends / groups entries.
 test(localizedTitle("【前端导航与聊天界面 / UI】 SO-UI-013 左侧导航渲染聊天/好友/群组三入口", "SO-UI-013 left nav renders chat/friends/groups entries"), async ({ page }) => {
   skipIfNoStack();

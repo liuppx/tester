@@ -11,7 +11,7 @@
 | --- | --- | --- | --- |
 | 一、登录与注册 | 10 | 10 | 0 |
 | 二、鉴权与会话守卫 | 4 | 3 | 1 |
-| 三、SPA 登录界面(钱包 / 通行证) | 11 | 10 | 1 |
+| 三、SPA 登录界面(钱包 / 通行证) | 11 | 11 | 0 |
 | 四、Web3 身份认证(SIWE / web3-identity) | 9 | 9 | 0 |
 | 五、用户资料与搜索 | 5 | 5 | 0 |
 | 六、好友与联系人 | 5 | 5 | 0 |
@@ -23,9 +23,9 @@
 | 十二、音视频通话(RTC 信令) | 2 | 1 | 1 |
 | 十三、前端导航与聊天界面 | 10 | 7 | 3 |
 | 十四、服务探活与冒烟 | 3 | 3 | 0 |
-| **合计** | **87** | **81** | **6** |
+| **合计** | **87** | **82** | **5** |
 
-> 待实现的 6 项均为**已文档化的降级跳过(test.skip)**,而非缺失覆盖:SO-API-014(需服务端 HMAC 密钥伪造过期 JWT)、SO-UI-011(需外部通行证设备离线审批)、SO-API-063(需在线 WS 对端接听)、SO-UI-018(需真实麦克风 getUserMedia)、SO-UI-019(@ 成员名册依赖未完成的 IM WebSocket 握手)、SO-UI-021(需真实摄像头/麦克风 + 在线对端)。
+> `SO-UI-011` 已支持独立 Android 执行机，默认批次继续跳过。其余环境依赖见各条目。[扫码登录运行手册](../social-passport-e2e-runbook.md)
 
 > 说明:Yeying Social 是仿微信的网页版即时通讯(IM)系统,后端 `platform` 模块(HTTP,8888)+ `server` 模块(Netty WebSocket 推送,8878)+ `rtc`(WebRTC 信令,8890)+ `web3-identity`(SIWE/UCAN,8901)。前端为 Vue 3 SPA(hash 路由,`createWebHashHistory`),经 8082 的 dev proxy 将 `/api/*` 代理到后端 `/*`(**直连后端 8888 时不带 `/api` 前缀**)。
 > 鉴权口径:登录成功返回 JWT 信封 `{accessToken, accessTokenExpiresIn, refreshToken, refreshTokenExpiresIn}`;受保护接口由 Spring MVC `AuthInterceptor` 校验,token 通过**自定义请求头 `accessToken`** 传递(**非** `Authorization: Bearer`)。公共放行路径:`/login`、`/register`、`/refreshToken`、`/*/upload`(即 `/image/upload`、`/file/upload`)、`/identity/login/*`、`/identity/callback`、swagger。前端 axios 拦截器在 401 时自动 `PUT /refreshToken` 续期,失败则重定向回 `/`。
@@ -264,12 +264,12 @@
 ### SO-UI-011 二维码登录状态轮询成功后跳转聊天页
 - 优先级:P1
 - 类型:E2E
-- 状态:⬜ 待实现(降级跳过)— products/social/tests/nav-ui.spec.ts(登录 status 轮询只有在外部通行证设备离线审批后才会置为 approved,自动化运行无法完成审批;遵守"不探测凭据",test.skip 干净降级)
-- 前置条件:identity 模式,mock/完成 passport 审批使 `GET /identity/login/status` 返回成功
+- 状态:已实现独立运行，缺少手机执行器时跳过。见 [`passport-qr.spec.ts`](../../products/social/tests/passport-qr.spec.ts)。
+- 前置条件:准备可访问隔离 Node、Social 的 Android 模拟器和已登记的测试 Passkey。
 - 步骤:
-  1. 切换 identity 模式,SPA 每 2s 轮询 `login/status`
-  2. 状态置为已确认后返回 token
-- 预期结果:写入 sessionStorage(accessToken/refreshToken/ucan)并 `push('/home/chat')`
+  1. 桌面切换到通行证登录，显示当轮二维码并开始轮询。
+  2. Android 从相机识别二维码，提交 Passkey，并把授权回调送回 Social。
+- 预期结果:原桌面页面进入 `/#/home/chat`，`GET /api/user/self` 返回 HTTP 成功和业务码 `200`。
 
 ---
 
