@@ -2,15 +2,15 @@
 
 > 测试人员视角整理的**应有** E2E 用例清单,作为实现依据。
 > 状态说明:✅ 已实现(链接到 spec) / ⬜ 待实现。
-> 端点:前端 8082 · 后端 8888(/api 代理) · 账号 SOCIAL_USER/SOCIAL_PASS
-> 最后更新:2026-09-17
+> 端点:前端 8053 · 后端 8888(/api 代理) · 账号 SOCIAL_USER/SOCIAL_PASS
+> 最后更新:2026-12-03
 
 ## 覆盖总览
 
 | 模块 | 用例数 | 已实现 | 待实现 |
 | --- | --- | --- | --- |
 | 一、登录与注册 | 10 | 10 | 0 |
-| 二、鉴权与会话守卫 | 4 | 3 | 1 |
+| 二、鉴权与会话守卫 | 4 | 4 | 0 |
 | 三、SPA 登录界面(钱包 / 通行证) | 11 | 11 | 0 |
 | 四、Web3 身份认证(SIWE / web3-identity) | 9 | 9 | 0 |
 | 五、用户资料与搜索 | 5 | 5 | 0 |
@@ -20,14 +20,14 @@
 | 九、群聊消息 | 6 | 6 | 0 |
 | 十、文件与媒体上传 | 3 | 3 | 0 |
 | 十一、AI 助手 | 3 | 3 | 0 |
-| 十二、音视频通话(RTC 信令) | 2 | 1 | 1 |
-| 十三、前端导航与聊天界面 | 10 | 7 | 3 |
+| 十二、音视频通话(RTC 信令) | 2 | 2 | 0 |
+| 十三、前端导航与聊天界面 | 10 | 10 | 0 |
 | 十四、服务探活与冒烟 | 3 | 3 | 0 |
-| **合计** | **87** | **82** | **5** |
+| **合计** | **87** | **87** | **0** |
 
-> `SO-UI-011` 已支持独立 Android 执行机，默认批次继续跳过。其余环境依赖见各条目。[扫码登录运行手册](../social-passport-e2e-runbook.md)
+> 表中统计业务场景的实现数量。批次通过、失败和跳过数量以对应的执行报告为准。`SO-UI-011` 的桌面跨浏览器授权在全量批次执行，真实 Android 扫码路径由独立执行器补充验证。[扫码登录运行手册](../social-passport-e2e-runbook.md)
 
-> 说明:Yeying Social 是仿微信的网页版即时通讯(IM)系统,后端 `platform` 模块(HTTP,8888)+ `server` 模块(Netty WebSocket 推送,8878)+ `rtc`(WebRTC 信令,8890)+ `web3-identity`(SIWE/UCAN,8901)。前端为 Vue 3 SPA(hash 路由,`createWebHashHistory`),经 8082 的 dev proxy 将 `/api/*` 代理到后端 `/*`(**直连后端 8888 时不带 `/api` 前缀**)。
+> 说明:Yeying Social 是仿微信的网页版即时通讯(IM)系统,后端 `platform` 模块(HTTP,8888)+ `server` 模块(Netty WebSocket 推送,8878)+ `rtc`(WebRTC 信令,8890)+ `web3-identity`(SIWE/UCAN,8901)。前端为 Vue 3 SPA(hash 路由,`createWebHashHistory`),经 8053 的 dev proxy 将 `/api/*` 代理到后端 `/*`(**直连后端 8888 时不带 `/api` 前缀**)。
 > 鉴权口径:登录成功返回 JWT 信封 `{accessToken, accessTokenExpiresIn, refreshToken, refreshTokenExpiresIn}`;受保护接口由 Spring MVC `AuthInterceptor` 校验,token 通过**自定义请求头 `accessToken`** 传递(**非** `Authorization: Bearer`)。公共放行路径:`/login`、`/register`、`/refreshToken`、`/*/upload`(即 `/image/upload`、`/file/upload`)、`/identity/login/*`、`/identity/callback`、swagger。前端 axios 拦截器在 401 时自动 `PUT /refreshToken` 续期,失败则重定向回 `/`。
 > 说明:web3-identity(8901)独立服务,其控制器路径自带 `/api/v1/public/auth/*`,`profile` 接口用 `Authorization: Bearer` 且兼容 UCAN。`web3-graph`(8902)/`web3-incentive`(8903)当前仅为 `@SpringBootApplication` 空壳,**无任何 HTTP 端点**(关注/积分接口尚未实现),故不纳入用例。前端无路由守卫,直接访问 `#/home/chat` 不会被拦截,但受保护 API 会 401 → 重定向回登录页。
 
@@ -161,11 +161,12 @@
 ### SO-API-014 过期 accessToken 被拒
 - 优先级:P1
 - 类型:API
-- 状态:⬜ 待实现(降级跳过)— products/social/tests/auth-api.spec.ts(需服务端 HMAC 密钥才能伪造签名合法的过期 JWT;遵守"不探测/猜测凭据"原则,test.skip 干净降级)
-- 前置条件:构造/等待一个过期的 accessToken(默认有效期 1800s)
+- 状态:✅ 已实现 — products/social/tests/auth-api.spec.ts
+- 前置条件:批次启动专用 web3-identity 实例并注入 `SOCIAL_SHORT_TTL_IDENTITY_URL`，令牌有效期为 5 秒。
 - 步骤:
-  1. 携带已过期 `accessToken` 头请求任意受保护接口(如 `GET /friend/list`)
-- 预期结果:返回鉴权失败;前端场景下触发 axios 401 自动刷新流程
+  1. 使用随机测试钱包完成 SIWE 登录，携带颁发的令牌请求 `GET /user/self`。
+  2. 使用同一令牌和端点轮询直到过期。
+- 预期结果:首次请求返回该钱包的用户资料，过期后业务码为 401。
 
 ---
 
@@ -264,12 +265,13 @@
 ### SO-UI-011 二维码登录状态轮询成功后跳转聊天页
 - 优先级:P1
 - 类型:E2E
-- 状态:已实现独立运行，缺少手机执行器时跳过。见 [`passport-qr.spec.ts`](../../products/social/tests/passport-qr.spec.ts)。
-- 前置条件:准备可访问隔离 Node、Social 的 Android 模拟器和已登记的测试 Passkey。
+- 状态:✅ 已实现 — products/social/tests/nav-ui.spec.ts；真实 Android 扫码补充验证 — products/social/tests/passport-qr.spec.ts
+- 前置条件:全量用例需要 Social、Node、Mailpit 和钱包插件可用。Android 扫码补充验证还需要已登记 Passkey 的 Android 模拟器和独立执行器。
 - 步骤:
-  1. 桌面切换到通行证登录，显示当轮二维码并开始轮询。
-  2. Android 从相机识别二维码，提交 Passkey，并把授权回调送回 Social。
-- 预期结果:原桌面页面进入 `/#/home/chat`，`GET /api/user/self` 返回 HTTP 成功和业务码 `200`。
+  1. 桌面在 Social 登录页切换到通行证模式，等待本次授权请求的二维码。
+  2. 默认自动化在独立浏览器中使用本批次新建并完成邮箱验证的钱包身份签署授权，通过 Node 批准请求并访问 Social 回调。
+  3. Android 补充验证由相机扫描二维码，完成 Passkey 授权并送达 Social 回调。
+- 预期结果:桌面原页面通过状态轮询进入聊天页，保存刷新令牌，且用户资料中的钱包地址与授权身份一致。Android 补充验证需另外配置执行器，见[扫码登录运行手册](../social-passport-e2e-runbook.md)。
 
 ---
 
@@ -752,7 +754,7 @@
 ### SO-API-063 发起 1:1 通话信令
 - 优先级:P2
 - 类型:API
-- 状态:⬜ 待实现(降级跳过)— products/social/tests/rtc-api.spec.ts(/webrtc/private/call 需将呼叫经 IM WebSocket 推给在线被叫,自动化 API 运行无在线 WS 对端,各变体均返回通用 500;test.skip 干净降级)
+- 状态:✅ 已实现 — products/social/tests/rtc-api.spec.ts
 - 前置条件:已登录,存在被叫好友
 - 步骤:
   1. `POST /webrtc/private/call?uid=<对方>&mode=<voice|video>`
@@ -822,7 +824,7 @@
 ### SO-UI-018 发送图片/文件/语音消息
 - 优先级:P1
 - 类型:E2E
-- 状态:⬜ 待实现(降级跳过)— products/social/tests/nav-ui.spec.ts(语音消息需真实麦克风采集 getUserMedia,headless 无法提供;图片/文件上传契约已由 SO-API-056/SO-API-057 real-green 覆盖)
+- 状态:✅ 已实现 — products/social/tests/chat-ui.spec.ts
 - 前置条件:已认证会话,已选中会话
 - 步骤:
   1. 点击工具栏"发送图片"/"发送文件"选择文件(经 `/image/upload` 或 `/file/upload`)
@@ -832,7 +834,7 @@
 ### SO-UI-019 群聊 @ 成员
 - 优先级:P2
 - 类型:UI
-- 状态:⬜ 待实现(降级跳过)— products/social/tests/nav-ui.spec.ts(ChatAtBox 弹窗依赖经 IM WebSocket(/ws)加载的群成员名册,该握手在本环境未完成,`@` 触发的 `.chat-at-box` 渲染为空且保持隐藏;@ 消息契约 GroupMessageDTO.atUserIds 由群发送 API 覆盖;test.skip 干净降级)
+- 状态:✅ 已实现 — products/social/tests/nav-ui.spec.ts
 - 前置条件:已认证会话,进入某群聊
 - 步骤:
   1. 在群聊输入框触发 `chat-at-box`(`ChatAtBox`)选择成员
@@ -852,7 +854,7 @@
 ### SO-UI-021 从聊天窗口发起语音/视频通话弹出通话面板
 - 优先级:P2
 - 类型:UI
-- 状态:⬜ 待实现(降级跳过)— products/social/tests/nav-ui.spec.ts(RtcPrivateVideo 需真实 getUserMedia 摄像头/麦克风(headless 不可用),且 /webrtc/private/call 需在线 WS 被叫方(见 SO-API-063);test.skip 干净降级)
+- 状态:✅ 已实现 — products/social/tests/nav-ui.spec.ts
 - 前置条件:已认证会话,选中好友会话,rtc 服务可用
 - 步骤:
   1. 点击工具栏"语音通话"/"视频通话"(`showPrivateVideo('voice'|'video')`)
