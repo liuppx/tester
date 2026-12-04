@@ -4,6 +4,8 @@
 >
 > 作者 @SyaOtiLan · 试点用例 `SO-UI-011` · 评审人、实施窗口待定
 
+实现与配置步骤见[运行手册](social-passport-e2e-runbook.md)。
+
 ## 0. 摘要
 
 让 Tester 自动验证 Social 的跨设备登录。桌面 Playwright 发起登录，Android 模拟器扫描当轮二维码并通过 Passkey 确认，原桌面页面随后进入聊天页。UU 隔离环境已连续通过 3 轮。首期在独立执行机单独运行，评审需要确定执行机、测试身份和后续调度归属。

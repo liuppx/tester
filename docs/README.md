@@ -15,7 +15,7 @@
 | 核对产品的首轮证据和复测进展 | [E2E 基线](e2e-baseline.md) |
 | 了解产品、中间件和跨产品依赖 | [依赖关系](project-dependency-map.md) |
 | 查看产品用例范围与维护约定 | [测试用例目录](test-cases/README.md) |
-| 评审 Social 跨设备扫码登录的自动化接入 | [跨设备扫码登录技术方案](social-passport-e2e-proposal.md) |
+| 评审或复跑 Social 跨设备扫码登录 | [技术方案](social-passport-e2e-proposal.md) · [运行手册](social-passport-e2e-runbook.md) |
 | 了解 Tester Web 产品目标与已确认交互 | [Web 产品目标](web-product-brief.md) |
 
 ## 维护规则
