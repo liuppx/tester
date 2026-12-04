@@ -3,7 +3,7 @@
 > 测试人员视角整理的**应有** E2E 用例清单,作为实现依据。
 > 状态说明:✅ 已实现(链接到 spec) / ⬜ 待实现 / 🐞 已实现但被真实产品缺陷阻塞(`test.fixme`,产品修复后即恢复真跑)。
 > 形态:浏览器扩展(popup + service worker + dApp provider)。基于 MV3,名称「夜莺钱包 / YeYing Wallet」,rdns `io.github.yeying`。
-> 最后更新:2026-10-29
+> 最后更新:2026-12-04
 
 ## 覆盖总览
 
@@ -19,7 +19,8 @@
 | 八、dApp 连接与 Provider | 13     | 13     | 0      |
 | 九、错误、异常与安全边界 | 4      | 4      | 0      |
 | 十、云端密钥托管与恢复   | 12     | 12     | 0      |
-| **合计**                 | **69** | **69** | **0**  |
+| 十一、MPC 多方签名       | 8      | 8      | 0      |
+| **合计**                 | **77** | **77** | **0**  |
 
 > 规格与基线:Wallet 登录交互验收见 `products/wallet/LOGIN_ACCEPTANCE.md`，云端密钥托管验收见 `products/wallet/CUSTODY_ACCEPTANCE.md`（源自 Wallet 仓库的验收标准，CUST-001..072）。本节 11 条 CUST-001..071 用例覆盖离线配置、启停、密文和恢复校验；新增 CUST-073 通过 stub Node 授权与托管服务覆盖新设备 PKCE 恢复 UI、原 DID 恢复及身份登录签名。该用例验证 Wallet 客户端全链路，不替代真实 Node/Passkey 联调；CUST-010/020..023、CUST-031/032 实际服务联调、UCAN 权限边界 CUST-060..062 和远端删除 CUST-072 仍待真实 Node/托管服务环境。
 
@@ -822,3 +823,49 @@
 - 步骤:
   1. 先置 `enabled:true`,再 `CUSTODY_DISABLE`。
 - 预期结果:`success:false`;`settings.enabled` **保持 true**(远端删除失败不得伪装为已关闭);失败的 `DELETE` 请求确已发出。
+
+## 十一、MPC 多方签名
+
+### WL-MPC-001 两个独立插件通过本地协调器完成 2-of-2 消息签名
+
+- 优先级:P0
+- 类型:E2E
+- 状态:✅ 已实现 — products/wallet/tests/mpc-local-signing.spec.ts
+- 前置条件:本地 node 协调器及其数据库已启动，已安装 Tester 的 Chromium，使用当前 wallet 源码及其 CGGMP24 WASM。
+- 步骤:在两个独立浏览器配置中创建临时账户，创建并接受邀请，等双方都得到完整分片。dApp 连接群组地址，经审批连续签署一条文本消息和一条十六进制编码的消息。
+- 预期结果:两条签名均为 65 字节，按各自原始字节恢复出的地址都等于群组地址。受邀方从协调器读到两笔已完成的签名请求及相同签名。
+
+### WL-MPC-002 受邀方发起 EIP-712 签名
+
+由受邀方连接测试 dApp 并审批结构化消息。用 ethers 分别验证原消息与修改后的消息，只有原消息应恢复出群组地址。
+
+### WL-MPC-003 签署 EIP-1559 交易
+
+在 Ethereum 网络上调用 `eth_signTransaction`。解码返回的原始交易，核对发送方、收款方、链 ID、nonce、金额、gas 上限、两项费用和 calldata。该用例只调用签名接口。
+
+### WL-MPC-004 用户拒签
+
+记录当前钱包的协调器请求列表，在审批窗口拒绝一条新消息。dApp 应收到错误码 4001，另一成员查询到的请求 ID 集合应与拒签前一致。
+
+### WL-MPC-005 门限与重复成员
+
+尝试创建门限为 1 的钱包，再尝试通过重复填写同一地址（含不同大小写）创建门限为 3 的钱包。前者应收到最小门限错误，后者应收到超出实际参与人数的错误。
+
+### WL-MPC-006 取消建组邀请
+
+在受邀方接受之前检查发起方的签名就绪状态，再取消会话。预期当前没有完整分片，协调器确认取消，受邀方重新查询邀请时该钱包已消失。
+
+### WL-MPC-007 2-of-2 缺一名签名者
+
+双方建组完成后关闭受邀方浏览器。发起方审批签名后应收到超时错误，协调器应仅有一条待处理请求，签名字段为空。
+
+### WL-MPC-008 2-of-3 由两名在线成员完成签名
+
+三个独立浏览器完成建组后关闭中间一名成员的浏览器。由第三名成员发起消息签名，用 ethers 验证由第一和第三名成员协作产生的签名可恢复群组地址。
+
+从 Tester 根目录运行。每次执行会创建新的本地协调器会话，浏览器临时配置在结束时清理。WL-MPC-001 至 004 在同一 worker 内复用已就绪的钱包。单独复跑某个场景时，在命令末尾加上例如 `--grep WL-MPC-003`。
+
+```sh
+WALLET_EXTENSION_PATH="$PWD/../wallet" WALLET_MPC_LOCAL_URL=http://127.0.0.1:8100 \
+  npx playwright test --config=products/wallet/playwright.config.ts mpc-local-signing.spec.ts --output=results/mpc-local
+```
