@@ -29,7 +29,7 @@ from urllib.parse import unquote, urlparse, urlunparse
 from urllib.request import urlopen
 from uuid import uuid4
 
-from local_test_readiness import DEFAULT_CONFIG, LOOPBACK_HOSTS, read_env, select_projects
+from local_test_readiness import DEFAULT_CONFIG, LOOPBACK_HOSTS, configured_source_remote, read_env, select_projects
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -401,7 +401,8 @@ def chat_identity_policy(app_id: str, urls: dict[str, str]) -> dict[str, list[di
 
 def configure_chat_identity(database: str, urls: dict[str, str], app_id: str, policy: dict) -> dict[str, str]:
     callback_url = urls["CHAT_BASE_URL"] + "/central-ucan-callback.html"
-    node_test_database(database, node_identity_application_insert_sql(app_id, callback_url, "chat", policy), connect_to_fixture=True)
+    redirects = [callback_url, urls["CHAT_ACCESS_CODE_BASE_URL"] + "/central-ucan-callback.html"]
+    node_test_database(database, node_identity_application_insert_sql(app_id, json.dumps(redirects), "chat", policy), connect_to_fixture=True)
     return {
         "CHAT_APPLICATION_UID": app_id,
         "CENTRAL_UCAN_AUTH_BASE_URL": urls["NODE_API_URL"],
@@ -429,7 +430,7 @@ def configure_chat_backend_trust(sources: dict[str, Path], urls: dict[str, str])
             "trusted_issuer_dids": [issuer_did],
         },
         "cors": {
-            "allowed_origins": [urls["CHAT_BASE_URL"], urls["WAREHOUSE_BASE_URL"]],
+            "allowed_origins": [urls["CHAT_BASE_URL"], urls["CHAT_ACCESS_CODE_BASE_URL"], urls["WAREHOUSE_BASE_URL"]],
         },
     })
 
@@ -512,13 +513,20 @@ def git(repo: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def main_remote(repo: Path) -> str:
+def main_remote(repo: Path, env: dict[str, str] | None = None) -> str:
     remotes = (git(repo, "remote") or "").splitlines()
+    configured = configured_source_remote(repo.name, env or {})
+    if configured:
+        if configured not in remotes:
+            raise RuntimeError(
+                f"TESTER_SOURCE_REMOTE={configured} is not configured for {repo}"
+            )
+        return configured
     return "upstream" if "upstream" in remotes else "origin"
 
 
-def fetch_main_commit(repo: Path) -> str | None:
-    remote = main_remote(repo)
+def fetch_main_commit(repo: Path, env: dict[str, str]) -> str | None:
+    remote = main_remote(repo, env)
     subprocess.run(["git", "-C", str(repo), "fetch", "--no-tags", remote, "main"], check=True)
     return git(repo, "rev-parse", "FETCH_HEAD")
 
@@ -550,14 +558,13 @@ def node_web_origin(port: int) -> str:
     return f"http://localhost:{port}"
 
 
-def write_node_runtime_config(original_config: Path, worktree_config: Path, api_port: int, web_port: int, chat_port: int | None = None) -> None:
+def write_node_runtime_config(original_config: Path, worktree_config: Path, api_port: int, web_port: int, chat_port: int | None = None, restricted_chat_port: int | None = None) -> None:
     """Keep Node issuer identity and browser authorization URLs on local ports."""
     worktree_config.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     api_origin = f"http://127.0.0.1:{api_port}"
     web_origin = node_web_origin(web_port)
     origins = [web_origin, f"http://127.0.0.1:{web_port}"]
-    if chat_port is not None:
-        origins.append(f"http://127.0.0.1:{chat_port}")
+    origins.extend(f"http://127.0.0.1:{port}" for port in (chat_port, restricted_chat_port) if port)
     worktree_config.write_text(
         "const source = require(" + json.dumps(str(original_config)) + ");\n"
         "const origins = " + json.dumps(origins) + ";\n"
@@ -606,7 +613,8 @@ def overlay_runtime_configuration(project: str, original: Path, worktree: Path, 
                 target.symlink_to(source)
     if project == "node" and (original / "config.js").is_file():
         write_node_runtime_config(
-            original / "config.js", worktree / "config.js", ports["NODE_API_URL"], ports["NODE_BASE_URL"], ports["CHAT_BASE_URL"]
+            original / "config.js", worktree / "config.js", ports["NODE_API_URL"], ports["NODE_BASE_URL"], ports["CHAT_BASE_URL"],
+            ports.get("CHAT_ACCESS_CODE_BASE_URL"),
         )
     if project == "node":
         server_source = worktree / "src/server.ts"
@@ -755,6 +763,56 @@ def prepare_orchestrator_identity(node_url: str, work_dir: Path, web_url: str) -
         "IDENTITY_NODE_URL": node_url,
         "IDENTITY_TRUST_DIR": str(identity_dir),
     }
+
+
+def start_social_short_ttl_issuer(repo: Path, runtime: Path, logs: Path, env: dict[str, str], started: list[dict]) -> str:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    command = [
+        "bash", "-ec",
+        'set -a; if [[ -f "$1" ]]; then source "$1"; fi; shift; exec "${JAVA_BIN:-java}" ${JAVA_OPTS:-} "$@"',
+        "social-short-ttl", str(repo / "config/runtime.env"),
+        "-jar", str(repo / "web3-identity/target/web3-identity.jar"),
+        f"--spring.config.additional-location=file:{repo}/config/web3-identity/",
+        "--server.address=127.0.0.1", f"--server.port={port}", "--jwt.accessToken.expireIn=5",
+    ]
+    with (logs / "social-short-ttl.log").open("a", encoding="utf-8") as stream:
+        process = subprocess.Popen(command, cwd=runtime, env=env, stdout=stream,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
+    started.append({"name": "social-short-ttl", "pid": process.pid, "cwd": str(runtime), "command": command})
+    url = f"http://127.0.0.1:{port}"
+    wait_port(url)
+    return url
+
+
+def start_chat_access_code_instance(primary: Path, source_root: Path, runtime: Path, sha: str, ports: dict[str, int],
+                                    logs: Path, process_env: dict[str, str], started: list[dict]) -> dict[str, str]:
+    # A separate worktree keeps Next's dev lock and generated assets isolated.
+    variant = source_checkout("chat", source_root, runtime / "access-code-worktrees",
+                              sha, ports, {})
+    modules = variant / "node_modules"
+    if not modules.exists():
+        modules.symlink_to(primary / "node_modules", target_is_directory=True)
+    gated_port = ports["CHAT_ACCESS_CODE_BASE_URL"]
+    gated_url = f"http://127.0.0.1:{gated_port}"
+    _, gated_command, gated_env = command_for("chat-web", {"chat": variant}, {"CHAT_BASE_URL": gated_port})
+    code = secrets.token_urlsafe(24)
+    with (logs / "chat-access-code.log").open("w", encoding="utf-8") as stream:
+        env = {**process_env, **gated_env, "CODE": code, "ENABLE_TOOLS": "0",
+               "CENTRAL_UCAN_REDIRECT_URI": gated_url + "/central-ucan-callback.html"}
+        subprocess.run(["npm", "run", "skill"], cwd=variant, env=env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        gated = subprocess.Popen(gated_command, cwd=variant, env=env,
+                                 stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+    started.append({"name": "chat-access-code", "pid": gated.pid, "cwd": str(variant), "command": gated_command})
+    wait_port(gated_url)
+    # Next dev compiles the config route on first request. Finish this during
+    # source preflight, before Playwright's API request timeout starts.
+    with urlopen(gated_url + "/api/config", timeout=90) as response:
+        config = json.load(response)
+    if config.get("needCode") is not True or config.get("enableTools") is not False:
+        raise RuntimeError("Chat access-code instance did not load the requested policies")
+    return {"CHAT_ACCESS_CODE_BASE_URL": gated_url, "CHAT_ACCESS_CODE": code}
 
 
 def command_for(name: str, sources: dict[str, Path], ports: dict[str, int], warehouse_s3_master_key: str | None = None) -> tuple[Path, list[str], dict[str, str]] | None:
@@ -996,6 +1054,10 @@ def start(args: argparse.Namespace) -> int:
     missing = [project for project in source_projects if not (source_root / project).is_dir()]
     if missing:
         raise RuntimeError("missing source repositories: " + ", ".join(missing))
+    if "chat" in projects:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            ports["CHAT_ACCESS_CODE_BASE_URL"] = listener.getsockname()[1]
     sources: dict[str, Path] = {}
     shas: dict[str, str] = {}
     # Resolve all main commits first so a missing repository or remote branch
@@ -1003,7 +1065,7 @@ def start(args: argparse.Namespace) -> int:
     fetched: dict[str, str] = {}
     for project in source_projects:
         original = source_root / project
-        sha = fetch_main_commit(original)
+        sha = fetch_main_commit(original, base)
         if not sha or len(sha) != 40:
             raise RuntimeError(f"could not resolve community main for {project}")
         fetched[project] = sha
@@ -1058,6 +1120,7 @@ def start(args: argparse.Namespace) -> int:
     warehouse_s3_master_key = base64.b64encode(secrets.token_bytes(32)).decode("ascii") if "warehouse-api" in services else None
     node_test_env = {}
     router_test_env = {}
+    chat_test_env = {}
     project_test_env = {}
     chat_app_id = str(uuid4()) if "chat" in projects else None
     chat_policy = chat_identity_policy(chat_app_id, overrides) if chat_app_id else None
@@ -1180,6 +1243,10 @@ def start(args: argparse.Namespace) -> int:
             if name in SOCIAL_BACKEND_SERVICES:
                 for key in ("SOCIAL_BASE_URL", "SOCIAL_SERVER_PORT", "SOCIAL_RTC_PORT", "SOCIAL_IDENTITY_URL"):
                     wait_port(overrides[key])
+                if "social" in projects:
+                    overrides["SOCIAL_SHORT_TTL_IDENTITY_URL"] = start_social_short_ttl_issuer(
+                        cwd, args.runtime, logs, process_env, started,
+                    )
             elif url_key:
                 wait_port(overrides[url_key])
             if name == "project-api":
@@ -1209,6 +1276,10 @@ def start(args: argparse.Namespace) -> int:
                 )
             if name == "router-api":
                 verify_router_listener(overrides[url_key])
+            if name == "chat-web" and "chat" in projects:
+                chat_test_env = start_chat_access_code_instance(
+                    cwd, source_root, args.runtime, shas["chat"], ports, logs, process_env, started,
+                )
             if name == "router-api" and router_test_env:
                 # The opposite startup flags need a separate process and schema.
                 with socket.socket() as listener:
@@ -1276,7 +1347,7 @@ def start(args: argparse.Namespace) -> int:
     }
     args.manifest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    exports = {**overrides, **node_test_env, **router_test_env, **warehouse_test_env, **project_test_env,
+    exports = {**overrides, **node_test_env, **router_test_env, **warehouse_test_env, **project_test_env, **chat_test_env,
                "TESTER_LOCAL_SOURCE_MANIFEST": str(args.manifest)}
     args.env_output.write_text("".join(f"export {key}={shlex.quote(value)}\n" for key, value in exports.items()), encoding="utf-8")
     args.env_output.chmod(0o600)

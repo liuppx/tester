@@ -92,9 +92,10 @@ liveTest(
     const { page } = chatWallet;
     expect(liveConversation).toBeDefined();
     let modelRequests = 0;
+    let catalogUnavailable = true;
     await page.route('**/v1/models**', async (route) => {
       modelRequests += 1;
-      if (modelRequests === 1) {
+      if (catalogUnavailable) {
         await route.fulfill({
           status: 503,
           contentType: 'application/json',
@@ -108,6 +109,7 @@ liveTest(
     await page.reload();
     const retry = page.getByRole('button', { name: /Retry|重试/i });
     await expect(retry).toBeVisible({ timeout: 15_000 });
+    catalogUnavailable = false;
     await retry.click();
     await expect(page.locator('[class*="model-selector"] select')).toBeVisible({ timeout: 30_000 });
     expect(modelRequests).toBeGreaterThanOrEqual(2);
@@ -216,7 +218,7 @@ liveTest(
     const modelOptions = await modelSelect
       .locator('option')
       .evaluateAll((options) =>
-        options.map((option) => (option as { value: string }).value).filter(Boolean),
+        options.map((option) => (option as HTMLOptionElement).value).filter(Boolean),
       );
     expect(modelOptions.length).toBeGreaterThan(0);
     const selectedModel = modelOptions[0];
@@ -256,11 +258,17 @@ test(
       return state?.skills ? Object.keys(state.skills).length : 0;
     };
     const before = await skillCount();
-    await page.getByText('Create Local Skill', { exact: true }).click();
+    const name = 'Removable skill ' + Date.now();
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByRole('button', { name: /Import/ }).click(),
+    ]);
+    await chooser.setFiles({
+      name: 'skill.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ name, description: 'A launchable local test skill' })),
+    });
     await expect.poll(skillCount).toBe(before + 1);
-
-    const skills = page.locator('[class*="mask-item"]');
-    const customSkill = skills.last();
+    const customSkill = page.locator('[class*="mask-item"]').filter({ has: page.getByText(name, { exact: true }) });
     await customSkill.hover();
     await customSkill.getByRole('button', { name: /Delete|删除/i }).click();
     const confirm = page
@@ -269,5 +277,11 @@ test(
       .getByRole('button', { name: /Confirm|确认/ });
     await confirm.click();
     await expect.poll(skillCount).toBe(before);
+    await expect(customSkill).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator(SIDEBAR).first()).toBeVisible({ timeout: 30_000 });
+    await openRoute(page, '/skills');
+    await expect(page.getByPlaceholder('Search Skills')).toBeVisible({ timeout: 15_000 });
+    await expect(customSkill).toHaveCount(0);
   },
 );

@@ -9,18 +9,28 @@ interface LiveConversation {
   reply: (text: RegExp) => Locator;
 }
 
-export const liveTest = test.extend<{ liveConversation: LiveConversation }>({
+export const liveTest = test.extend<{ liveConversation: LiveConversation; includeSwitchModel: boolean; includeImageModel: boolean }>({
+  includeSwitchModel: [false, { option: true }],
+  includeImageModel: [false, { option: true }],
   liveConversation: [
-    async ({ chatWallet, request }, use) => {
+    async ({ chatWallet, request, includeSwitchModel, includeImageModel }, use) => {
       test.skip(process.env.TESTER_LOCAL_SOURCE_MODE !== '1', 'The live Router connection fixture requires source mode');
       const routerURL = baseURLFor('router');
       const { ROUTER_PERSONAL_UPSTREAM_BASE_URL: baseURL, ROUTER_PERSONAL_UPSTREAM_KEY: apiKey, ROUTER_PERSONAL_UPSTREAM_MODEL: model } = envFor('router');
       if (!routerURL || !baseURL || !apiKey || !model) {
         throw new Error('Configure the Router BYOK URL, key and model for Chat');
       }
+      const switchModel = process.env.CHAT_SWITCH_MODEL?.trim();
+      if (includeSwitchModel && (!switchModel || switchModel === model)) {
+        throw new Error('CH-037 requires CHAT_SWITCH_MODEL to name a second text model on the same BYOK upstream');
+      }
+      const imageModel = process.env.CHAT_IMAGE_MODEL?.trim();
+      test.skip(includeImageModel && !imageModel, 'Configure CHAT_IMAGE_MODEL for a BYOK model offering /v1/images/generations');
+      const additionalModels = [includeSwitchModel && switchModel, includeImageModel && imageModel]
+        .filter((value): value is string => typeof value === 'string' && !!value && value !== model);
       const routerOrigin = new URL(routerURL).origin;
       const token = await createTestToken(routerURL, `chat-e2e-${Date.now().toString(36)}`, {
-        baseURL, apiKey, model,
+        baseURL, apiKey, model, additionalModels,
       });
       const { page } = chatWallet;
       try {

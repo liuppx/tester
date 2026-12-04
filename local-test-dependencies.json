@@ -41,10 +41,10 @@
     },
     "chat": {
       "repositories": ["chat", "node", "wallet", "router", "warehouse"],
-      "services": ["postgresql", "redis", "mailpit", "node-api", "chat-web", "router-api", "warehouse-webdav"]
+      "services": ["postgresql", "redis", "mailpit", "node-api", "node-web", "chat-web", "router-api", "warehouse-webdav"]
     },
     "social": {
-      "repositories": ["social", "node"],
+      "repositories": ["social", "node", "wallet"],
       "services": ["mysql", "postgresql", "redis", "mailpit", "minio", "node-api", "node-web", "social-platform", "social-server", "social-rtc", "social-identity", "social-web"]
     },
     "project": {

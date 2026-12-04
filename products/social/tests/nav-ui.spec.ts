@@ -1,5 +1,5 @@
 /**
- * social — SPA navigation, settings, logout + auth-guard redirect (8082).
+ * social — SPA navigation, settings, logout + auth-guard redirect (8053).
  *
  * Drives the real Vue 3 SPA. Authenticated cases seed a real SIWE-issued JWT
  * into sessionStorage (see helpers/session) and land on `#/home/...`; the
@@ -9,7 +9,7 @@
  * components/setting/Setting.vue.
  *
  * Env:
- *  - SOCIAL_WEB_URL       Vue 3 SPA (8082)
+ *  - SOCIAL_WEB_URL       Vue 3 SPA (8053)
  *  - SOCIAL_BASE_URL      platform backend (8888)
  *  - SOCIAL_IDENTITY_URL  web3-identity (8901) — mints the seeded session
  */
@@ -17,6 +17,11 @@ import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 import { befriend, newSiweIdentity, platformCtx, type Envelope } from '../helpers/auth';
 import { openOnlineSession, seedSession } from '../helpers/session';
+
+import { loadWalletContext, teardownWalletContext } from '../../wallet/helpers/extension';
+import { createAndUnlockWallet, TEST_PASSWORD, waitForApproval } from '../../wallet/helpers/popup';
+import { stubPublicEndpoints } from '../../wallet/helpers/network';
+import { onboardWalletIdentity, resolveNodeUrl } from '../../router/helpers/identity';
 
 const spaURL = () => envFor('social')['SOCIAL_WEB_URL'];
 const platformURL = () => baseURLFor('social');
@@ -50,6 +55,58 @@ test(localizedTitle("【SPA 登录界面(钱包 / 通行证) / UI】 SO-UI-010 �
   expect(popup.url()).toContain('/identity/authorize');
 });
 
+// SO-UI-011 (P1) — QR-login polling success -> redirect to chat.
+test(localizedTitle("【SPA 登录界面(钱包 / 通行证) / E2E】 SO-UI-011 二维码登录状态轮询成功后跳转聊天页", "SO-UI-011 QR-login polling success redirects to chat"), async ({ page, request }, testInfo) => {
+  skipIfNoStack();
+  testInfo.setTimeout(120_000);
+  const wallet = await loadWalletContext();
+  try {
+    await stubPublicEndpoints(wallet.context);
+    const popup = await createAndUnlockWallet(wallet.context, wallet.extensionId);
+    const identity = await onboardWalletIdentity({ popup, request, password: TEST_PASSWORD });
+    await page.goto(new URL('/#/login', spaURL()).href);
+    const [created] = await Promise.all([
+      page.waitForResponse(res => new URL(res.url()).pathname === '/api/identity/login/session'),
+      page.locator('.login-mode-switch-box').click(),
+    ]);
+    const { data: session } = await created.json();
+    await expect(page.locator('.login-qrcode-image')).toBeVisible();
+    expect(new URL(session.verifyUrl).searchParams.get('requestId')).toBe(session.requestId);
+
+    // A second browser holds the verified wallet. The original browser must
+    // discover approval by polling, without cookies or callback-window events.
+    const device = await wallet.context.newPage();
+    await device.goto(new URL('/#/login', spaURL()).href);
+    await device.waitForFunction(() => Boolean((window as any).ethereum?.isYeYing));
+    const approval = waitForApproval(wallet.context, wallet.extensionId, { requestType: 'connect' });
+    const accounts = device.evaluate(() => (window as any).ethereum.request({ method: 'eth_requestAccounts' }));
+    await (await approval).locator('#approveConnect').click();
+    await accounts;
+    const { audience, nonce, scopes } = session;
+    const presentation = await device.evaluate(params => (window as any).ethereum.request({
+      method: 'wallet_identity_presentation', params: [params],
+    }), { audience, nonce, scopes });
+    const approved = await request.post(new URL('/api/v1/public/identity/authorize/approve', resolveNodeUrl()).href, {
+      data: { requestId: session.requestId, presentation },
+    });
+    expect(approved.status()).toBe(200);
+    const callback = new URL((await approved.json()).data.redirectTo);
+    expect(callback.origin).toBe(new URL(spaURL()!).origin);
+    expect(callback.pathname).toBe('/api/identity/callback');
+    expect((await request.get(callback.href)).ok()).toBe(true);
+    await expect(page).toHaveURL(/#\/home\/chat/, { timeout: 20_000 });
+    const profile = await page.evaluate(async () => {
+      const token = sessionStorage.getItem('accessToken');
+      const response = await fetch('/api/user/self', { headers: { accessToken: token ?? '' } });
+      const { data } = await response.json();
+      return { walletAddress: data?.walletAddress, refreshed: Boolean(sessionStorage.getItem('refreshToken')) };
+    });
+    expect(profile.walletAddress?.toLowerCase()).toBe(identity.address.toLowerCase());
+    expect(profile.refreshed).toBe(true);
+  } finally {
+    await teardownWalletContext(wallet);
+  }
+});
 // SO-UI-013 (P1) — left nav renders chat / friends / groups entries.
 test(localizedTitle("【前端导航与聊天界面 / UI】 SO-UI-013 左侧导航渲染聊天/好友/群组三入口", "SO-UI-013 left nav renders chat/friends/groups entries"), async ({ page }) => {
   skipIfNoStack();

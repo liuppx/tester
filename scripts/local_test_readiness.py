@@ -42,13 +42,28 @@ def run_git(repo: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def repository_status(name: str, repo: Path) -> dict:
+def configured_source_remote(name: str, env: dict[str, str]) -> str:
+    for key in (f"TESTER_SOURCE_REMOTE_{name.upper().replace('-', '_')}", "TESTER_SOURCE_REMOTE"):
+        value = os.environ.get(key, env.get(key, "")).strip()
+        if value:
+            return value
+    return ""
+
+
+def repository_status(name: str, repo: Path, preferred_remote: str | None = None) -> dict:
     if not repo.is_dir():
         return {"name": name, "status": "missing", "detail": "repository directory not found"}
     if not (repo / ".git").exists() and run_git(repo, "rev-parse", "--git-dir") is None:
         return {"name": name, "status": "invalid", "detail": "not a Git checkout"}
     remotes = (run_git(repo, "remote") or "").splitlines()
-    remote = "upstream" if "upstream" in remotes else "origin"
+    remote = preferred_remote or configured_source_remote(name, {})
+    if remote and remote not in remotes:
+        return {
+            "name": name,
+            "status": "blocked",
+            "detail": f"configured source remote {remote} is not available",
+        }
+    remote = remote or ("upstream" if "upstream" in remotes else "origin")
     remote_main = subprocess.run(
         ["git", "-C", str(repo), "ls-remote", remote, "refs/heads/main"],
         capture_output=True,
@@ -121,7 +136,14 @@ def plan(
         for project in projects
         for service in config["projects"][project]["services"]
     })
-    repositories = [repository_status(name, source_root / name) for name in repository_names]
+    repositories = [
+        repository_status(
+            name,
+            source_root / name,
+            configured_source_remote(name, env),
+        )
+        for name in repository_names
+    ]
     services = []
     for name in service_names:
         definition = config["services"][name]

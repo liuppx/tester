@@ -113,15 +113,16 @@ test(localizedTitle("【鉴权与会话守卫 / API】 SO-API-011 受保护接�
 test(localizedTitle("【鉴权与会话守卫 / API】 SO-API-012 非法/篡改 accessToken 被拒", "SO-API-012 tampered accessToken is rejected"), async () => {
   skipIfNoPlatform();
   test.skip(!identityURL(), 'SOCIAL_IDENTITY_URL not configured');
-  // Mint a real JWT, then flip one char of its signature segment so the
-  // payload still parses but the HMAC check fails -> INVALID_TOKEN (401).
+  // Mutate a signature byte so the negative fixture always has a different HMAC.
   const wallet = Wallet.createRandom();
   const { envelope } = await siweLogin(identityURL()!, wallet.privateKey);
   expect(envelope.code).toBe(200);
   const parts = envelope.data.accessToken.split('.');
-  const s = parts[2] ?? '';
-  const flipped = s.slice(0, -1) + (s.slice(-1) === 'A' ? 'B' : 'A');
-  const tampered = `${parts[0]}.${parts[1]}.${flipped}`;
+  expect(parts).toHaveLength(3);
+  const signature = Buffer.from(parts[2]!, 'base64url');
+  expect(signature.length).toBeGreaterThan(0);
+  signature.writeUInt8(signature.readUInt8(0) ^ 1, 0);
+  const tampered = `${parts[0]}.${parts[1]}.${signature.toString('base64url')}`;
 
   const ctx = await platformCtx(platformURL()!, tampered);
   try {
@@ -355,16 +356,23 @@ test(localizedTitle("【鉴权与会话守卫 / API】 SO-API-013 公共路径�
 });
 
 // SO-API-014 (P1) — expired accessToken rejected.
-// DEGRADED SKIP: producing a validly-signed-but-time-expired JWT requires the
-// server HMAC secret (out of scope to extract), and the 1800s TTL makes real
-// expiry impractical inside an e2e run. Invalid-signature/tampered-token
-// rejection (the same 401 INVALID_TOKEN path) is covered by SO-API-012.
 test(localizedTitle("【鉴权与会话守卫 / API】 SO-API-014 过期 accessToken 被拒", "SO-API-014 expired accessToken rejected"), async () => {
-  test.skip(
-    true,
-    'Cannot mint a validly-signed expired JWT without the server HMAC secret; ' +
-      'real 1800s expiry is impractical in e2e. Tampered-token 401 is covered by SO-API-012.',
-  );
+  skipIfNoPlatform();
+  const issuer = process.env.SOCIAL_SHORT_TTL_IDENTITY_URL;
+  test.skip(!issuer, 'Requires the isolated short-TTL Social identity service');
+  const { address, envelope } = await siweLogin(issuer!, Wallet.createRandom().privateKey);
+  expect(envelope.code).toBe(200);
+  expect(envelope.data.accessTokenExpiresIn).toBe(5);
+  const ctx = await platformCtx(platformURL()!, envelope.data.accessToken);
+  try {
+    const profile = async () => (await (await ctx.get('/user/self')).json()) as Envelope<{ walletAddress: string }>;
+    const fresh = await profile();
+    expect(fresh.code).toBe(200);
+    expect(fresh.data.walletAddress.toLowerCase()).toBe(address.toLowerCase());
+    await expect.poll(async () => (await profile()).code, { timeout: 15_000, intervals: [1000] }).toBe(401);
+  } finally {
+    await ctx.dispose();
+  }
 });
 
 // SO-API-024 — GET /user/self returns the current user (via a real SIWE token).

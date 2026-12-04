@@ -11,9 +11,9 @@ export interface ChatWallet {
   waitForApproval: () => Promise<Page>;
 }
 
-export const test = base.extend<{ chatWallet: ChatWallet }>({
-  chatWallet: async ({}, use, testInfo) => {
-    const baseURL = baseURLFor('chat');
+export const test = base.extend<{ chatWallet: ChatWallet; chatOrigin: string | undefined }>({
+  chatOrigin: [baseURLFor('chat'), { option: true }],
+  chatWallet: async ({ chatOrigin: baseURL }, use, testInfo) => {
     if (!baseURL) {
       // eslint-disable-next-line playwright/no-skipped-test -- The suite can be listed before service setup.
       base.skip(true, 'CHAT_BASE_URL not configured');

@@ -56,14 +56,6 @@ test(localizedTitle("【鉴权与登录准入 / E2E】 CH-011 钱包身份登录
   await expect(page.locator(SIDEBAR).first()).toBeVisible({ timeout: 30_000 });
 });
 
-// CH-012 — central UCAN passport login.
-test(localizedTitle("【鉴权与登录准入 / E2E】 CH-012 中心化通行证(central UCAN)登录链路", "CH-012 central UCAN (passport) login"), async () => {
-  test.skip(
-    true,
-    'central UCAN login redirects to an external passport authorize page and requires an interactive session + callback that cannot be automated here (no live central session/credentials).',
-  );
-});
-
 // CH-013 — canceling the wallet prompt leaves the application signed out.
 test(localizedTitle("【鉴权与登录准入 / E2E】 CH-013 在钱包中拒绝身份授权后仍未登录", "CH-013 rejecting wallet identity keeps Chat signed out"), async ({ chatWallet }) => {
   const { page, waitForApproval } = chatWallet;

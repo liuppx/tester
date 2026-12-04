@@ -1,21 +1,8 @@
-/**
- * chat — Provider proxy API (CH-051..CH-058).
- *
- * The chat app proxies model providers under `/api/<provider>/...`. The
- * dispatcher (app/api/[provider]/[...path]/route.ts) recognizes a fixed set of
- * providers and returns 404 `{error:"Unknown provider: X"}` for anything else.
- *
- * OBSERVED in this standalone deployment: recognized-provider handlers
- * (openai/anthropic/...) currently respond 500 because the [provider] route is
- * declared `dynamic = "force-static"` yet the handlers read the incoming
- * request (method/headers/body) — a dynamic-server access under a static route.
- * The unknown-provider branch reads only route params, so it works. We assert
- * the wiring boundary (recognized vs. unknown) which holds regardless, and skip
- * the auth-gating / forwarding cases that need CODE / HIDE_USER_API_KEY /
- * a system key — none configured here (verified via /api/config).
- */
+/** Real Chat provider proxy requests and access-code checks. */
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
+
+test.use({ trace: 'off' });
 
 function skipNoService() {
   test.skip(!baseURLFor('chat'), 'CHAT_BASE_URL not configured');
@@ -87,41 +74,41 @@ test(localizedTitle("【Provider 代理 API / API】 CH-052 Anthropic 对话代�
   expect(await res.text()).not.toContain('Unknown provider');
 });
 
-// CH-054 — access-code gating: needs CODE configured (needCode=true).
-test(localizedTitle("【Provider 代理 API / API】 CH-054 需要访问码时缺码被拒", "CH-054 missing access code is rejected when CODE is configured"), async ({ request }) => {
-  skipNoService();
-  const cfg = await publicConfig(request);
-  test.skip(
-    !cfg.needCode,
-    'server CODE not configured (needCode=false) — cannot exercise empty/wrong access-code rejection',
-  );
-  const res = await request.post('/api/openai/v1/chat/completions', {
-    data: { model: 'gpt-4o-mini', messages: [] },
-    headers: { 'Content-Type': 'application/json' },
-    failOnStatusCode: false,
+test.describe('access-code policy', () => {
+  test.use({
+    baseURL: process.env.CHAT_ACCESS_CODE_BASE_URL || baseURLFor('chat'),
   });
-  const body = await res.text();
-  expect(body).toContain('access code');
-});
 
-// CH-055 — a correct access code (nk-<code>) is accepted. Needs CODE + a known code.
-test(localizedTitle("【Provider 代理 API / API】 CH-055 携带正确访问码放行", "CH-055 correct access code passes the auth gate"), async ({ request }) => {
-  skipNoService();
-  const cfg = await publicConfig(request);
-  test.skip(
-    !cfg.needCode || !process.env.CHAT_ACCESS_CODE?.trim(),
-    'needCode=false or no CHAT_ACCESS_CODE — cannot assert access-code acceptance',
-  );
-  const code = process.env.CHAT_ACCESS_CODE!.trim();
-  const res = await request.post('/api/openai/v1/chat/completions', {
-    data: { model: 'gpt-4o-mini', messages: [] },
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer nk-${code}` },
-    failOnStatusCode: false,
+  test.beforeEach(async ({ request }) => {
+    skipNoService();
+    const cfg = await publicConfig(request);
+    if (process.env.TESTER_LOCAL_SOURCE_MODE === '1') {
+      expect(cfg.needCode, 'Source-mode Chat must provide an access-code instance').toBe(true);
+    } else {
+      test.skip(!cfg.needCode, 'Chat access-code policy is disabled');
+    }
   });
-  // Must not be rejected with an access-code error once the code is correct.
-  const body = await res.text();
-  expect(body).not.toContain('wrong access code');
-  expect(body).not.toContain('empty access code');
+
+  test(localizedTitle("【Provider 代理 API / API】 CH-054 需要访问码时缺码被拒", "CH-054 missing access code is rejected when CODE is configured"), async ({ request }) => {
+    const res = await request.post('/api/openai/v1/chat/completions', {
+      data: { model: process.env.CHAT_OPENAI_MODEL || 'gpt-4o-mini', messages: [] },
+    });
+    expect(res.status()).toBe(401);
+    expect(await res.json()).toMatchObject({ error: true, msg: 'empty access code' });
+  });
+
+  test(localizedTitle("【Provider 代理 API / API】 CH-055 携带正确访问码放行", "CH-055 correct access code passes the auth gate"), async ({ request }) => {
+    const code = process.env.CHAT_ACCESS_CODE?.trim();
+    if (!code) throw new Error('CHAT_ACCESS_CODE is required for the configured Chat instance');
+    const res = await request.post('/api/openai/v1/chat/completions', {
+      data: { model: process.env.CHAT_OPENAI_MODEL || 'gpt-4o-mini', messages: [{ role: 'user', content: 'Reply with exactly the word blue.' }] },
+      headers: { Authorization: `Bearer nk-${code}` },
+    });
+    expect(res.status()).toBe(200);
+    const message = (await res.json()).choices?.[0]?.message;
+    expect(message?.role).toBe('assistant');
+    expect(message?.content?.trim()).toMatch(/^blue[.!]?$/i);
+  });
 });
 
 // CH-056 — HIDE_USER_API_KEY rejects a user-supplied key.
