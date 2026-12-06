@@ -37,7 +37,7 @@ test(localizedTitle("【鉴权与权限边界 / API】 普通用户 JWT 被拒�
   const { token } = await acquireRouterToken(baseURL);
   const ctx = await apiContext(baseURL, { Authorization: `Bearer ${token}` });
   try {
-    for (const path of ['/api/v1/admin/user/', '/api/v1/admin/dashboard/']) {
+    for (const path of ['/api/v1/admin/user/', '/api/v1/admin/dashboard/', '/api/v1/admin/model/status', '/api/v1/admin/model/ranking']) {
       const res = await ctx.get(path);
       // AdminAuth denies with HTTP 200 + success:false ("权限不足"); accept 403 too
       // in case the deployment is configured to return a hard status.

@@ -246,11 +246,11 @@ async function installModelCenterFixtures(page: Page, role: number) {
     }),
   );
   await page.route('**/api/v1/public/model/status', (route) => fulfill(route, modelStatusPayload));
-  await page.route('**/api/v1/public/model/ranking*', async (route) => {
+  await page.route('**/api/v1/{public,admin}/model/ranking*', async (route) => {
     const url = new URL(route.request().url());
     const scope = url.searchParams.get('scope') === 'global' ? 'global' : 'me';
     const period = url.searchParams.get('period') || 'last_7_days';
-    await fulfill(route, rankingPayload(scope, period, role >= 10));
+    await fulfill(route, rankingPayload(scope, period, url.pathname.startsWith('/api/v1/admin/')));
   });
   await page.route('**/api/v1/public/user/self', (route) => fulfill(route, user));
   await page.route('**/api/v1/public/user/self/notification', (route) =>
@@ -476,13 +476,17 @@ test(
 
 test(
   localizedTitle(
-    '【模型中心 / UI】 管理员全站排行显示运营字段与日志入口',
-    'admin global ranking shows operational fields and log links',
+    'RT-UI-030 【模型中心 / UI】 管理员全站排行显示运营字段与日志入口',
+    'RT-UI-030 admin global ranking shows operational fields and log links',
   ),
   async ({ page, baseURL, recorder }) => {
     skipIfNoService();
     await installModelCenterFixtures(page, 10);
-    await page.goto(`${baseURL}/workspace/service/models?tab=ranking`, {
+    await page.goto(`${baseURL}/workspace/service/models?tab=ranking`);
+    await expect(page.getByRole('heading', { name: '全站模型偏好' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: '运营数据' })).toHaveCount(0);
+    await expect(page.locator('.router-workspace-select')).toHaveText('个人工作区');
+    await page.goto(`${baseURL}/admin/model?tab=ranking`, {
       waitUntil: 'domcontentloaded',
     });
 
