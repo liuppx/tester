@@ -199,6 +199,9 @@ def build(args):
             shutil.copy2(checkout / name, staged / name)
         for name in (*DIRS, "node_modules", "browsers"):
             shutil.copytree(checkout / name, staged / name, symlinks=True)
+        run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", "--no-deps",
+             "--no-compile", "--target", str(staged / "scripts/pg-driver"),
+             "-r", str(checkout / "scripts/postgres-requirements.txt")])
         (staged / "release.json").write_text(json.dumps({
             "unit_id": "tester-service", "version": unit_version, "source_commit": source,
             "release_commit": ref, "platform": "linux-x86_64",

@@ -36,7 +36,7 @@ GPU 部署配置由升级钩子保存在稳定入口 `/opt/deploy/tester` 根目
 
 ## 配置备份归属
 
-Tester 的 `scripts/config_backup.sh` 创建本地受限归档，包含运行配置、引用的环境文件、项目清单、授权 SQLite 数据库和部署服务器配置。Deployer 在 Tester 升级成功后调用该脚本，归档暂存在 `/opt/backup`，本地一致性快照写入 `/data/backups/tester/config`。
+Tester 的 `scripts/config_backup.sh` 创建本地受限归档，包含运行配置、引用的环境文件、项目清单、PostgreSQL 连接配置和部署服务器配置。Deployer 在 Tester 升级成功后调用该脚本，归档暂存在 `/opt/backup`，本地一致性快照写入 `/data/backups/tester/config`。
 
 Tester 用 GPG AES-256 加密上传归档，口令从 `/data/tester/.passphrase-file` 读取。首次部署时将口令文件设为仅服务账号可读写（`600`），并将恢复副本单独保管。默认归档名为 `tester-config-<UTC 时间>-<PID>.conf.tar.gz.gpg`。Deployer 按 `/data/tester/backup.conf` 中的 `BACKUP_CONF_FLAG`、`BACKUP_CONF_PREFIX` 和 `BACKUP_CONF_SUFFIX` 选择并上传归档。
 

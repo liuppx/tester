@@ -222,6 +222,9 @@ class PackageContractTests(unittest.TestCase):
             self.assertTrue(pidfile.exists())
 
 
+from tests.postgres_fixture import isolated_database
+
+
 class ArtifactServiceTests(unittest.TestCase):
     def test_isolated_service_can_start_smoke_and_stop_without_git_or_products(self):
         import socket
@@ -234,6 +237,7 @@ class ArtifactServiceTests(unittest.TestCase):
             projects.write_text(json.dumps({"projects": {"router": {"repo": "/not-a-checkout", "enabled": False}}}))
             config = root / "runtime.json"
             config.write_text(json.dumps({
+                "TESTER_DATABASE_URL_FILE": isolated_database(self, root),
                 "TESTER_CONTROL_CONFIG": str(projects),
                 "TESTER_CONTROL_HOST": "127.0.0.1",
                 "TESTER_CONTROL_PORT": str(port),
@@ -281,6 +285,7 @@ class ArtifactServiceTests(unittest.TestCase):
             projects.write_text(json.dumps({"projects": {"router": {"repo": "/not-a-checkout", "enabled": False}}}))
             config = root / "runtime.json"
             config.write_text(json.dumps({
+                "TESTER_DATABASE_URL_FILE": isolated_database(self, root),
                 "TESTER_CONTROL_CONFIG": str(projects),
                 "TESTER_CONTROL_HOST": "127.0.0.1",
                 "TESTER_CONTROL_PORT": str(port),

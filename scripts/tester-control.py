@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
-import sqlite3
+import tester_database
 import subprocess
 import sys
 import tempfile
@@ -40,7 +40,9 @@ TESTER_MAIN_KEY = "__tester_main__"
 PROJECT_ALIASES = {"books": "book"}
 DEPLOYMENT_ADAPTERS = {"book", "chat", "marketplace", "router", "wallet"}
 ORIGIN = os.environ.get("TESTER_CONTROL_ORIGIN", "https://tester.tidukongjian.com")
-AUTH_DATABASE = Path(os.environ.get("TESTER_AUTH_DATABASE", str(PRIVATE / "tester-auth.sqlite3")))
+PG_CONFIG = Path(os.environ.get("TESTER_DATABASE_URL_FILE", "/data/tester/postgresql.conf"))
+LEGACY_CONFIG = os.environ.get("TESTER_AUTH_DATABASE")
+LEGACY_SQLITE = Path(LEGACY_CONFIG or PRIVATE / "tester-auth.sqlite3")
 ADMIN_DID = os.environ.get("TESTER_ADMIN_DID", "").strip()
 IDENTITY_ISSUER_URL = os.environ.get("TESTER_IDENTITY_ISSUER_URL", "https://node.yeying.pub").rstrip("/")
 LOGIN_TTL_SECONDS = 300
@@ -169,51 +171,12 @@ def load_state() -> dict:
     return state
 
 
-def open_auth_database() -> sqlite3.Connection:
-    AUTH_DATABASE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if AUTH_DATABASE.parent.is_symlink() or not AUTH_DATABASE.parent.is_dir():
-        raise ValueError("Tester auth database directory is unsafe")
-    os.chmod(AUTH_DATABASE.parent, 0o700)
-    if AUTH_DATABASE.is_symlink():
-        raise ValueError("Tester auth database must not be a symlink")
-    if not AUTH_DATABASE.exists():
-        descriptor = os.open(AUTH_DATABASE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        os.close(descriptor)
-    if not AUTH_DATABASE.is_file():
-        raise ValueError("Tester auth database is not a regular file")
-    os.chmod(AUTH_DATABASE, 0o600)
-    connection = sqlite3.connect(AUTH_DATABASE, timeout=15)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys=ON")
-    connection.execute("PRAGMA busy_timeout=15000")
-    return connection
+def open_auth_database():
+    return tester_database.connect(PG_CONFIG)
 
 
 def migrate_auth_database() -> None:
-    migrations = sorted((REPO / "scripts/migrations").glob("[0-9][0-9][0-9][0-9]_*.sql"))
-    with open_auth_database() as database:
-        database.execute("PRAGMA journal_mode=WAL")
-        database.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)")
-        database.commit()
-        applied = {row[0] for row in database.execute("SELECT version FROM schema_migrations")}
-        for migration in migrations:
-            version = int(migration.name.split("_", 1)[0])
-            if version in applied:
-                continue
-            statements = [part.strip() for part in migration.read_text(encoding="utf-8").split(";") if part.strip()]
-            database.execute("BEGIN IMMEDIATE")
-            try:
-                for statement in statements:
-                    database.execute(statement)
-                database.execute(
-                    "INSERT INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)",
-                    (version, migration.name, now()),
-                )
-                database.commit()
-            except BaseException:
-                database.rollback()
-                raise
-    os.chmod(AUTH_DATABASE, 0o600)
+    tester_database.migrate(PG_CONFIG, LEGACY_SQLITE, bool(LEGACY_CONFIG))
 
 
 def bootstrap_admin() -> None:
@@ -222,10 +185,10 @@ def bootstrap_admin() -> None:
     if not ADMIN_DID.startswith("did:yeying:wid_") or len(ADMIN_DID) < 35:
         raise ValueError("TESTER_ADMIN_DID is invalid")
     with open_auth_database() as database:
-        database.execute("UPDATE tester_users SET role='member',status='disabled' WHERE role='admin' AND did<>?", (ADMIN_DID,))
+        database.execute("UPDATE tester_users SET role='member',status='disabled' WHERE role='admin' AND did<>%s", (ADMIN_DID,))
         database.execute(
             """INSERT INTO tester_users(did, identity_document, display_name, role, status, requested_at, approved_at, approved_by)
-               VALUES(?, NULL, 'Tester administrator', 'admin', 'active', ?, ?, 'system')
+               VALUES(%s, NULL, 'Tester administrator', 'admin', 'active', %s, %s, 'system')
                ON CONFLICT(did) DO UPDATE SET role='admin', status='active'""",
             (ADMIN_DID, now(), now()),
         )
@@ -233,7 +196,7 @@ def bootstrap_admin() -> None:
 
 def find_user(did: str) -> dict | None:
     with open_auth_database() as database:
-        row = database.execute("SELECT * FROM tester_users WHERE did=?", (did,)).fetchone()
+        row = database.execute("SELECT * FROM tester_users WHERE did=%s", (did,)).fetchone()
     return dict(row) if row else None
 
 
@@ -569,7 +532,7 @@ def load_report_history(limit: int = 30) -> list[dict]:
                 database.execute(
                     """INSERT INTO tester_reports(
                            project,run,status,started_at,finished_at,tests,passed,failed,skipped,storage_path,indexed_at
-                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                       ) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                        ON CONFLICT(project,run) DO UPDATE SET
                            status=excluded.status,started_at=excluded.started_at,
                            finished_at=excluded.finished_at,tests=excluded.tests,
@@ -580,7 +543,7 @@ def load_report_history(limit: int = 30) -> list[dict]:
         database.commit()
         rows = database.execute(
             "SELECT project,run,status,started_at,finished_at,tests,passed,failed,skipped,storage_path "
-            "FROM tester_reports ORDER BY finished_at DESC LIMIT ?", (limit,),
+            "FROM tester_reports ORDER BY finished_at DESC NULLS LAST LIMIT %s", (limit,),
         ).fetchall()
 
     entries = []
@@ -921,7 +884,7 @@ class Handler(BaseHTTPRequestHandler):
                 valid = database.execute(
                     """SELECT 1 FROM tester_analysis_tokens AS token
                        JOIN tester_users AS owner ON owner.did=token.created_by
-                       WHERE token.digest=? AND token.revoked_at IS NULL AND token.expires_at>?
+                       WHERE token.digest=%s AND token.revoked_at IS NULL AND token.expires_at>%s
                          AND owner.role='admin' AND owner.status='active'""",
                     (analysis.token_digest(token), now()),
                 ).fetchone() is not None
@@ -1033,7 +996,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(token_id, str) or not re.fullmatch(r"[0-9a-f]{24}", token_id):
                     raise ValueError()
                 with open_auth_database() as database:
-                    changed = database.execute("UPDATE tester_analysis_tokens SET revoked_at=? WHERE id=?",
+                    changed = database.execute("UPDATE tester_analysis_tokens SET revoked_at=%s WHERE id=%s",
                                                (now(), token_id)).rowcount
                 self.json_reply(200 if changed else 404, {"ok": bool(changed)})
                 return
@@ -1052,7 +1015,7 @@ class Handler(BaseHTTPRequestHandler):
         with open_auth_database() as database:
             database.execute(
                 """INSERT INTO tester_analysis_tokens(id,digest,label,created_by,created_at,expires_at)
-                   VALUES(?,?,?,?,?,?)""",
+                   VALUES(%s,%s,%s,%s,%s,%s)""",
                 (token_id, analysis.token_digest(token), label.strip(), user["did"], now(), expires_at),
             )
         self.json_reply(201, {"id": token_id, "expires_at": expires_at, "token": token})
@@ -1292,8 +1255,8 @@ class Handler(BaseHTTPRequestHandler):
                     identity_document = json.dumps(presentation["identityDocument"], ensure_ascii=False, separators=(",", ":"))
                     with open_auth_database() as database:
                         database.execute(
-                            """INSERT OR IGNORE INTO tester_users(did,identity_document,display_name,email,wallet_address,role,status,requested_at)
-                               VALUES(?,?,?,?,?,'member','pending',?)""",
+                            """INSERT INTO tester_users(did,identity_document,display_name,email,wallet_address,role,status,requested_at)
+                               VALUES(%s,%s,%s,%s,%s,'member','pending',%s) ON CONFLICT(did) DO NOTHING""",
                             (did, identity_document, username or did[-10:], email or None, wallet_address or None, now()),
                         )
                     self.json_reply(403, {"code": 1, "message": "账号等待管理员审批", "data": {"did": did}})
@@ -1307,12 +1270,12 @@ class Handler(BaseHTTPRequestHandler):
                 if trusted_document is None:
                     identity_document = json.dumps(presentation["identityDocument"], ensure_ascii=False, separators=(",", ":"))
                     with open_auth_database() as database:
-                        database.execute("UPDATE tester_users SET identity_document=? WHERE did=? AND role='admin' AND identity_document IS NULL", (identity_document, did))
+                        database.execute("UPDATE tester_users SET identity_document=%s WHERE did=%s AND role='admin' AND identity_document IS NULL", (identity_document, did))
                 with open_auth_database() as database:
                     database.execute(
-                        """UPDATE tester_users SET display_name=CASE WHEN ?<>'' THEN ? ELSE display_name END,
-                           email=COALESCE(NULLIF(?,''),email),wallet_address=COALESCE(NULLIF(?,''),wallet_address),last_login_at=?
-                           WHERE did=? AND status='active'""",
+                        """UPDATE tester_users SET display_name=CASE WHEN %s<>'' THEN %s ELSE display_name END,
+                           email=COALESCE(NULLIF(%s,''),email),wallet_address=COALESCE(NULLIF(%s,''),wallet_address),last_login_at=%s
+                           WHERE did=%s AND status='active'""",
                         (username, username, email, wallet_address, now(), did),
                     )
                 token = secrets.token_urlsafe(48)
@@ -1366,7 +1329,7 @@ class Handler(BaseHTTPRequestHandler):
                 status = "active" if path.endswith("approve") else "disabled"
                 with open_auth_database() as database:
                     result = database.execute(
-                        "UPDATE tester_users SET status=?,approved_at=CASE WHEN ?='active' THEN ? ELSE approved_at END,approved_by=? WHERE did=? AND role='member'",
+                        "UPDATE tester_users SET status=%s,approved_at=CASE WHEN %s='active' THEN %s ELSE approved_at END,approved_by=%s WHERE did=%s AND role='member'",
                         (status, status, now(), current[2]["did"], did),
                     )
                 if result.rowcount != 1:

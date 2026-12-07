@@ -25,7 +25,7 @@ component "Tester control service" as Control
 component "Playwright runner" as Runner
 component "产品 API / Web 服务" as Products
 database "共享中间件" as Middleware
-database "Tester 授权 SQLite" as AuthDB
+database "Tester PostgreSQL" as AuthDB
 User --> Nginx
 Nginx --> Web : / 和静态资源
 Nginx --> Control : /api/
@@ -88,7 +88,7 @@ ss -ltn
 | 产品 URL 与测试凭据 | `/opt/deploy/tester/.env.local` | 地址须对应真实监听服务；凭据不得进入命令输出、文档或报告 |
 | watcher 项目清单 | `/opt/deploy/tester/projects.json` | `enabled` 只控制 main watcher，不控制 Playwright 全量项目范围 |
 | Tester 报告和私有运行数据 | `/data/test-results` 与 `/data/test-results-private` | 前者可由站点发布；后者禁止被 Nginx 暴露 |
-| Tester 登录与控制数据库 | 私有控制数据目录中的 SQLite | 启动时自动 migration；由 config backup 做一致性备份 |
+| Tester 登录与控制数据库 | 部署节点上的 PostgreSQL 专用库 | 启动时执行迁移，数据库由 PostgreSQL 备份任务导出 |
 | 产品源码 | `/root/code/<repo>` | 优先取 `upstream/main`，缺少 upstream 时取 `origin/main`，在 detached worktree 运行并记录实际 SHA |
 
 GPU 当前配置使用 `/opt/deploy/tester/runtime.json`、`/opt/deploy/tester/projects.json` 和 `/opt/deploy/tester/.env.local`。`runtime.json` 中的每日计划于 2026-11-28 启用，配置修改前生成了 `/opt/backup` 中的标准备份归档。更新 `.env.local` 时不要只写入 URL 让 preflight 变绿；先确认服务确实启动、健康检查通过，并核实数据库迁移已应用。Watcher 开启不等于服务已部署。当前 watcher 适配和源码模式依赖范围见 [控制服务](test-control.md) 与[本地源码模式](local-source-mode.md)。

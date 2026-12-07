@@ -23,11 +23,15 @@ SCRIPT = Path(__file__).parent / "tester-control.py"
 sys.path.insert(0, str(SCRIPT.parent.resolve()))
 
 
+from tests.postgres_fixture import isolated_database
+
+
 class TesterControlTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
+        (root / "private/control").mkdir(parents=True)
         repo = root / "router"
         (repo / ".git").mkdir(parents=True)
         config = root / "projects.json"
@@ -40,7 +44,7 @@ class TesterControlTests(unittest.TestCase):
             "TESTER_CONTROL_CONFIG": str(config),
             "TESTER_PRIVATE_REPORT_DIR": str(root / "private"),
             "TESTER_REPORT_DIR": str(root / "public"),
-            "TESTER_AUTH_DATABASE": str(root / "private/control/tester-auth.sqlite3"),
+            "TESTER_DATABASE_URL_FILE": isolated_database(self, root),
             "TESTER_ADMIN_DID": self.admin_did,
         }
         with patch.dict(os.environ, values):
@@ -587,7 +591,7 @@ class TesterControlTests(unittest.TestCase):
         bearer = {"Authorization": f"Bearer {token}"}
         self.assertNotIn(token, json.dumps(request(token_route, admin)))
         with control.open_auth_database() as database:
-            stored = database.execute("SELECT digest FROM tester_analysis_tokens").fetchone()[0]
+            stored = database.execute("SELECT digest FROM tester_analysis_tokens").fetchone()["digest"]
         self.assertEqual(stored, control.analysis.token_digest(token))
         assert_status(401, "/api/run", {**bearer, "Origin": control.ORIGIN}, {"project": "router"})
         assert_status(401, token_route, bearer)
@@ -662,7 +666,7 @@ class TesterControlTests(unittest.TestCase):
         control.migrate_auth_database()
         with control.open_auth_database() as database:
             migrations = database.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
-            self.assertEqual([row[0] for row in migrations], [1, 2, 3, 4])
+            self.assertEqual([row["version"] for row in migrations], [0, 1, 2, 3, 4])
         admin_did = self.admin_did
         member_did = "did:yeying:wid_" + "b" * 32
         admin_document = {"id": admin_did, "version": 1, "revision": 1, "controllers": [], "proof": {}}
@@ -846,7 +850,7 @@ class TesterControlTests(unittest.TestCase):
                 urlopen(auth_request, timeout=2)
             self.assertEqual(error.exception.code, 401)
 
-            self.assertEqual((Path(self.temp.name) / "private/control/tester-auth.sqlite3").stat().st_mode & 0o777, 0o600)
+            self.assertFalse((Path(self.temp.name) / "private/control/tester-auth.sqlite3").exists())
 
     def test_wallet_presentation_signature_verifier(self):
         result = __import__("subprocess").run(

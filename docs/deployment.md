@@ -115,7 +115,13 @@ stat -c '%a %n' /opt/deploy/tester/runtime.json /opt/deploy/tester/projects.json
 
 GPU 测试机已完成配置路径迁移。当前配置通过 `/opt/deploy/tester/runtime.json`、`/opt/deploy/tester/projects.json` 和 `/opt/deploy/tester/.env.local` 访问。报告、授权数据库和运行状态继续保留在 `/data`，不要将这些持久化数据移动到部署目录。
 
-Tester 授权数据库是服务私有 SQLite 文件，启动时自动执行 `scripts/migrations/` 中未执行的迁移。它不需要另行启动 PostgreSQL；路径由 `TESTER_AUTH_DATABASE` 指定，否则为 `${TESTER_PRIVATE_REPORT_DIR}/control/tester-auth.sqlite3`。GPU 当前 service 使用 `/data/test-results-private/control/tester-auth.sqlite3`。以 systemd 实际环境和数据库文件为准，不要按仓库默认值猜测线上路径。
+Tester 使用 PostgreSQL 保存成员授权、报告索引和分析令牌。GPU 使用本机 PostgreSQL 16 容器中的 `tester` 数据库和专用登录角色 `tester_service`。打包机须有 Python 3 和 pip，服务包自带 Psycopg 驱动，部署机需安装 libpq（Ubuntu 软件包 `libpq5`）。
+
+首次部署先创建专用数据库并将所有权授予服务角色。在部署机创建权限为 `600` 的 `/data/tester/postgresql.conf`，写入一行 libpq 连接参数，例如 `host=127.0.0.1 port=5432 dbname=tester user=tester_service password=<口令>`。可通过 `TESTER_DATABASE_URL_FILE` 指定其他路径。配置文件和加密备份口令按现有的私有配置规范保管。
+
+从 SQLite 升级时，确认 `TESTER_AUTH_DATABASE` 指向原库，或确认默认位置 `${TESTER_PRIVATE_REPORT_DIR}/control/tester-auth.sqlite3` 正确，先保留一份可恢复的备份。GPU 的旧库在 `/data/test-results-private/control/tester-auth.sqlite3`。升级器停止旧服务后，新服务在首次启动时建表、导入三个业务表并逐值比对。初始化事务提交后才启动 HTTP 服务，后续重启使用 PostgreSQL 中的迁移标记。导入失败可修复后重试。切换前可以使用旧包及旧库恢复服务；切换后若 PostgreSQL 已产生新写入，回到旧包前须先核对并迁回新增数据。
+
+数据库备份沿用 Deployer 的 `middleware/postgresql/database-backup.sh`。数据库清单中应包含 `tester`。切换后立即执行一次 `pg_dump` 备份，并在隔离库验证恢复。配置备份脚本负责归档连接配置，数据库内容由独立的数据库备份任务保存。
 
 ## 5. 部署和启动
 
@@ -150,7 +156,7 @@ participant Nginx
 participant "Tester control" as Control
 participant "Web3-BS wallet" as Wallet
 participant "Node Identity" as Identity
-database "Tester SQLite" as DB
+database "Tester PostgreSQL" as DB
 User -> Browser : 打开 /
 Browser -> Nginx : GET /
 Nginx --> Browser : 200 控制台 HTML
@@ -193,11 +199,11 @@ Deployer 在每次服务升级成功后调用 Tester 的 `scripts/config_backup.
 /opt/deploy/tester/scripts/config_backup.sh
 ```
 
-本地备份包含 runtime、项目配置、环境变量、Tester SQLite 授权数据库、systemd unit/drop-in 和 Nginx 配置；不包含测试结果、运行日志和公开报告。归档暂存在 `/opt/backup`，备份清单和一致性快照存于配置的本地备份目录。
+本地备份包含 runtime、项目配置、环境变量、PostgreSQL 连接配置、systemd unit/drop-in 和 Nginx 配置；不包含测试结果、运行日志和公开报告。归档暂存在 `/opt/backup`，备份清单和一致性快照存于配置的本地备份目录。
 
 升级后，Deployer 按模块名调用上传脚本。启用 Tester 上传时，在部署机配置 WebDAV 凭据和 Tester 的上传策略。加密口令与归档命名见[配置备份归属](./configuration.md#配置备份归属)。
 
-Tester 当前 migration 是本地 SQLite 授权表迁移，由控制服务启动时执行。迁移失败时服务必须保持失败，不得继续接收登录或测试操作；先保留旧版本和备份，再按升级规范安全重试或执行经评审的 forward-fix。健康检查通过仅证明 Tester 自身检查项通过，不能证明产品 E2E 依赖齐备。
+Tester 当前 migration 是 PostgreSQL 表结构迁移及首次旧库导入，由控制服务启动时执行。迁移失败时服务必须保持失败，不得继续接收登录或测试操作；先保留旧版本和备份，再按升级规范安全重试或执行经评审的 forward-fix。健康检查通过仅证明 Tester 自身检查项通过，不能证明产品 E2E 依赖齐备。
 
 回滚使用 Deployer 的标准升级流程选回上一个完整制品版本；保留旧版本目录和相应配置快照。不要手工替换稳定链接绕过 starter 和健康检查。执行入口为部署环境中 Deployer 的 `operator/upgrade/upgrade.sh`：
 
@@ -207,6 +213,8 @@ cd <deployer-checkout>/operator/upgrade
 ```
 
 升级器健康检查失败时保持旧稳定链接；人工回滚后再次执行 readiness、all 和 smoke 检查，并确认控制台登录、报告读取和运行锁均恢复。
+
+开发机执行数据库集成测试前，在虚拟环境中运行 `python3 -m pip install -r scripts/postgres-requirements.txt`，将 `TESTER_TEST_POSTGRES_DSN` 指向可创建 schema 的专用测试库。测试在独立 schema 中运行并清理数据。
 
 ## 8. 常见问题
 

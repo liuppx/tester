@@ -1,4 +1,5 @@
 {
+  "TESTER_DATABASE_URL_FILE": "/data/tester/postgresql.conf",
   "TESTER_CONTROL_CONFIG": "/opt/deploy/tester/projects.json",
   "TESTER_ENV_FILE": "/opt/deploy/tester/.env.local",
   "TESTER_PRIVATE_REPORT_DIR": "/data/tester/private",

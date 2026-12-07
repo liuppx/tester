@@ -32,7 +32,7 @@ Nginx --> Control : 转发 /api/
 
 ## 钱包登录与成员授权
 
-控制服务使用 SQLite 保存 DID、管理员/成员角色、身份文档和授权状态。SQLite migration 在服务启动时自动执行；数据库路径由 `TESTER_AUTH_DATABASE` 指定，否则位于 `${TESTER_PRIVATE_REPORT_DIR}/control/tester-auth.sqlite3`。GPU 当前实例把私有报告路径配置在 `/data/test-results-private`，实际数据库为 `/data/test-results-private/control/tester-auth.sqlite3`。备份使用 `scripts/config_backup.sh` / `scripts/config-backup.py` 的 SQLite 在线备份机制，不要直接复制正在写入的 SQLite 文件。
+控制服务使用 PostgreSQL 保存 DID、成员角色、身份文档、授权状态、报告索引及分析令牌摘要。首次升级会从旧 SQLite 导入。连接文件、迁移步骤和数据库备份见[部署手册](deployment.md)。
 
 首次配置须在 `/opt/deploy/tester/runtime.json` 中设置管理员 DID 和身份发行方，例如：
 
@@ -67,7 +67,7 @@ DID 必须已在对应 Node issuer 完成身份注册、钱包绑定、用户名
 
 ## 报告目录与访问
 
-报告正文和附件继续以静态文件保存在 `TESTER_REPORT_DIR`，SQLite `tester_reports` 表维护项目、运行时间、结果计数和对应文件目录。控制服务启动时自动执行 migration，并在报告列表读取时同步已发布的 `summary.json`。旧报告因此可自动进入目录，无需重新生成。
+报告正文和附件继续以静态文件保存在 `TESTER_REPORT_DIR`，PostgreSQL `tester_reports` 表维护项目、运行时间、结果计数和对应文件目录。控制服务启动时自动执行 migration，并在报告列表读取时同步已发布的 `summary.json`。旧报告因此可自动进入目录，无需重新生成。
 
 浏览器使用同源 `/api/reports` 读取报告目录，并通过 `/api/reports/files/<相对路径>` 查看 HTML 和下载报告文件。两个 API 都要求有效钱包会话。Nginx 在 `/report/` 提供 `tester-web` 中的报告中心页面，并将具体 `/report/<相对路径>` 转到报告文件 API；报告数据和详情都使用同一个 Tester 登录态，不依赖独立报告 Cookie。服务端只允许读取报告根目录内的普通文件，并拒绝路径穿越和符号链接。
 
@@ -99,7 +99,7 @@ scripts/health-check.sh --level all --format json
 
 ## Agent 质量分析
 
-管理员用钱包登录控制台，在「成员授权」中的「Skill 分析 Token」生成凭据。Token 有效期可设为 1 至 90 天，默认 30 天。控制台仅在创建时返回明文，SQLite 保存摘要和到期时间。管理员可在相同面板撤销凭据。
+管理员用钱包登录控制台，在「成员授权」中的「Skill 分析 Token」生成凭据。Token 有效期可设为 1 至 90 天，默认 30 天。控制台仅在创建时返回明文，PostgreSQL 保存摘要和到期时间。管理员可在相同面板撤销凭据。
 
 将控制台 HTTPS origin 和 Token 配置为 Agent 的 `YEYING_TESTER_URL`、`YEYING_TESTER_TOKEN`。Bearer 凭据的读取范围为 `/api/v1/analysis/`，包括总体概览、项目用例和配置、批次及稳定性。网页报告继续使用钱包会话。配置接口提供环境变量名和配置状态，依赖可用性应结合运行结果确认。
 

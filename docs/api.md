@@ -15,7 +15,7 @@
 
 ### 钱包会话与任务
 
-1. Web 调用登录挑战接口，经 Web3 BS 生成 Presentation，再提交至验证接口。通过后使用 `tester_session` Cookie。登录挑战和会话保存在进程内存，服务重启后浏览器需重新登录。成员授权和分析 Token 保存在 SQLite 中。
+1. Web 调用登录挑战接口，经 Web3 BS 生成 Presentation，再提交至验证接口。通过后使用 `tester_session` Cookie。登录挑战和会话保存在进程内存，服务重启后浏览器需重新登录。成员授权和分析 Token 保存在 PostgreSQL 中。
 2. Web 通过 `GET /api/auth/status` 获取角色和当前会话的 CSRF 值。成员和管理员均可提交单项目、多项目或全量测试批次。
 3. `POST /api/run` 返回 `202` 和批次 ID，表示批次入队或复用了同来源、同范围和同模式的活动/等待批次。通过 `GET /api/status` 追踪批次及项目结果，再从报告中心读取结果。报告页面和附件使用钱包会话。
 
@@ -42,7 +42,7 @@
 | 规范项 | 现状 | 后续变更的验收要求 |
 | --- | --- | --- |
 | 路径与分类 | 浏览器和管理接口使用旧 `/api/` 路径。分析接口已有 `v1`，缺少 `public` 段。 | 新项目读取接口使用 `/api/v1/public/projects/{project}` 这类路径。若迁移已发布接口，先提供兼容路径，更新 Web、Skill 与 Nginx 调用方，并约定旧路径退役时间。 |
-| HTTP 方法语义 | 手动运行使用 POST。`GET /api/reports` 和 `GET /api/overview` 会刷新 SQLite 报告索引。 | 将报告索引更新移到发布流程或后台同步；查询从索引读取。 |
+| HTTP 方法语义 | 手动运行使用 POST。`GET /api/reports` 和 `GET /api/overview` 会刷新 PostgreSQL 报告索引。 | 将报告索引更新移到发布流程或后台同步；查询从索引读取。 |
 | 错误结构 | 常用错误使用 `{error}`，钱包验证使用 `{code, message, data?}`，会话探查的 `401` 使用 `{authenticated: false}`。 | 新契约定义稳定错误码、`message` 和 `request_id`。调用方使用 HTTP 状态与稳定错误码分支。 |
 | 鉴权、限流和审计 | 已定义钱包、角色、同源与 CSRF、只读 Token 边界。应用和仓库 Nginx 片段未定义统一限流。成员记录含最近审批操作者，Token 记录含签发者，当前缺少完整的管理操作审计事件。 | 为新增公开接口定义限流策略，为管理操作持久化操作者、时间、目标和结果。 |
 | 兼容性 | Web、Skill 和外部调用方按已部署版本访问。 | 新增可选字段可沿用版本。删除字段、变更类型或语义需版本迁移方案，并同步更新契约与调用方。 |
