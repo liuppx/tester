@@ -49,8 +49,6 @@ export const SELECTORS = {
   accountSwitcherList: '#accountSwitcherList',
   manageAccountsBtn: '#manageAccountsBtn',
   accountsPage: '#accountsPage',
-  accountsMenu: '#accountsMenu',
-  accountsMenuBtn: '#accountsMenuBtn',
   walletList: '#walletList',
   accountsCreateWalletBtn: '#accountsCreateWalletBtn',
   accountsImportWalletBtn: '#accountsImportWalletBtn',
@@ -197,7 +195,7 @@ export function byId(page: Page, key: keyof typeof SELECTORS) {
 export async function selectImportNetwork(
   page: Page,
   network: 'evm' | 'tron' | 'solana' | 'bitcoin',
-  method: 'mnemonic' | 'privateKey' = 'privateKey'
+  method: 'mnemonic' | 'privateKey' = 'privateKey',
 ): Promise<void> {
   await byId(page, 'importNetworkTrigger').click();
   await page.locator(`#importNetworkMenu .network-option[data-network-value="${network}"]`).click();
@@ -259,8 +257,7 @@ export async function sendSw<T = unknown>(
   for (let i = 0; i < retries; i++) {
     try {
       const value = await page.evaluate(
-        async ({ type, data }) =>
-          (globalThis as any).chrome.runtime.sendMessage({ type, data }),
+        async ({ type, data }) => (globalThis as any).chrome.runtime.sendMessage({ type, data }),
         { type, data },
       );
       if (value !== undefined && value !== null) return value as T;
@@ -271,8 +268,7 @@ export async function sendSw<T = unknown>(
   }
   // Final attempt — surface its value (possibly still undefined) for caller diagnostics.
   const final = await page.evaluate(
-    async ({ type, data }) =>
-      (globalThis as any).chrome.runtime.sendMessage({ type, data }),
+    async ({ type, data }) => (globalThis as any).chrome.runtime.sendMessage({ type, data }),
     { type, data },
   );
   if (final !== undefined && final !== null) return final as T;

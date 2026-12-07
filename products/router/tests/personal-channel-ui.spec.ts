@@ -26,7 +26,18 @@ async function seedPersonalWorkspace(context: BrowserContext) {
     last_checked_at: 0,
     last_check_ok: false,
     last_check_error: '',
-    runtime_metrics: {},
+    runtime_metrics: {
+      points: [
+        {
+          bucket_start: 1800000000,
+          bucket_end: 1800000299,
+          state: 'failure',
+          total_count: 0,
+          probe_count: 1,
+          probe_failure_count: 1,
+        },
+      ],
+    },
   };
   let savedProtocol = '';
   const savedStatuses: number[] = [];
@@ -71,14 +82,20 @@ test(
     test.skip(!baseURL, 'Router web URL is required');
     const fixture = await seedPersonalWorkspace(context);
     await page.goto('/workspace/channels?tab=channels');
+    await expect(
+      page
+        .getByRole('img', { name: /DeepSeek/ })
+        .locator('span')
+        .first(),
+    ).toHaveAttribute('title', '0 成功 / 0 失败 · 探测 1');
     await page.getByRole('button', { name: /编\s*辑/ }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('switch', { name: '启用连接' })).not.toBeChecked();
     await dialog.getByRole('combobox').click();
-    await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')).toHaveText([
-      'OpenAI', 'Anthropic', 'Gemini', 'Qwen', 'DeepSeek',
-    ]);
+    await expect(
+      page.locator('.ant-select-dropdown:visible .ant-select-item-option-content'),
+    ).toHaveText(['OpenAI', 'Anthropic', 'Gemini', 'Qwen', 'DeepSeek']);
     await page.getByText('Anthropic', { exact: true }).last().click();
     await page.getByRole('button', { name: /保\s*存/ }).click();
 
@@ -101,17 +118,23 @@ test(
       await dialog.getByRole('button', { name: /保\s*存/ }).click();
       await expect.poll(fixture.getSavedStatuses).toEqual(savedStatuses);
       await page.reload();
-      await expect(page.getByRole('switch', { name: '启用 DeepSeek' })).toBeChecked({ checked: status === 1 });
+      await expect(page.getByRole('switch', { name: '启用 DeepSeek' })).toBeChecked({
+        checked: status === 1,
+      });
     }
 
     await page.getByRole('button', { name: /编\s*辑/ }).click();
     await dialog.getByRole('combobox').click();
     await page.getByText('DeepSeek', { exact: true }).last().click();
-    await dialog.getByRole('textbox', { name: 'https://api.example.com/v1' }).fill('https://api.deepseek.com');
+    await dialog
+      .getByRole('textbox', { name: 'https://api.example.com/v1' })
+      .fill('https://api.deepseek.com');
     await dialog.getByRole('button', { name: /保\s*存/ }).click();
     await expect.poll(fixture.getSavedProtocol).toBe('deepseek');
     await page.reload();
-    await expect(page.getByRole('article').getByText('https://api.deepseek.com', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('article').getByText('https://api.deepseek.com', { exact: true }),
+    ).toBeVisible();
     await page.getByRole('button', { name: /编\s*辑/ }).click();
     await expect(dialog.getByText('DeepSeek', { exact: true })).toBeVisible();
     await expect(dialog.getByRole('switch', { name: '启用连接' })).not.toBeChecked();
