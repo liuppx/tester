@@ -129,6 +129,8 @@ scripts/health-check.sh --level all --format json
 scripts/test.sh --suite smoke --format json
 ```
 
+启停和健康检查由 Bash 执行。Linux 部署使用 `jq` 读取配置、`flock` 保护正在运行的测试、`setsid` 隔离进程组、`curl` 检查控制服务，并用 `timeout` 限制 runner 检查耗时。控制服务及其日志监控进程需要 Python 3。
+
 如果使用 systemd 管理控制服务，单元只调用安装包内的 `scripts/starter.sh`；不要把产品服务塞进 Tester 的 systemd 单元。
 
 Nginx 必须包含项目提供的 [`scripts/nginx-control-location.conf`](../scripts/nginx-control-location.conf)：站点根路径 `/` 直接提供控制台，静态页面从 `/opt/deploy/static/tester-web/current` 提供，只有 `/api/` 代理到 `127.0.0.1:18082`。钱包登录请求不受报告 Cookie 或 Basic Auth 额外拦截，`client_max_body_size` 至少为 `1m`。修改后执行：

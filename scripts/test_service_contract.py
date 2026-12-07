@@ -32,19 +32,17 @@ class ServiceContractTests(unittest.TestCase):
     def setUp(self):
         self.runtime = module("service-runtime")
 
-    def test_standard_stop_timeout_names_override_legacy_aliases(self):
-        self.assertEqual(self.runtime.stop_timeouts({
-            "STOP_TIMEOUT_SECONDS": "7", "FORCE_STOP_TIMEOUT_SECONDS": "2",
-            "TESTER_STOP_TIMEOUT": "99", "TESTER_FORCE_STOP_TIMEOUT": "88",
-        }), (7, 2))
-
-    def test_stop_timeout_defaults_legacy_names_and_validation(self):
-        self.assertEqual(self.runtime.stop_timeouts({}), (30, 5))
-        self.assertEqual(self.runtime.stop_timeouts({
-            "TESTER_STOP_TIMEOUT": "9", "TESTER_FORCE_STOP_TIMEOUT": "1",
-        }), (9, 1))
-        with self.assertRaises(ValueError):
-            self.runtime.stop_timeouts({"STOP_TIMEOUT_SECONDS": "-1"})
+    def test_shell_stop_timeout_precedence_and_validation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "runtime.json"
+            config.write_text(json.dumps({"TESTER_PID_FILE": str(Path(folder) / "control.pid"),
+                                          "TESTER_LOCK_FILE": str(Path(folder) / "run.lock")}))
+            for overrides, expected in (({}, 0), ({"TESTER_STOP_TIMEOUT": "-1"}, 2),
+                    ({"TESTER_STOP_TIMEOUT": "-1", "STOP_TIMEOUT_SECONDS": "7"}, 0),
+                    ({"TESTER_FORCE_STOP_TIMEOUT": "-1", "FORCE_STOP_TIMEOUT_SECONDS": "2"}, 0)):
+                result = subprocess.run(["bash", str(ROOT / "scripts/starter.sh"), "stop",
+                    "--config", str(config)], env=dict(os.environ, **overrides), capture_output=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_unknown_case_is_rejected_before_any_command(self):
         with patch.object(self.runtime, "run_command") as command:
@@ -67,12 +65,32 @@ class ServiceContractTests(unittest.TestCase):
         self.assertEqual(json.loads(stdout.getvalue())["summary"]["failed"], 1)
 
     def test_health_retry_is_explicit_and_success_clears_failure(self):
-        stdout = io.StringIO()
-        with patch.object(self.runtime, "get_json", side_effect=[OSError(), {"status": "pass", "unit": "tester", "source_commit": json.loads((ROOT / "release.json").read_text())["source_commit"] if (ROOT / "release.json").exists() else None}]) as check, contextlib.redirect_stdout(stdout):
-            code = self.runtime.checks(arguments(command="health", retries=1), {})
-        self.assertEqual(code, 0)
-        self.assertEqual(check.call_count, 2)
-        self.assertEqual(json.loads(stdout.getvalue())["type"], "health_check")
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+        class Handler(BaseHTTPRequestHandler):
+            calls = 0
+
+            def do_GET(self):
+                Handler.calls += 1
+                self.send_response(503 if Handler.calls == 1 else 200)
+                self.end_headers()
+                self.wfile.write(b'{"status":"pass","unit":"tester"}')
+
+            def log_message(self, *_):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                result = subprocess.run(["bash", str(ROOT / "scripts/health-check.sh"),
+                    "--level", "liveness", "--base-url", f"http://127.0.0.1:{server.server_port}",
+                    "--retries", "1", "--interval", "0", "--format", "json"], capture_output=True)
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["checks"][0]["attempts"], 2)
 
     def test_test_failures_are_not_retried_and_fail_fast_stops(self):
         stdout = io.StringIO()

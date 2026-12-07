@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Package-local service lifecycle and standard health/test interfaces."""
+"""Packaged Tester test runner and suite interfaces."""
 import argparse
-from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import json
 import math
@@ -92,21 +90,6 @@ def alive(pid):
     except OSError:
         return True
 
-def owned(pid):
-    try:
-        scripts = ("tester-control.py", "service-supervisor.py")
-        cmdline = Path(f"/proc/{pid}/cmdline")
-        if cmdline.exists():
-            args = cmdline.read_bytes().split(b"\0")
-            matches = any(str(ROOT / "scripts" / name).encode() in args for name in scripts)
-        else:
-            result = subprocess.run(["ps", "-o", "command=", "-p", str(pid)],
-                                    capture_output=True, text=True, check=True, timeout=3)
-            matches = any(str(ROOT / "scripts" / name) in result.stdout for name in scripts)
-        return matches and os.getpgid(pid) == pid
-    except (OSError, ValueError):
-        return False
-
 def endpoint(env, path):
     if env.get("TESTER_CHECK_BASE_URL"):
         base = env["TESTER_CHECK_BASE_URL"].rstrip("/")
@@ -156,130 +139,6 @@ def run_command(command, env, timeout, quiet=False, cwd=ROOT):
         except subprocess.TimeoutExpired:
             raise CleanupError("subprocess group did not stop") from cause
         raise
-
-def stop_timeouts(env):
-    graceful = int(env.get("STOP_TIMEOUT_SECONDS", env.get("TESTER_STOP_TIMEOUT", "30")))
-    forced = int(env.get("FORCE_STOP_TIMEOUT_SECONDS", env.get("TESTER_FORCE_STOP_TIMEOUT", "5")))
-    if graceful < 0 or forced < 0:
-        raise ValueError("stop timeouts must be non-negative integers")
-    return graceful, forced
-
-@contextmanager
-def service_stop_guard(env):
-    """Do not stop Tester while a queued or active test could be interrupted."""
-    # The flock is the source of truth. State files can retain a stale active
-    # item after a crash, while holding this lock also closes the race where a
-    # queued worker starts just as the service is stopping.
-    lock_path = Path(env.get("TESTER_LOCK_FILE", "/run/lock/yeying-tester-full.lock"))
-    lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    stream = lock_path.open("a")
-    try:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("Tester run is active; refusing to stop") from error
-        yield
-    finally:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_UN)
-        finally:
-            stream.close()
-
-def control_port_in_use(env):
-    host = env.get("TESTER_CONTROL_HOST", "127.0.0.1")
-    if host == "0.0.0.0":
-        host = "127.0.0.1"
-    elif host == "::":
-        host = "::1"
-    try:
-        with socket.create_connection((host, int(env.get("TESTER_CONTROL_PORT", "18082"))), timeout=0.25):
-            return True
-    except OSError:
-        return False
-
-def wait_for_control_port_release(env, timeout=10):
-    deadline = time.monotonic() + timeout
-    stable_checks = 0
-    while time.monotonic() < deadline:
-        if control_port_in_use(env):
-            stable_checks = 0
-        else:
-            stable_checks += 1
-            if stable_checks >= 5:
-                return
-        time.sleep(0.1)
-    raise RuntimeError("control service did not release its listening port")
-
-def service(action, env):
-    graceful_timeout, forced_timeout = stop_timeouts(env)
-    pidfile = Path(env.get("TESTER_PID_FILE", "/data/tester/control.pid"))
-    pidfile.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    stop_guard = service_stop_guard(env) if action in ("stop", "restart") else nullcontext()
-    with stop_guard:
-        with pidfile.with_suffix(".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            pid = int(pidfile.read_text()) if pidfile.exists() else None
-            if pid is not None and alive(pid) and not owned(pid):
-                raise ValueError("PID ownership mismatch")
-            if action in ("stop", "restart") and pid is not None and alive(pid):
-                for sig, limit in ((signal.SIGTERM, graceful_timeout),
-                                   (signal.SIGKILL, forced_timeout)):
-                    if not alive(pid):
-                        break
-                    if not owned(pid):
-                        raise ValueError("process identity changed")
-                    os.killpg(pid, sig)
-                    deadline = time.monotonic() + limit
-                    while alive(pid) and time.monotonic() < deadline:
-                        time.sleep(0.1)
-                if alive(pid):
-                    raise RuntimeError("service did not stop")
-                wait_for_control_port_release(env)
-                pidfile.unlink(missing_ok=True)
-                pid = None
-            if action == "stop":
-                pidfile.unlink(missing_ok=True)
-                return
-            if pid is not None and alive(pid):
-                payload = get_json(env, "/healthz", 3)
-                if payload.get("service_pid", payload.get("pid")) != pid:
-                    raise RuntimeError("readiness identity mismatch")
-                return
-            if control_port_in_use(env):
-                raise RuntimeError("Tester control port is already in use")
-            log = Path(env.get("TESTER_CONTROL_LOG", "/opt/logs/tester-control.log"))
-            log.parent.mkdir(parents=True, exist_ok=True)
-            process = subprocess.Popen([sys.executable, str(ROOT / "scripts/service-supervisor.py")],
-                                       cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       start_new_session=True)
-            fd, tmp = tempfile.mkstemp(dir=pidfile.parent, prefix=".pid.")
-            with os.fdopen(fd, "w") as output:
-                output.write(str(process.pid) + "\n")
-            os.replace(tmp, pidfile)
-            deadline = time.monotonic() + 10
-            try:
-                while time.monotonic() < deadline:
-                    if process.poll() is not None:
-                        raise RuntimeError("control service exited")
-                    try:
-                        payload = get_json(env, "/healthz", 1)
-                        if payload.get("service_pid") == process.pid and payload.get("status") == "pass":
-                            return
-                    except (OSError, ValueError):
-                        pass
-                    time.sleep(0.1)
-                raise RuntimeError("control service readiness timed out")
-            except BaseException:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.wait()
-                pidfile.unlink(missing_ok=True)
-                raise
 
 def format_result(result, output_format, quiet=False):
     if output_format == "json":
@@ -382,13 +241,6 @@ def checks(args, env):
         if metadata.exists():
             assert payload.get("source_commit") == json.loads(metadata.read_text())["source_commit"]
 
-    def dependencies(timeout):
-        assert (ROOT / "node_modules/@playwright/test/cli.js").is_file()
-        assert any((ROOT / "browsers").glob("chromium*"))
-        if env.get("TESTER_ENV_FILE"):
-            assert Path(env["TESTER_ENV_FILE"]).is_file()
-        run_command([env.get("TESTER_NODE_BIN", "node"), str(ROOT / "node_modules/@playwright/test/cli.js"), "--version"], env, timeout, quiet=True)
-
     def status(timeout):
         for path in ("/api/auth/status", "/api/status", "/api/cases"):
             request = Request(endpoint(env, path))
@@ -426,18 +278,12 @@ def checks(args, env):
                     env, timeout, quiet=args.quiet)
 
     registered = []
-    if args.command == "health":
-        if args.level in ("liveness", "readiness", "all"):
-            registered.append(("HEALTH-TESTER-CONTROL", ready))
-        if args.level in ("dependency", "readiness", "all"):
-            registered.append(("HEALTH-TESTER-RUNNER", dependencies))
-    else:
-        if args.suite in ("unit", "all"):
-            registered.append(("UNIT-TESTER-SCRIPTS", units))
-        if args.suite in ("integration", "all"):
-            registered.append(("INT-TESTER-BROWSER", lambda timeout: browser_fixture(env, timeout, args.keep_data)))
-        if args.suite in ("smoke", "all"):
-            registered += [("SMOKE-TESTER-001", ready), ("SMOKE-TESTER-002", status), ("SMOKE-TESTER-003", auth)]
+    if args.suite in ("unit", "all"):
+        registered.append(("UNIT-TESTER-SCRIPTS", units))
+    if args.suite in ("integration", "all"):
+        registered.append(("INT-TESTER-BROWSER", lambda timeout: browser_fixture(env, timeout, args.keep_data)))
+    if args.suite in ("smoke", "all"):
+        registered += [("SMOKE-TESTER-001", ready), ("SMOKE-TESTER-002", status), ("SMOKE-TESTER-003", auth)]
     try:
         if args.command == "test" and args.suite in ("e2e", "all"):
             e2e_data = e2e_catalog(env, args, max(0.01, deadline - time.monotonic()))
@@ -460,31 +306,25 @@ def checks(args, env):
             before = time.monotonic()
             status_value, message = "fail", "check failed; inspect private runtime logs"
             case_exit = 1
-            attempts = args.retries + 1 if args.command == "health" else 1
-            for attempt in range(attempts):
-                remaining = args.timeout if args.command == "health" else deadline - time.monotonic()
-                if remaining <= 0:
-                    case_exit, message = 4, "overall test timeout"
-                    break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                case_exit, message = 4, "overall test timeout"
+            else:
                 try:
                     callback(remaining)
                     status_value, message = "pass", "check passed"
-                    break
                 except (subprocess.TimeoutExpired, TimeoutError, socket.timeout):
                     case_exit, message = 4, "check timeout"
                 except CleanupError:
                     case_exit, message = 5, "temporary data cleanup failed"
-                    break
                 except FileNotFoundError:
                     case_exit = 3
                 except (OSError, ValueError, AssertionError, KeyError, subprocess.SubprocessError):
                     case_exit = 1
-                if attempt + 1 < attempts:
-                    time.sleep(args.interval)
             if status_value == "fail":
                 exit_code = max(exit_code, case_exit)
             cases.append({"id": identifier, "name": identifier, "status": status_value,
-                          "duration_ms": int((time.monotonic() - before) * 1000), "message": message, "attempts": attempt + 1})
+                          "duration_ms": int((time.monotonic() - before) * 1000), "message": message, "attempts": 1})
             if args.fail_fast and status_value == "fail":
                 break
         if catalog and not (args.fail_fast and any(c["status"] == "fail" for c in cases)):
@@ -536,7 +376,7 @@ def checks(args, env):
         exit_code = exit_code or 1
     metadata = ROOT / "release.json"
     version = json.loads(metadata.read_text())["version"] if metadata.exists() else "development"
-    result = {"schema_version": "1.0", "type": "health_check" if args.command == "health" else "automated_test",
+    result = {"schema_version": "1.0", "type": "automated_test",
               "project": "tester", "version": version, "environment": args.environment,
               "run_id": os.environ.get("TEST_RUN_ID", f"tester-{time.time_ns()}"),
               "status": "fail" if exit_code else "pass",
@@ -544,9 +384,7 @@ def checks(args, env):
               "duration_ms": int((time.time() - started) * 1000),
               "summary": {"total": len(cases), "passed": len(cases)-failed-skipped, "failed": failed, "skipped": skipped},
               "cases": cases, "keep_data": args.keep_data}
-    result["level" if args.command == "health" else "suite"] = args.level if args.command == "health" else args.suite
-    if args.command == "health":
-        result["checks"] = cases
+    result["suite"] = args.suite
     rendered = format_result(result, args.format, args.quiet)
     if args.output:
         target = Path(args.output)
@@ -563,8 +401,13 @@ def number(value):
     return result
 
 def main():
+    # Older callers may invoke this private module directly.
+    if sys.argv[1:2] == ["health"]:
+        os.execlp("bash", "bash", str(ROOT / "scripts/health-check.sh"), *sys.argv[2:])
+    if sys.argv[1:2] in (["start"], ["stop"], ["restart"]):
+        os.execlp("bash", "bash", str(ROOT / "scripts/starter.sh"), *sys.argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("start", "stop", "restart", "health", "test", "run"))
+    parser.add_argument("command", choices=("test", "run"))
     parser.add_argument("--level", choices=("liveness", "readiness", "dependency", "all"), default="readiness")
     parser.add_argument("--suite", choices=SUITES, default=os.environ.get("TEST_SUITE", "unit"))
     parser.add_argument("--format", choices=("text", "json", "junit"), default=None)
@@ -583,24 +426,23 @@ def main():
     parser.add_argument("--project")
     parser.add_argument("--list-cases", action="store_true")
     args = parser.parse_args()
-    health = args.command == "health"
     try:
-        args.format = args.format or os.environ.get("HEALTH_FORMAT" if health else "TEST_FORMAT", "text")
-        args.timeout = args.timeout if args.timeout is not None else number(os.environ.get("HEALTH_TIMEOUT" if health else "TEST_TIMEOUT", "10" if health else "120"))
-        args.retries = args.retries if args.retries is not None else int(os.environ.get("HEALTH_RETRIES", "0")) if health else 0
+        args.format = args.format or os.environ.get("TEST_FORMAT", "text")
+        args.timeout = args.timeout if args.timeout is not None else number(os.environ.get("TEST_TIMEOUT", "120"))
+        args.retries = args.retries if args.retries is not None else 0
         args.interval = args.interval if args.interval is not None else number(os.environ.get("HEALTH_INTERVAL", "2"))
         if args.timeout <= 0 or args.retries < 0 or args.interval < 0 or args.format not in ("text", "json", "junit") or args.suite not in SUITES or args.environment not in ("local", "ci", "test", "staging", "prod"):
             raise ValueError()
         if args.project and (not re.fullmatch("[a-z][a-z0-9-]*", args.project) or not (ROOT / "products" / args.project).is_dir()):
             raise ValueError()
-        if not health and args.retries:
+        if args.retries:
             raise ValueError("tests do not retry failures")
         if args.keep_data and (args.environment == "prod" or os.environ.get("TEST_ENV") == "prod"):
             raise ValueError("keep-data is disabled in production")
-        config = args.config or os.environ.get("HEALTH_CONFIG" if health else "TESTER_RUNTIME_CONFIG")
-        required = args.command in ("start", "stop", "restart", "run") or (args.command == "test" and args.suite in ("smoke", "e2e", "all"))
+        config = args.config or os.environ.get("TESTER_RUNTIME_CONFIG")
+        required = args.command == "run" or (args.command == "test" and args.suite in ("smoke", "e2e", "all"))
         env = environment(config, required=required)
-        base = args.base_url or os.environ.get("HEALTH_BASE_URL" if health else "TEST_BASE_URL")
+        base = args.base_url or os.environ.get("TEST_BASE_URL")
         if base:
             env["TESTER_CHECK_BASE_URL"] = base
             endpoint(env, "/healthz")
@@ -608,9 +450,6 @@ def main():
                 if not args.project:
                     raise ValueError("e2e --base-url requires --project")
                 env[args.project.upper().replace("-", "_") + "_BASE_URL"] = base
-        if args.command in ("start", "stop", "restart"):
-            service(args.command, env)
-            return 0
         if args.command == "run":
             projects = json.loads(Path(env["TESTER_CONTROL_CONFIG"]).read_text())["projects"]
             if args.environment == "prod" or env.get("TEST_ENV") == "prod" or args.project and args.project not in projects:

@@ -11,7 +11,7 @@ Tester 控制服务提供 `/api/`、成员授权、项目用例/依赖信息、�
 component "Deployer" as Deployer
 component "tester-control.service" as Systemd
 component "tester-service" as Service {
-  component "starter.sh + service-runtime.py" as Starter
+  component "starter.sh (Bash)" as Starter
   component "service-supervisor.py" as Supervisor
   component "tester-control.py" as Control
   component "Playwright runner" as Runner
