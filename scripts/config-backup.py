@@ -14,7 +14,6 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
-import tarfile
 import tempfile
 
 
@@ -215,24 +214,11 @@ def create_upload_archive(snapshot: Path) -> Path:
     if target_dir.is_symlink() or not target_dir.is_dir():
         raise ValueError("Tester configuration archive directory is unsafe")
     os.chmod(target_dir, 0o700)
-    archive = target_dir / f"{snapshot.name}.tar.gz"
-    if archive.exists() or archive.is_symlink():
-        raise FileExistsError("Tester configuration archive already exists")
-    fd, temporary_name = tempfile.mkstemp(prefix=".tester-config-", suffix=".tar.gz", dir=target_dir)
-    os.close(fd)
-    temporary = Path(temporary_name)
-    try:
-        os.chmod(temporary, 0o600)
-        with tarfile.open(temporary, "w:gz") as output:
-            for path in sorted(snapshot.iterdir()):
-                if path.is_symlink() or not path.is_file():
-                    raise ValueError("Tester configuration snapshot contains an unsafe entry")
-                output.add(path, arcname=f"{snapshot.name}/{path.name}", recursive=False)
-        os.replace(temporary, archive)
-        os.chmod(archive, 0o600)
-        return archive
-    finally:
-        temporary.unlink(missing_ok=True)
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts/encrypt-config-backup.sh"), str(snapshot), str(target_dir)],
+        check=True, stdout=subprocess.PIPE, text=True,
+    )
+    return Path(result.stdout.rstrip("\n"))
 
 
 def backup() -> Path:
@@ -297,6 +283,6 @@ def backup() -> Path:
 if __name__ == "__main__":
     try:
         destination = backup()
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Tester configuration backup failed: {error}") from error
     print(f"Tester configuration backup archive created: {destination}")

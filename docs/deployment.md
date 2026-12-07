@@ -193,7 +193,7 @@ Deployer 在每次服务升级成功后调用 Tester 的 `scripts/config_backup.
 
 本地备份包含 runtime、项目配置、环境变量、Tester SQLite 授权数据库、systemd unit/drop-in 和 Nginx 配置；不包含测试结果、运行日志和公开报告。归档暂存在 `/opt/backup`，备份清单和一致性快照存于配置的本地备份目录。
 
-远端上传由 Deployer 任务区负责，需要部署节点配置 `operator/backup-config/backup.conf` 模块列表、WebDAV `.env`、`/data/tester/backup.conf` 上传策略及受控调度。GPU 当前只在每次 Tester 升级后生成了本地归档；上传策略为关闭状态，Deployer 任务区尚无实际 `backup.conf`、`.env` 或定时器，因此归档没有远端上传。
+升级后，Deployer 按模块名调用上传脚本。启用 Tester 上传时，在部署机配置 WebDAV 凭据和 Tester 的上传策略。加密口令与归档命名见[配置备份归属](./configuration.md#配置备份归属)。
 
 Tester 当前 migration 是本地 SQLite 授权表迁移，由控制服务启动时执行。迁移失败时服务必须保持失败，不得继续接收登录或测试操作；先保留旧版本和备份，再按升级规范安全重试或执行经评审的 forward-fix。健康检查通过仅证明 Tester 自身检查项通过，不能证明产品 E2E 依赖齐备。
 

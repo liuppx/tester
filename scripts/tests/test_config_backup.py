@@ -1,5 +1,6 @@
 """Config backups contain private config only and preserve verifiable copies."""
 
+import io
 import importlib.util
 import json
 import os
@@ -19,6 +20,38 @@ SPEC.loader.exec_module(MODULE)
 
 
 class ConfigBackupTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.policy = Path(directory.name)
+        self.passphrase = self.policy / ".passphrase-file"
+        self.passphrase.write_text("fixture-only\n")
+        self.passphrase.chmod(0o600)
+        environment = patch.dict(os.environ, {
+            "TESTER_BACKUP_POLICY_DIR": directory.name,
+            "GNUPGHOME": directory.name,
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def open_archive(self, path):
+        self.assertTrue(path.name.endswith(".conf.tar.gz.gpg"))
+        data = subprocess.check_output([
+            "gpg", "--batch", "--pinentry-mode", "loopback",
+            "--passphrase-file", str(self.passphrase), "--decrypt", str(path),
+        ])
+        return tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+
+    def test_missing_passphrase_leaves_no_upload_artifact(self):
+        self.passphrase.unlink()
+        snapshot = self.policy / "snapshot"
+        snapshot.mkdir()
+        archive_dir = self.policy / "archives"
+        with patch.object(MODULE, "archive_directory", return_value=archive_dir):
+            with self.assertRaises(subprocess.CalledProcessError):
+                MODULE.create_upload_archive(snapshot)
+        self.assertEqual(list(archive_dir.iterdir()), [])
+
     def test_runtime_and_referenced_configs_are_backed_up_private_and_checksummed(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -45,6 +78,7 @@ class ConfigBackupTests(unittest.TestCase):
             }, clear=False):
                 archive = MODULE.backup()
 
+            self.assertEqual(list(archive_root.iterdir()), [archive])
             self.assertEqual(archive.parent, archive_root)
             self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
             snapshots = list(backup_root.glob("tester-config-*"))
@@ -59,7 +93,7 @@ class ConfigBackupTests(unittest.TestCase):
             metadata = json.loads((snapshot / "manifest.json").read_text())
             self.assertEqual(len(metadata["files"]), 3)
             self.assertNotIn("secret-value", (snapshot / "manifest.json").read_text())
-            with tarfile.open(archive) as compressed:
+            with self.open_archive(archive) as compressed:
                 names = compressed.getnames()
                 self.assertIn(f"{snapshot.name}/runtime.json", names)
                 self.assertIn(f"{snapshot.name}/manifest.json", names)
@@ -104,7 +138,7 @@ class ConfigBackupTests(unittest.TestCase):
             ):
                 archive = MODULE.backup()
 
-            with tarfile.open(archive) as compressed:
+            with self.open_archive(archive) as compressed:
                 self.assertTrue(any(name.endswith("/runtime.json") for name in compressed.getnames()))
             snapshot = next((root / "backups").glob("tester-config-*"))
             self.assertEqual(
