@@ -50,6 +50,26 @@ class ServiceContractTests(unittest.TestCase):
                 self.runtime.checks(arguments(case=["UNKNOWN"]), {})
         command.assert_not_called()
 
+    def test_stop_succeeds_if_pid_file_is_removed_during_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pidfile = root / "control.pid"
+            pidfile.write_text("2147483647\n")
+            config = root / "runtime.json"
+            config.write_text(json.dumps({"TESTER_PID_FILE": str(pidfile),
+                                          "TESTER_LOCK_FILE": str(root / "run.lock")}))
+            # Model the service manager unlinking its PID file just before the shell does.
+            remover = root / "rm"
+            remover.write_text('#!/bin/sh\n/bin/rm -f -- "$TESTER_PID_FILE"\nexec /bin/rm "$@"\n')
+            remover.chmod(0o700)
+            result = subprocess.run(["bash", str(ROOT / "scripts/starter.sh"), "stop",
+                                     "--config", str(config)], capture_output=True,
+                                    env=dict(os.environ, TESTER_PID_FILE=str(pidfile),
+                                             TESTER_LOCK_FILE=str(root / "run.lock"),
+                                             PATH=folder + os.pathsep + os.environ["PATH"]))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(pidfile.exists())
+
     def test_known_case_selection_returns_one_json_result(self):
         stdout = io.StringIO()
         with patch.object(self.runtime, "run_command"), contextlib.redirect_stdout(stdout):
