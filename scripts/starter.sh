@@ -97,7 +97,7 @@ if [[ -f "$pidfile" ]]; then
         done
         (( stable == 5 )) || runtime_error "Tester port is still occupied"
     fi
-    rm -- "$pidfile"
+    rm -f -- "$pidfile"
 fi
 [[ "$action" != stop ]] || exit 0
 if port_busy; then runtime_error "Tester control port is already in use"; fi

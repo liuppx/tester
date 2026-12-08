@@ -170,33 +170,20 @@ test.describe(localizedTitle("【任务管理】项目/任务/工作流程 (API)
       ownerId: user.userid,
     });
 
-    const flow = await apiGet(baseURL!, `/api/project/task/flow?task_id=${tid}`, user.token);
-    const turns: any[] = flow.data?.turns ?? [];
-    const progress = turns.find((t) => t.status === 'progress');
-    expect(progress, 'expected a "progress" turn').toBeTruthy();
-
-    const moved = await apiPost(
-      baseURL!,
-      '/api/project/task/update',
-      { task_id: tid, flow_item_id: progress.id },
-      user.token,
-    );
-    expect(moved.ret).toBe(1);
-    expect(moved.msg).toBe('修改成功');
-    expect(Number(moved.data.flow_item_id)).toBe(Number(progress.id));
-
-    // Now move to an end state — the task should auto-complete.
-    const flow2 = await apiGet(baseURL!, `/api/project/task/flow?task_id=${tid}`, user.token);
-    const endTurn = (flow2.data?.turns ?? []).find((t: any) => t.status === 'end');
-    expect(endTurn, 'expected an "end" turn').toBeTruthy();
-    const ended = await apiPost(
-      baseURL!,
-      '/api/project/task/update',
-      { task_id: tid, flow_item_id: endTurn.id },
-      user.token,
-    );
-    expect(ended.ret).toBe(1);
-    expect(ended.data.complete_at).toBeTruthy();
+    for (const name of ['进行中', '待验收', '已完成']) {
+      const flow = await apiGet(baseURL!, `/api/project/task/flow?task_id=${tid}`, user.token);
+      expect(flow.ret, flow.msg).toBe(1);
+      const target = flow.data.turns.find((turn: { name: string }) => turn.name === name);
+      expect(target, `expected transition to ${name}`).toBeTruthy();
+      const moved = await apiPost(baseURL!, '/api/project/task/update', {
+        task_id: tid, flow_item_id: target.id,
+      }, user.token);
+      expect(moved.ret, moved.msg).toBe(1);
+      expect(moved.msg).toBe('修改成功');
+      expect(Number(moved.data.flow_item_id)).toBe(Number(target.id));
+      if (name === '已完成') expect(moved.data.complete_at).toBeTruthy();
+      else expect(moved.data.complete_at).toBeFalsy();
+    }
   });
 
   // PJ-083 修改项目成员列表
