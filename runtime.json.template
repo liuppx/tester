@@ -14,6 +14,7 @@
   "TESTER_ADMIN_DID": "",
   "TESTER_IDENTITY_ISSUER_URL": "https://node.yeying.pub",
   "TESTER_NODE_BIN": "node",
+  "TESTER_CHAT_NODE_BIN": "/usr/local/bin/node",
   "TESTER_STUCK_CHROME_LIMIT": "0",
   "TESTER_ALLOW_PRODUCT_SOURCE_DEPLOY": "true",
   "TESTER_WATCH_UPSTREAM_MAIN": "true",

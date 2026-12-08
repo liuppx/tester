@@ -5,9 +5,12 @@ import { linkWalletToIdentity, requestAndConfirmEmail, resolveMailpitUrl } from 
 import { makeSelfAssertedIdentity } from '../../node/helpers/identity';
 import { withRegisteredPasskey } from '../../node/helpers/passkey';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
-import { SIDEBAR } from '../helpers/chat-auth';
-
-const passkeySwitch = /^(切换到通行证登录|Switch to passkey sign-in)$/;
+import {
+  PASSKEY_LOGIN_MODE,
+  PASSKEY_LOGIN_TITLE,
+  selectPasskeyLogin,
+  SIDEBAR,
+} from '../helpers/chat-auth';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
@@ -25,7 +28,9 @@ test(localizedTitle("【鉴权与登录准入 / E2E】 CH-012 中心化通行证
       identity, account, username + '@e2e.local', username);
     expect(verified.status()).toBe(200);
     await page.goto('/#/auth');
-    await page.getByRole('button', { name: passkeySwitch }).click();
+    await selectPasskeyLogin(page);
+    await expect(page.getByRole('heading', { name: PASSKEY_LOGIN_TITLE })).toBeVisible();
+    await expect(page.getByRole('button', { name: PASSKEY_LOGIN_MODE })).toHaveAttribute('aria-pressed', 'true');
     const [passport] = await Promise.all([
       page.waitForEvent('popup'),
       page.locator('a[class*="auth-passkey-open"]').click(),

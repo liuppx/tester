@@ -5,7 +5,16 @@
  */
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
-import { loginWithWallet, SIDEBAR, WALLET_LOGIN } from '../helpers/chat-auth';
+import {
+  loginWithWallet,
+  PASSKEY_LOGIN_MODE,
+  PASSKEY_LOGIN_TITLE,
+  selectPasskeyLogin,
+  selectWalletLogin,
+  SIDEBAR,
+  WALLET_LOGIN,
+  WALLET_LOGIN_MODE,
+} from '../helpers/chat-auth';
 
 function skipIfNoService() {
   test.skip(!baseURLFor('chat'), 'CHAT_BASE_URL not configured');
@@ -22,25 +31,31 @@ test(localizedTitle("【鉴权与登录准入 / E2E】 CH-008 未登录访问受
   }
 });
 
-const passkeySwitch = /^(切换到通行证登录|Switch to passkey sign-in)$/;
-
 // CH-009 — users can discover both sign-in methods from the auth page.
 test(localizedTitle("【鉴权与登录准入 / UI】 CH-009 登录页提供钱包身份和通行证入口", "CH-009 auth page offers wallet identity and passkey sign-in"), async ({ page }) => {
   skipIfNoService();
   await page.goto('/#/auth');
+  await expect(page.getByRole('heading', { name: PASSKEY_LOGIN_TITLE })).toBeVisible();
+  await expect(page.getByRole('button', { name: PASSKEY_LOGIN_MODE })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: WALLET_LOGIN_MODE })).toBeVisible();
+  await selectWalletLogin(page);
   await expect(page.getByRole('heading', { name: WALLET_LOGIN })).toBeVisible();
   await expect(page.getByRole('button', { name: WALLET_LOGIN })).toBeEnabled();
-  await expect(page.getByRole('button', { name: passkeySwitch })).toBeVisible();
+  await selectPasskeyLogin(page);
+  await expect(page.getByRole('heading', { name: PASSKEY_LOGIN_TITLE })).toBeVisible();
 });
 
 // CH-010 — a missing extension leaves the user at the auth gate with the passkey option.
 test(localizedTitle("【鉴权与登录准入 / UI】 CH-010 未安装钱包时提示使用通行证登录", "CH-010 a missing wallet prompts the user to use passkey sign-in"), async ({ page }) => {
   skipIfNoService();
   await page.goto('/#/auth');
+  await selectWalletLogin(page);
   await page.getByRole('button', { name: WALLET_LOGIN }).click();
   await expect(page.getByText(/未检测到可用的钱包扩展|No wallet extension was detected/i)).toBeVisible({ timeout: 10_000 });
   await expect(page).toHaveURL(/#\/auth(?:\?|$)/);
-  await expect(page.getByRole('button', { name: passkeySwitch })).toBeEnabled();
+  await expect(page.getByRole('button', { name: PASSKEY_LOGIN_MODE })).toBeEnabled();
+  await selectPasskeyLogin(page);
+  await expect(page.getByRole('heading', { name: PASSKEY_LOGIN_TITLE })).toBeVisible();
 });
 
 // CH-011 — the product exchanges Node's authorization code for a wallet session.
@@ -59,6 +74,7 @@ test(localizedTitle("【鉴权与登录准入 / E2E】 CH-011 钱包身份登录
 // CH-013 — canceling the wallet prompt leaves the application signed out.
 test(localizedTitle("【鉴权与登录准入 / E2E】 CH-013 在钱包中拒绝身份授权后仍未登录", "CH-013 rejecting wallet identity keeps Chat signed out"), async ({ chatWallet }) => {
   const { page, waitForApproval } = chatWallet;
+  await selectWalletLogin(page);
   const [approval] = await Promise.all([
     waitForApproval(),
     page.getByRole('button', { name: WALLET_LOGIN }).click(),

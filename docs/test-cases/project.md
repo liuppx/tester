@@ -759,7 +759,7 @@
 - 前置条件:项目已启用工作流
 - 步骤:
   1. `GET api/project/task/flow?task_id=<id>`
-- 预期结果:`ret=1`,返回 `flow_item_id` 与 `turns[]`(可流转状态列表,含 `status`/`name`/`color`)
+- 预期结果:`ret=1`,返回当前 `flow_item_id` 与全部工作流状态；每个状态含自己的 `turns[]` 目标状态 ID 列表。当前任务允许流转到的状态由当前状态的 `turns[]` 确定。
 
 ### PJ-077 通过 flow_item_id 流转任务状态
 - 优先级:P0
@@ -767,7 +767,8 @@
 - 状态:✅ 已实现 — products/project/tests/project-task-api.spec.ts
 - 前置条件:具 `task_status` 权限,存在合法流转目标
 - 步骤:
-  1. `POST api/project/task/update` 传 `task_id` + 目标 `flow_item_id`
+  1. 使用 `task/flow` 返回的当前状态及其 `turns[]`，逐步选择允许的目标状态。
+  2. `POST api/project/task/update` 传 `task_id` + 当前状态允许的目标 `flow_item_id`。
 - 预期结果:`ret=1` `修改成功`;流向 `status=end` 的状态自动置 `complete_at=now`
 
 ### PJ-078 非法状态流转被拒

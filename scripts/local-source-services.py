@@ -845,8 +845,9 @@ def command_for(name: str, sources: dict[str, Path], ports: dict[str, int], ware
     if name == "warehouse-web":
         return repo("warehouse") / "web", ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(ports["WAREHOUSE_BASE_URL"])], {"VITE_API_BASE": ""}
     if name == "chat-web":
+        node_bin = os.environ.get("TESTER_CHAT_NODE_BIN", "").strip() or "node"
         return repo("chat"), [
-            "node_modules/.bin/next", "dev", "--webpack", "--hostname", "127.0.0.1",
+            node_bin, "node_modules/next/dist/bin/next", "dev", "--webpack", "--hostname", "127.0.0.1",
             "--port", str(ports["CHAT_BASE_URL"]),
         ], {
             "PORT": str(ports["CHAT_BASE_URL"]),

@@ -43,6 +43,7 @@ by this change; the runner's existing stuck-process preflight still applies.
 | Variable                    | Default                               | Purpose                                          |
 | --------------------------- | ------------------------------------- | ------------------------------------------------ |
 | `TESTER_NODE_BIN`           | `node` on `PATH`                      | Node.js executable                               |
+| `TESTER_CHAT_NODE_BIN`      | `/usr/local/bin/node`                 | Node.js 22 executable used by the local-source Chat service |
 | `TESTER_REPORT_DIR`         | `/data/test-results`                  | Public report directory                          |
 | `TESTER_PRIVATE_REPORT_DIR` | `/data/test-results-private`          | Private reports, databases and runtime state     |
 | `TESTER_LOCK_FILE`          | `/run/lock/yeying-tester-full.lock`   | Run lock; parent must exist and be writable      |

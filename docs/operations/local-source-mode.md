@@ -63,6 +63,8 @@ Orchestrator 源码批次会从本轮 Node API 下载公开的 issuer metadata �
 
 Chat 源码批次在隔离的 Node 数据库登记随机应用 UID 和本轮回调地址。启动器为该应用在本轮 Node 签发配置中加入 Router 的调用权限和 Warehouse 的读写权限，并让两个后端信任本轮签发者。Warehouse 同时接受本轮 Chat 的浏览器来源。钱包登录用例验证真实授权码兑换和工作区初始化。调用实际模型的用例仍需要可用的模型、路由和账号额度。
 
+Chat 的本地源码模式由 Next.js 开发服务器提供 API。全量测试记录显示，当 Next.js 16 服务使用 Node.js 24 时，访问请求方法会触发 `Request` 私有状态异常并返回 500。`TESTER_CHAT_NODE_BIN` 指定 Chat 服务单独使用的 Node.js 执行文件，默认使用 Tester GPU 环境中已验证的 Node.js 22 路径 `/usr/local/bin/node`。Playwright runner 和其他服务继续使用 `TESTER_NODE_BIN`。
+
 Marketplace 源码批次运行该版本的 `npm run build`，在回环端口提供生成的技能及工具目录，并校验 HTTP 返回与构建产物一致。部署模式使用 `MARKETPLACE_BASE_URL` 验证发布后的静态目录。
 
 Social 源码批次用本轮 Web 地址设置身份服务的 `web3.auth.expectedDomain`，并将同一个域名交给 SIWE 用例签名。RTC 用例使用启动器分配的 RTC 地址。上传用例使用本机 MinIO（默认端口 9000）。在 Social 源码目录的私有 `config/platform/application-dev.yml` 中配置专用测试桶和仅限该桶的读写凭证，并让测试浏览器能够通过配置中的 `minio.domain` 下载测试对象。启动器把该配置复制到受管理的运行目录。

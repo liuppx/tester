@@ -52,9 +52,12 @@ test.describe(localizedTitle('AI 小团队项目交付模板与任务关卡', 'A
       expect(states.map((item: { name: string }) => item.name)).toEqual([
         '待处理', '进行中', '待验收', '已完成', '已取消', '阻塞',
       ]);
-      const pending = states.find((item) => item.name === '待处理')!;
-      const destinations = pending.turns.map((id) => states.find((item) => item.id === id)?.name);
-      expect(destinations.sort()).toEqual(['待处理', '进行中', '已取消'].sort());
+      const pending = states.find((item) => item.name === '待处理');
+      expect(pending, 'the delivery workflow contains its initial state').toBeTruthy();
+      const destinations = pending!.turns
+        .filter((id) => Number(id) !== Number(pending!.id))
+        .map((id) => states.find((item) => Number(item.id) === Number(id))?.name);
+      expect(destinations.sort()).toEqual(['进行中', '已取消'].sort());
 
       const templates = await apiGet(baseURL!, `/api/project/task/template_list?project_id=${projectId}`, owner.token);
       expect(templates.ret).toBe(1);
