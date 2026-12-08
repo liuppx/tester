@@ -25,7 +25,7 @@
 | 十四、服务探活与冒烟 | 3 | 3 | 0 |
 | **合计** | **87** | **87** | **0** |
 
-> 表中统计业务场景的实现数量。批次通过、失败和跳过数量以对应的执行报告为准。`SO-UI-011` 的桌面跨浏览器授权在全量批次执行，真实 Android 扫码路径由独立执行器补充验证。[扫码登录运行手册](../social-passport-e2e-runbook.md)
+> 表中统计业务场景的实现数量。批次通过、失败和跳过数量以对应的执行报告为准。`SO-UI-011` 的桌面跨浏览器授权在全量批次执行，真实 Android 扫码路径由独立执行器补充验证。[扫码登录运行手册](../operations/social-passport.md)
 
 > 说明:Yeying Social 是仿微信的网页版即时通讯(IM)系统,后端 `platform` 模块(HTTP,8888)+ `server` 模块(Netty WebSocket 推送,8878)+ `rtc`(WebRTC 信令,8890)+ `web3-identity`(SIWE/UCAN,8901)。前端为 Vue 3 SPA(hash 路由,`createWebHashHistory`),经 8053 的 dev proxy 将 `/api/*` 代理到后端 `/*`(**直连后端 8888 时不带 `/api` 前缀**)。
 > 鉴权口径:登录成功返回 JWT 信封 `{accessToken, accessTokenExpiresIn, refreshToken, refreshTokenExpiresIn}`;受保护接口由 Spring MVC `AuthInterceptor` 校验,token 通过**自定义请求头 `accessToken`** 传递(**非** `Authorization: Bearer`)。公共放行路径:`/login`、`/register`、`/refreshToken`、`/*/upload`(即 `/image/upload`、`/file/upload`)、`/identity/login/*`、`/identity/callback`、swagger。前端 axios 拦截器在 401 时自动 `PUT /refreshToken` 续期,失败则重定向回 `/`。
@@ -271,7 +271,7 @@
   1. 桌面在 Social 登录页切换到通行证模式，等待本次授权请求的二维码。
   2. 默认自动化在独立浏览器中使用本批次新建并完成邮箱验证的钱包身份签署授权，通过 Node 批准请求并访问 Social 回调。
   3. Android 补充验证由相机扫描二维码，完成 Passkey 授权并送达 Social 回调。
-- 预期结果:桌面原页面通过状态轮询进入聊天页，保存刷新令牌，且用户资料中的钱包地址与授权身份一致。Android 补充验证需另外配置执行器，见[扫码登录运行手册](../social-passport-e2e-runbook.md)。
+- 预期结果:桌面原页面通过状态轮询进入聊天页，保存刷新令牌，且用户资料中的钱包地址与授权身份一致。Android 补充验证需另外配置执行器，见[扫码登录运行手册](../operations/social-passport.md)。
 
 ---
 

@@ -5,8 +5,7 @@ End-to-end Playwright + Chromium test suite for the YeYing community products.
 The per-product E2E scope is tracked in [`docs/test-cases/`](docs/test-cases/).
 Those documents describe expected coverage; they do not represent the latest
 runtime results. See [`docs/README.md`](docs/README.md) for the documentation
-map and [`docs/test-machine-architecture.md`](docs/test-machine-architecture.md)
-for the latest verified test-machine state.
+map and [Tester core concepts](docs/architecture/核心概念.md) for shared terms.
 
 ## What this repo covers
 
@@ -17,6 +16,7 @@ for the latest verified test-machine state.
 | router       | 5181 (Vite)          | 3011 (Go API)           | admin root page, sidebar items                              |
 | chat         | 3020                 | embedded Next.js API    | home, new-chat dialog; LLM conversation tests gated on keys |
 | social       | 8053                 | 8888 (via /api)         | login, nav after auth                                       |
+| wallet       | extension UI         | embedded extension APIs | account, network, dApp connection and signing flows         |
 | project      | 20833 (APP_DEV_PORT) | same                    | login, dashboard sidebar                                    |
 | knowledge    | 5113                 | 8000 FastAPI            | home, search box, /health                                   |
 | marketplace  | none (static)        | none                    | index.json schema and shape                                 |
@@ -136,11 +136,10 @@ pass against any HTTP server.
 ## Bring-up recipes
 
 Artifact-mode E2E connects to prestarted product services and does not start
-shared middleware. The GPU test-machine architecture, current configuration,
-dependency order, and verified bring-up commands are maintained in
-[`docs/test-machine-architecture.md`](docs/test-machine-architecture.md).
+shared middleware. The test-machine readiness procedure is maintained in
+[`docs/operations/test-environment.md`](docs/operations/test-environment.md).
 Local-source mode can start a selected product dependency closure after
-preflight; see [`docs/local-source-mode.md`](docs/local-source-mode.md).
+preflight; see [`docs/operations/local-source-mode.md`](docs/operations/local-source-mode.md).
 
 ## Conventions
 
@@ -154,13 +153,9 @@ preflight; see [`docs/local-source-mode.md`](docs/local-source-mode.md).
 
 ## Scheduled test-machine reports
 
-Daily execution, public reports grouped by product, and Feishu notifications
-are documented in [docs/test-machine-report.md](docs/test-machine-report.md).
-For protected manual runs and main-update triggers on the test machine, see
-[docs/test-control.md](docs/test-control.md).
-The GPU host's current Tester architecture, product/middleware dependency map,
-configuration paths, service bring-up order, and readiness checklist are in
-[docs/test-machine-architecture.md](docs/test-machine-architecture.md).
+Daily execution, reports, and Feishu notifications are documented in
+[docs/operations/reports.md](docs/operations/reports.md). Protected manual runs
+and main-update triggers are described in [docs/business/batches.md](docs/business/batches.md).
 
 ## License
 
@@ -168,4 +163,4 @@ MIT — see `LICENSE`.
 
 ## Deployment and operations
 
-See [Tester deployment](docs/deployment.md) for the packaged deployment, runtime configuration, Nginx integration, verification and rollback. The community artifact contract is maintained in `book/yeying/specification/PACKAGING.md`.
+See [Tester deployment](docs/operations/deployment.md) for packaged deployment, runtime configuration, Nginx integration, verification and rollback. The community artifact contract is maintained in `book/yeying/specification/PACKAGING.md`.

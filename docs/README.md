@@ -1,27 +1,48 @@
 # Tester 文档入口
 
-本文档目录按维护任务组织。运行状态以 [测试环境现状](test-machine-architecture.md) 为准；产品用例目录记录覆盖范围，`products/<project>/tests/` 才是自动化实现。
+本文档说明 Tester 的产品文档如何组织，适用于维护 E2E 用例、控制服务、测试环境和部署流程的贡献者。新读者建议先看项目[核心概念](architecture/核心概念.md)，再按目标进入对应专题。
 
-| 要做什么 | 阅读文档 |
+## 按任务阅读
+
+| 目标 | 推荐阅读 |
 | --- | --- |
-| 了解当前 Tester、GPU 环境和依赖是否就绪 | [测试环境现状与架构](test-machine-architecture.md) |
-| 打包、部署、升级、验证或回滚 Tester | [部署手册](deployment.md) |
-| 了解运行配置、环境变量模板、依赖清单与备份归属 | [配置说明](configuration.md) |
-| 使用社区 main 源码启动产品并执行 E2E | [本地源码测试模式](local-source-mode.md) |
-| 理解钱包授权、控制页面、队列和源码 watcher | [控制服务与授权](test-control.md) |
-| 了解定时、main 更新、手动触发和批次恢复 | [Tester 触发与测试批次设计](test-batch-scheduling.md) |
-| 接入 Web、管理、Skill 分析和探活 API | [接口说明](api.md) · [OpenAPI 契约](openapi.yaml) |
-| 查看报告、计划任务和失败的判读规则 | [报告与调度](test-machine-report.md) |
-| 核对产品的首轮证据和复测进展 | [E2E 基线](e2e-baseline.md) |
-| 了解产品、中间件和跨产品依赖 | [依赖关系](project-dependency-map.md) |
-| 查看产品用例范围与维护约定 | [测试用例目录](test-cases/README.md) |
-| 评审或复跑 Social 跨设备扫码登录 | [技术方案](social-passport-e2e-proposal.md) · [运行手册](social-passport-e2e-runbook.md) |
-| 了解 Tester Web 产品目标与已确认交互 | [Web 产品目标](web-product-brief.md) |
+| 了解 Tester 的对象、角色和运行模式 | [核心概念](architecture/核心概念.md) → [系统架构](architecture/系统架构.md) → [数据结构](architecture/数据结构.md) |
+| 查看每个产品计划覆盖哪些场景 | [测试用例目录](test-cases/README.md)；自动化实现位于 `products/<project>/tests/` |
+| 理解批次触发、并发控制和恢复 | [测试批次](business/batches.md) |
+| 查看历史测试证据和基线 | [E2E 基线](business/e2e-baseline.md) |
+| 配置身份登录、成员和分析令牌 | [钱包身份与访问控制](identity/wallet-access.md) |
+| 了解产品和服务依赖 | [依赖关系](integrations/project-dependency-map.md)；机器可读数据见 [`project-dependency-map.json`](project-dependency-map.json) |
+| 接入 Tester HTTP API | [API 说明](openapi/README.md) 与 [OpenAPI 契约](openapi/openapi.yaml) |
+| 本地运行、配置、部署、排障 | [操作手册索引](operations/README.md) |
+| 评审 Social 跨设备登录试点 | [试点方案](integrations/social-passport-proposal.md)；实际执行步骤见[运行手册](operations/social-passport.md) |
+| 了解 Tester Web 的产品目标 | [Web 产品简述](business/web-product-brief.md) |
 
-## 维护规则
+## 目录职责
 
-- 主机配置、运行状态、端口、服务版本等易变信息只维护在 `test-machine-architecture.md`，更新时记录核对日期和验证命令。
-- 可重复的部署或测试步骤维护在对应操作手册；环境快照不要复制到多个文档。
-- 依赖图表达逻辑依赖；当前是否运行以架构手册的现场检查为准。
-- 文档不得包含公网 IP、凭据、私钥、Webhook、用户邮箱或未经脱敏的服务日志。
-- 代码、配置或服务关系改变后，运行对应测试并在同一变更中更新文档。
+| 目录 | 职责 |
+| --- | --- |
+| `architecture/` | 核心术语、系统边界和持久化数据模型 |
+| `business/` | 测试批次、覆盖基线和 Web 产品目标 |
+| `identity/` | 钱包身份、成员授权和分析访问令牌 |
+| `integrations/` | 产品依赖图及跨产品集成方案 |
+| `openapi/` | HTTP API 使用说明和机器可读契约 |
+| `operations/` | 配置、部署、报告、测试环境和执行手册 |
+| `test-cases/` | 各项目测试范围与测试编号索引 |
+
+## 权威来源与状态
+
+| 信息 | 权威来源 |
+| --- | --- |
+| Tester 术语、架构、数据模型 | `architecture/` 文档；数据库以 `scripts/migrations/` 为准 |
+| HTTP API 路径和字段 | `openapi/openapi.yaml`；真实处理器决定部署版本行为 |
+| 配置键与默认值 | 根目录 `*.template`、`local-test-dependencies.json` 和[配置说明](operations/configuration.md) |
+| 测试覆盖意图 | `test-cases/`；实际断言以 `products/<project>/tests/` 为准 |
+| 部署和可复现运维步骤 | `operations/` 文档及社区 `book/yeying/specification/` 当前规范 |
+| 某次运行结果 | Tester 报告及其批次元数据；[E2E 基线](business/e2e-baseline.md)只汇总有日期的历史证据 |
+| 远端机器当前状态 | 需在机器上重新核查；历史快照不能代表当前状态 |
+
+文档中的设计状态明确标为当前实现、规划、待评审或历史记录。历史结果保留运行日期、版本和范围，不用于推断当前环境就绪。方案文档不代表已部署功能。
+
+## 维护文档
+
+一个主题只保留一个权威正文，其他入口用相对链接引用。新增、移动或删除文档时同步更新本索引、根 README、Markdown 链接、代码内路径引用和确有需要的跨仓链接。运行事实以代码、配置模板、迁移和可复核报告校对。提交前检查相对链接、Markdown 格式、隐私信息和对应的文档路径测试。`test-cases/` 可以独立按用例治理，本次文档结构调整不要求重写其内容。

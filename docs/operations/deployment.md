@@ -6,11 +6,11 @@
 > 打包规范：`book/yeying/specification/PACKAGING.md`
 > 部署规范：`book/yeying/specification/DEPLOYMENT.md`
 > 升级规范：`book/yeying/specification/UPGRADING.md`
-> 配置文件说明：[configuration.md](configuration.md)
+> 配置文件说明：[配置说明](configuration.md)
 
 本手册只说明如何部署已经生成的 Tester 安装包。打包输入、制品命名、manifest、SHA-256 和不可变制品规则以社区打包规范为准；本项目不从源码目录直接作为正式部署对象。
 
-GPU 测试机本次核对的运行状态见[测试环境现状](test-machine-architecture.md)，避免在部署手册维护一份很快过期的服务清单。当前 GPU service 为 `0.1.20`、静态 Web 为 `0.1.19`；两者独立发布，升级/排障时分别核对 manifest 与 source commit。
+目标机器的服务状态通过[测试环境核查手册](test-environment.md)现场确认。service 与 Web 是独立制品，升级或排障时分别核对 manifest 与 source commit。
 
 ## 1. 部署对象
 
@@ -139,7 +139,7 @@ scripts/test.sh --suite smoke --format json
 
 如果使用 systemd 管理控制服务，单元只调用安装包内的 `scripts/starter.sh`；不要把产品服务塞进 Tester 的 systemd 单元。
 
-Nginx 必须包含项目提供的 [`scripts/nginx-control-location.conf`](../scripts/nginx-control-location.conf)：站点根路径 `/` 直接提供控制台，静态页面从 `/opt/deploy/static/tester-web/current` 提供，只有 `/api/` 代理到 `127.0.0.1:18082`。钱包登录请求不受报告 Cookie 或 Basic Auth 额外拦截，`client_max_body_size` 至少为 `1m`。修改后执行：
+Nginx 必须包含项目提供的 [`scripts/nginx-control-location.conf`](../../scripts/nginx-control-location.conf)：站点根路径 `/` 直接提供控制台，静态页面从 `/opt/deploy/static/tester-web/current` 提供，只有 `/api/` 代理到 `127.0.0.1:18082`。钱包登录请求不受报告 Cookie 或 Basic Auth 额外拦截，`client_max_body_size` 至少为 `1m`。修改后执行：
 
 ```bash
 nginx -t
@@ -201,7 +201,7 @@ Deployer 在每次服务升级成功后调用 Tester 的 `scripts/config_backup.
 
 本地备份包含 runtime、项目配置、环境变量、PostgreSQL 连接配置、systemd unit/drop-in 和 Nginx 配置；不包含测试结果、运行日志和公开报告。归档暂存在 `/opt/backup`，备份清单和一致性快照存于配置的本地备份目录。
 
-升级后，Deployer 按模块名调用上传脚本。启用 Tester 上传时，在部署机配置 WebDAV 凭据和 Tester 的上传策略。加密口令与归档命名见[配置备份归属](./configuration.md#配置备份归属)。
+升级后，Deployer 按模块名调用上传脚本。启用 Tester 上传时，在部署机配置 WebDAV 凭据和 Tester 的上传策略。加密口令与归档命名见[配置备份归属](configuration.md#配置备份归属)。
 
 Tester 当前 migration 是 PostgreSQL 表结构迁移及首次旧库导入，由控制服务启动时执行。迁移失败时服务必须保持失败，不得继续接收登录或测试操作；先保留旧版本和备份，再按升级规范安全重试或执行经评审的 forward-fix。健康检查通过仅证明 Tester 自身检查项通过，不能证明产品 E2E 依赖齐备。
 
@@ -240,11 +240,11 @@ HTTPS server 没有指向 Tester 静态目录，命中了默认站点。将 `scr
 
 ## 9. 相关文档
 
-- [测试控制台和钱包授权](test-control.md)
-- [测试机架构与服务启动](test-machine-architecture.md)
-- [项目与 E2E 依赖图](project-dependency-map.md)
-- [测试报告和调度](test-machine-report.md)
-- [全部文档入口](README.md)
+- [测试控制台和钱包授权](../identity/wallet-access.md)
+- [测试机架构与服务启动](test-environment.md)
+- [项目与 E2E 依赖图](../integrations/project-dependency-map.md)
+- [测试报告和调度](reports.md)
+- [全部文档入口](../README.md)
 - 社区打包规范：`book/yeying/specification/PACKAGING.md`
 - 社区部署规范：`book/yeying/specification/DEPLOYMENT.md`
 - 社区升级规范：`book/yeying/specification/UPGRADING.md`

@@ -133,4 +133,4 @@ python3 scripts/local-source-services.py stop router \
 - `scripts/local-source-services.py`：detached worktree、运行配置、服务启停和清理。
 - `scripts/run-full-on-test-machine.sh`：单项目/全量 runner 与结果发布。
 - `scripts/test_local_source_mode.py`：依赖闭包、配置隔离和启停规则测试。
-- [测试环境现状](test-machine-architecture.md)：GPU 主机实际状态；[依赖关系](project-dependency-map.md)：逻辑关系图。
+- [测试环境核查](test-environment.md)：目标环境的就绪核验；[依赖关系](../integrations/project-dependency-map.md)：逻辑关系图。

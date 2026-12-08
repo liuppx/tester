@@ -52,6 +52,6 @@
 新增或修改接口时，在同一个改动里更新 OpenAPI 的路径、分类、参数、响应与鉴权，并用实际处理器的成功及错误响应核对 schema。仓库根目录可执行以下校验。
 
 ```bash
-uvx openapi-spec-validator docs/openapi.yaml
+uvx openapi-spec-validator docs/openapi/openapi.yaml
 python3 -m unittest discover -s scripts -p 'test_tester_control.py'
 ```

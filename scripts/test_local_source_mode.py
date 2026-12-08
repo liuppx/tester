@@ -389,7 +389,7 @@ class LocalSourceModeTests(unittest.TestCase):
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
     def test_public_local_source_docs_do_not_contain_ip_addresses(self):
-        for path in (ROOT / "docs/local-source-mode.md", ROOT / "local-test-dependencies.json"):
+        for path in (ROOT / "docs/operations/local-source-mode.md", ROOT / "local-test-dependencies.json"):
             self.assertIsNone(re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", path.read_text()), path)
 
     def test_main_worktree_is_detached_from_dirty_original_checkout(self):

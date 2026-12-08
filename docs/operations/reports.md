@@ -2,7 +2,7 @@
 
 报告流水线将 Playwright 结果按项目归档，生成脱敏 HTML、JUnit 摘要和可选飞书通知。原始日志与 JUnit 保存在私有目录，不对公网提供。
 
-历史快照（2026-11-25）记录当时全量和 Router 报告分别停留在 2026-11-21 和 2026-11-17，且每日计划未启用。2026-11-28 已开启每日全量计划，readiness 检查通过；最近全量报告仍是 2026-11-25，需等待下一计划批次后才能获得新全量证据。完整现场信息见[测试环境现状](test-machine-architecture.md)。
+报告是否新鲜、调度是否运行和服务是否健康属于现场状态。核对步骤见[测试环境手册](test-environment.md)，不要依据旧报告时间或文档快照推断当前情况。
 
 ## Requirements
 
@@ -76,10 +76,10 @@ queue and lock, so manual, project-triggered and daily runs cannot overlap.
 Remove any old `/etc/cron.d/yeying-tester-full` entry after enabling this
 schedule. In source mode, the full runner still checks out the requested Tester
 main commit into its managed worktree. In artifact mode, it runs the published
-Tester package directly. See [test-control.md](test-control.md) for the source
+Tester package directly. See [wallet access control](../identity/wallet-access.md) for the source
 worktree and protected manual controls.
 
-GPU 当前已启用每日计划，时间为 03:00 Asia/Shanghai。控制服务由 starter 重启后报告调度已启用，详细行为见[批次触发设计](test-batch-scheduling.md)。不要同时保留旧 cron。
+批次触发行为和计划补偿语义见[批次设计](../business/batches.md)。不要同时保留旧 cron。
 
 Manual source-mode run with the latest Tester main:
 

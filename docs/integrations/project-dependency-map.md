@@ -100,6 +100,6 @@ flowchart LR
 
 ## 谁负责启动
 
-Tester 负责排队和运行用例，不负责拉起共享中间件或产品服务。PostgreSQL、Redis、MySQL、Mailpit、Manticore 等由 Deployer middleware 或相应运维流程启动；产品服务由项目自己的部署或启动入口管理。启动顺序、当前测试机配置和逐项验证步骤见[测试机架构与环境运行手册](test-machine-architecture.md)。
+Tester 负责排队和运行用例。共享中间件由 Deployer middleware 或相应运维流程启动；制品模式连接已运行的产品服务，本地源码模式可由 Tester 启动已实现适配器的产品服务。启动顺序和逐项核验步骤见[测试环境手册](../operations/test-environment.md)及[本地源码测试模式](../operations/local-source-mode.md)。
 
-关系图的数据源是 [project-dependency-map.json](project-dependency-map.json)。新增项目、调整 E2E 集成或改变产品中间件依赖时，应同时更新数据源和本页速查表，并验证在线图能呈现新关系。
+关系图的数据源是 [project-dependency-map.json](../project-dependency-map.json)。新增项目、调整 E2E 集成或改变产品中间件依赖时，应同时更新数据源和本页速查表，并验证在线图能呈现新关系。

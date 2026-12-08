@@ -1,10 +1,10 @@
 # Tester 跨设备扫码登录自动化技术方案
 
-> Draft v0.1 · 2026-12-03
+> 状态：历史试点方案（2026-12-03）。本文记录当时提出的设计和验证，不能单独作为当前实现或部署状态的说明。
 >
 > 作者 @SyaOtiLan · 试点用例 `SO-UI-011` · 评审人、实施窗口待定
 
-实现与配置步骤见[运行手册](social-passport-e2e-runbook.md)。
+实现与配置步骤见[运行手册](../operations/social-passport.md)。
 
 ## 0. 摘要
 
@@ -14,7 +14,7 @@
 
 ### 1.1 背景
 
-Tester 的 `SO-UI-010` 已覆盖二维码显示和打开授权页。`SO-UI-011` 需要另一端完成授权，当前主分支的用例仍标记为跳过。 [Social 用例清单](test-cases/social.md) · [主分支测试代码](../products/social/tests/nav-ui.spec.ts)
+Tester 的 `SO-UI-010` 覆盖二维码显示和打开授权页。本方案描述 `SO-UI-011` 的跨设备授权试点；当前用例状态以[Social 用例目录](../test-cases/social.md)及[测试实现](../../products/social/tests/nav-ui.spec.ts)为准。
 
 ### 1.2 问题定义
 
@@ -97,7 +97,7 @@ UU 原型联调已完成。方案评审、实现合并和常态运行待定。
 
 ### 4.3 发布与回滚
 
-实现评审合并后，先在独立执行机手动运行单项用例，保留结果供验收。若手机环境影响执行，撤销 `SOCIAL_PASSPORT_PHONE_WORKER` 配置，即可恢复该用例的默认跳过行为。后续如需部署 Tester 制品，沿用仓库发布和升级流程。 [部署手册](deployment.md)
+实现评审合并后，先在独立执行机手动运行单项用例，保留结果供验收。若手机环境影响执行，撤销 `SOCIAL_PASSPORT_PHONE_WORKER` 配置，即可恢复该用例的默认跳过行为。后续如需部署 Tester 制品，沿用仓库发布和升级流程。 [部署手册](../operations/deployment.md)
 
 ## 5. 测试与验证计划
 

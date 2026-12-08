@@ -40,8 +40,8 @@ Tester 的 `scripts/config_backup.sh` 创建本地受限归档，包含运行配
 
 Tester 用 GPG AES-256 加密上传归档，口令从 `/data/tester/.passphrase-file` 读取。首次部署时将口令文件设为仅服务账号可读写（`600`），并将恢复副本单独保管。默认归档名为 `tester-config-<UTC 时间>-<PID>.conf.tar.gz.gpg`。Deployer 按 `/data/tester/backup.conf` 中的 `BACKUP_CONF_FLAG`、`BACKUP_CONF_PREFIX` 和 `BACKUP_CONF_SUFFIX` 选择并上传归档。
 
-## GPU 配置状态
+## 部署机核对
 
-GPU 已使用根目录标准配置路径 `/opt/deploy/tester/runtime.json`、`/opt/deploy/tester/projects.json` 和 `/opt/deploy/tester/.env.local`。报告、授权数据库和运行状态继续保留在 `/data`。代码包内的配置模板及依赖图直接位于仓库根目录。
+部署机当前配置应以稳定入口 `/opt/deploy/tester` 下的实际文件和 runtime 引用为准。升级会按项目升级钩子约定复制配置到新版本。报告、授权数据库和运行状态属于持久化数据，按[数据结构](../architecture/数据结构.md)和部署文档中的路径分别管理。
 
 敏感运行值、DID、密钥和 WebDAV 凭据不写入本文、仓库模板或测试报告。

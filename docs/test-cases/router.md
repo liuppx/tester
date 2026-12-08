@@ -1485,7 +1485,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ## 已实现：Token 分组顺序与组间路由 E2E
 
-> 当前 Router 已按 Token 的 `group_route_order` 对无状态平台权益分组执行首次选路和故障转移，并支持 Token 级 `auto_failover`。GR-E2E-001 至 013 验收分组路由行为，GR-E2E-014 验收顺序持久化。2026-11-28 GPU 隔离回归的 117 项（包含 GR-E2E-001 至 013）全部通过。该批次早于 GR-E2E-014 和 RT-UI-034 加入，当前 119 项尚未在 GPU 上重跑，历史报告见[验收基线](../e2e-baseline.md#router)。
+> 当前 Router 已按 Token 的 `group_route_order` 对无状态平台权益分组执行首次选路和故障转移，并支持 Token 级 `auto_failover`。GR-E2E-001 至 013 验收分组路由行为，GR-E2E-014 验收顺序持久化。2026-11-28 GPU 隔离回归的 117 项（包含 GR-E2E-001 至 013）全部通过。该批次早于 GR-E2E-014 和 RT-UI-034 加入，当前 119 项尚未在 GPU 上重跑，历史报告见[验收基线](../business/e2e-baseline.md#router)。
 
 ### 测试拓扑
 

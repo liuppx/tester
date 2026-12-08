@@ -67,7 +67,7 @@ State --> Queue : 重启后恢复活动批次
 
 单项目兼容请求仍可使用 `{"project":"router"}`。服务端规范化并排序项目列表、拒绝空列表和未知项目，再原子地复用或创建队列批次。`202` 响应包含批次 ID。`GET /api/status` 提供活动批次、等待批次、最近完成批次及各项目的忙碌状态。
 
-完整字段、鉴权和错误响应见 [OpenAPI 契约](openapi.yaml) 的 `/api/run` 与 `/api/status`。
+完整字段、鉴权和错误响应见 [OpenAPI 契约](../openapi/openapi.yaml) 的 `/api/run` 与 `/api/status`。
 
 ## 配置
 
