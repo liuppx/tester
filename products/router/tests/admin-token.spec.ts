@@ -18,10 +18,8 @@
  *   - the admin group is gated: a RoleCommonUser is refused 200「权限不足」and
  *     an anonymous caller gets 401.
  *
- * The subject token is created through the user endpoint (there is no admin
- * *create*). That create is entitlement-gated on the owner account, so when the
- * account has no available models the whole suite skips cleanly rather than
- * faking a pass.
+ * The token fixture creates an owner token through the public API and provides
+ * an enabled personal group when a private model is needed.
  *
  * Envelope pinned live: `{success, message, data}` (+`meta` on list, +`code` on
  * some token errors). HTTP status is always 200; assertions key off `success`.
@@ -33,10 +31,12 @@
  * `internal/admin/controller/token/admin_handler.go`, `handler.go`,
  * `internal/transport/http/router/api.go`.
  */
+import { Wallet } from 'ethers';
+import { createTestToken, enableTestPersonalGroup, PERSONAL_GROUP } from '../helpers/test-token';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 import { apiContext } from '../../../shared/api';
-import { acquireRouterToken, acquireAdminToken } from '../helpers/auth';
+import { acquireRouterToken, acquireAdminToken, loginWithWallet } from '../helpers/auth';
 
 const ADMIN_TOKEN = '/api/v1/admin/token';   // admin, site-wide
 const USER_TOKEN = '/api/v1/public/token';   // user, own-only (create/cleanup)
@@ -79,72 +79,6 @@ async function adminContext(baseURL: string) {
   return apiContext(baseURL, { Authorization: `Bearer ${token}` });
 }
 
-/** The upstream model used for the BYOK fallback (already configured for module 十一). */
-function testModel(): string {
-  return envFor('router')['ROUTER_PERSONAL_UPSTREAM_MODEL'] ?? 'gpt-4o-mini';
-}
-
-interface CreatedToken {
-  id: string;
-  ctx: Awaited<ReturnType<typeof adminContext>>; // the owner's user context
-  cleanupConnId?: string; // a BYOK connection to remove in finally, if the fallback was used
-}
-
-/**
- * Create a token owned by the normal user via the user endpoint.
- *
- * Token creation is entitlement-gated: the owner must have at least one
- * available model, which comes from an active package / top-up batch OR a
- * personal-provider (BYOK) connection. We try the plain create first (real
- * entitlement path — works once the account has a package or granted balance);
- * if that account has no available model we self-provision an enabled BYOK
- * connection carrying one model and retry, so the case still runs for real
- * instead of skipping. The connection is reported back for cleanup.
- *
- * Returns the trimmed id (+ owner ctx + optional connection id to clean up), or
- * `{id:null}` when neither path yields a model (a genuine environment gap).
- */
-async function createUserToken(
-  baseURL: string,
-  name: string,
-): Promise<CreatedToken | { id: null; reason: string }> {
-  const { token } = await acquireRouterToken(baseURL);
-  const ctx = await apiContext(baseURL, { Authorization: `Bearer ${token}` });
-  const body = { name, unlimited_quota: true, unlimited_request_count: true, expired_time: -1, models: '' };
-
-  // 1. Real entitlement path (active package / granted balance).
-  const first = (await (await ctx.post(`${USER_TOKEN}/`, { data: body })).json()) as Envelope<TokenRow>;
-  if (first.success && first.data?.id) {
-    return { id: (first.data.id ?? '').trim(), ctx };
-  }
-  // Only the "no available model" gate is worth working around; anything else is a hard failure.
-  if (!/暂无可用模型/.test(first.message ?? '')) {
-    await ctx.dispose();
-    return { id: null, reason: first.message ?? 'token create failed' };
-  }
-
-  // 2. BYOK fallback: self-provision an enabled connection with one model.
-  const connName = `e2e-tokdep-${Date.now().toString(36)}`;
-  const connRes = (await (
-    await ctx.post(PP_CONNS, {
-      data: { name: connName, protocol: 'openai', base_url: '', api_key: 'sk-x', models: [testModel()], status: 1 },
-    })
-  ).json()) as Envelope<{ id: string }>;
-  if (!connRes.success || !connRes.data?.id) {
-    await ctx.dispose();
-    return { id: null, reason: `no entitlement and BYOK fallback failed: ${connRes.message}` };
-  }
-  const cleanupConnId = (connRes.data.id ?? '').trim();
-
-  const second = (await (await ctx.post(`${USER_TOKEN}/`, { data: body })).json()) as Envelope<TokenRow>;
-  if (second.success && second.data?.id) {
-    return { id: (second.data.id ?? '').trim(), ctx, cleanupConnId };
-  }
-  await ctx.delete(`${PP_CONNS}/${cleanupConnId}`).catch(() => {});
-  await ctx.dispose();
-  return { id: null, reason: second.message ?? 'token create failed after BYOK fallback' };
-}
-
 // RT-API-069 (P0) — admin lists any user's token with owner identity; get-by-id + search.
 test(localizedTitle("【管理员令牌管理 / API】 admin 列出带有所有者用户名的用户令牌，通过 id 读取它，并通过搜索找到它", "admin lists a user token with owner username, reads it by id, and finds it by search"), async () => {
   skipIfNoService();
@@ -152,10 +86,8 @@ test(localizedTitle("【管理员令牌管理 / API】 admin 列出带有所有�
   skipIfNoUserKey();
   const baseURL = baseURLFor('router')!;
   const name = `e2e-tok69-${Date.now().toString(36)}`;
-  const created = await createUserToken(baseURL, name);
-  test.skip(created.id === null, `owner cannot create a token: ${(created as { reason?: string }).reason}`);
-  const owned = created as CreatedToken;
-  const { id, ctx: userCtx } = owned;
+  const owned = await createTestToken(baseURL, name);
+  const { id } = owned;
   const admin = await adminContext(baseURL);
   try {
     // list (keyword-filtered) → carries the owner identity + a page meta
@@ -187,9 +119,8 @@ test(localizedTitle("【管理员令牌管理 / API】 admin 列出带有所有�
     expect((search.data ?? []).some((t) => (t.id ?? '').trim() === id)).toBe(true);
   } finally {
     await admin.delete(`${ADMIN_TOKEN}/${id}`).catch(() => {});
-    if (owned.cleanupConnId) await userCtx.delete(`${PP_CONNS}/${owned.cleanupConnId}`).catch(() => {});
+    await owned.cleanup();
     await admin.dispose();
-    await userCtx.dispose();
   }
 });
 
@@ -200,10 +131,8 @@ test(localizedTitle("【管理员令牌管理 / API】 admin status_only 更新�
   skipIfNoUserKey();
   const baseURL = baseURLFor('router')!;
   const name = `e2e-tok70-${Date.now().toString(36)}`;
-  const created = await createUserToken(baseURL, name);
-  test.skip(created.id === null, `owner cannot create a token: ${(created as { reason?: string }).reason}`);
-  const owned = created as CreatedToken;
-  const { id, ctx: userCtx } = owned;
+  const owned = await createTestToken(baseURL, name);
+  const { id } = owned;
   const admin = await adminContext(baseURL);
   try {
     // 1. status_only: disable — only status changes, name is preserved
@@ -244,9 +173,8 @@ test(localizedTitle("【管理员令牌管理 / API】 admin status_only 更新�
     expect(afterEnable.data?.name).toBe(newName); // name from step 2 preserved by the status-only write
   } finally {
     await admin.delete(`${ADMIN_TOKEN}/${id}`).catch(() => {});
-    if (owned.cleanupConnId) await userCtx.delete(`${PP_CONNS}/${owned.cleanupConnId}`).catch(() => {});
+    await owned.cleanup();
     await admin.dispose();
-    await userCtx.dispose();
   }
 });
 
@@ -257,10 +185,8 @@ test(localizedTitle("【管理员令牌管理 / API】 管理员删除删除令�
   skipIfNoUserKey();
   const baseURL = baseURLFor('router')!;
   const name = `e2e-tok71-${Date.now().toString(36)}`;
-  const created = await createUserToken(baseURL, name);
-  test.skip(created.id === null, `owner cannot create a token: ${(created as { reason?: string }).reason}`);
-  const owned = created as CreatedToken;
-  const { id, ctx: userCtx } = owned;
+  const owned = await createTestToken(baseURL, name);
+  const { id } = owned;
   const admin = await adminContext(baseURL);
   try {
     const del = await admin.delete(`${ADMIN_TOKEN}/${id}`);
@@ -279,9 +205,8 @@ test(localizedTitle("【管理员令牌管理 / API】 管理员删除删除令�
     expect(delAgain.code).toBe('token_not_found');
   } finally {
     await admin.delete(`${ADMIN_TOKEN}/${id}`).catch(() => {});
-    if (owned.cleanupConnId) await userCtx.delete(`${PP_CONNS}/${owned.cleanupConnId}`).catch(() => {});
+    await owned.cleanup();
     await admin.dispose();
-    await userCtx.dispose();
   }
 });
 
@@ -335,11 +260,12 @@ test(localizedTitle("【管理员令牌管理 / API】 BYOK 连接将其模型�
   const baseURL = baseURLFor('router')!;
   const stamp = Date.now().toString(36);
   const byokModel = `e2e-byok-model-${stamp}`;
-  const { token } = await acquireRouterToken(baseURL);
+  const { token } = await loginWithWallet(baseURL, Wallet.createRandom().privateKey);
   const userCtx = await apiContext(baseURL, { Authorization: `Bearer ${token}` });
   let connId = '';
   let tokenId = '';
   try {
+    await enableTestPersonalGroup(userCtx);
     // 1. enabled BYOK connection carrying the unique synthetic model
     const connRes = (await (
       await userCtx.post(PP_CONNS, {
@@ -367,6 +293,7 @@ test(localizedTitle("【管理员令牌管理 / API】 BYOK 连接将其模型�
           unlimited_request_count: true,
           expired_time: -1,
           models: byokModel,
+          group_route_order: ['personal_default'],
         },
       })
     ).json()) as Envelope<TokenRow>;
@@ -376,6 +303,7 @@ test(localizedTitle("【管理员令牌管理 / API】 BYOK 连接将其模型�
   } finally {
     if (tokenId) await userCtx.delete(`${USER_TOKEN}/${tokenId}`).catch(() => {});
     if (connId) await userCtx.delete(`${PP_CONNS}/${connId}`).catch(() => {});
+    await userCtx.put(PERSONAL_GROUP, { data: { enabled: false } });
     await userCtx.dispose();
   }
 });

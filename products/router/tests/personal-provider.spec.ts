@@ -3,8 +3,7 @@
  *
  * A "personal provider connection" is a normal user's own upstream (bring your
  * own key). It lives under `/api/v1/public/personal/channels/*` behind
- * `UserAuth` (RoleCommonUser) — no admin, no feature toggle; the default
- * routing policy is `personal_first`. Connections belong to exactly one
+ * `UserAuth` (RoleCommonUser) — the owner enables their personal default group for routing. Connections belong to exactly one
  * `user_id`, never enter the operator `channels` table, and are surfaced to
  * routing as synthetic channels with id `personal:<connectionId>`.
  *
@@ -24,10 +23,12 @@
  * Verified against router `internal/transport/http/router/api.go` and
  * `internal/admin/controller/personalchannel/handler.go`.
  */
+import { Wallet } from 'ethers';
+import { enableTestPersonalGroup, PERSONAL_GROUP } from '../helpers/test-token';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 import { apiContext } from '../../../shared/api';
-import { acquireRouterToken } from '../helpers/auth';
+import { acquireRouterToken, loginWithWallet } from '../helpers/auth';
 
 const PP = '/api/v1/public/personal/channels';
 const CONNS = `${PP}/connections`;
@@ -344,10 +345,13 @@ test(
   async () => {
     skipIfNoService();
     skipIfNoKey();
-    const ctx = await authedContext(baseURLFor('router')!);
+    const baseURL = baseURLFor('router')!;
+    const { token } = await loginWithWallet(baseURL, Wallet.createRandom().privateKey);
+    const ctx = await apiContext(baseURL, { Authorization: `Bearer ${token}` });
     const model = testModel();
     let connId = '';
     try {
+      await enableTestPersonalGroup(ctx);
       // a connection listing the model makes it routable for this account
       const c = await ctx.post(CONNS, {
         data: {
@@ -398,6 +402,7 @@ test(
       expect(missingBody.message).toBe('模型路由规则不存在或无权访问');
     } finally {
       if (connId) await ctx.delete(`${CONNS}/${connId}`).catch(() => {});
+      await ctx.put(PERSONAL_GROUP, { data: { enabled: false } });
       await ctx.dispose();
     }
   },
@@ -484,7 +489,7 @@ test(
     skipIfNoService();
     const ctx = await apiContext(baseURLFor('router')!);
     try {
-      for (const path of [CONNS, MODEL_ROUTES, ROUTING_QUOTA]) {
+      for (const path of [CONNS, MODEL_ROUTES, ROUTING_QUOTA, PERSONAL_GROUP]) {
         const res = await ctx.get(path);
         expect(res.status(), `GET ${path}`).toBe(401);
       }

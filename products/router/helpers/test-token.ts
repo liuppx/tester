@@ -1,7 +1,19 @@
 import type { APIRequestContext } from '@playwright/test';
 import { envFor } from '../../../shared/env';
 import { apiContext } from '../../../shared/api';
-import { acquireRouterToken } from './auth';
+import { Wallet } from 'ethers';
+import { loginWithWallet } from './auth';
+
+export const PERSONAL_GROUP = '/api/v1/public/personal/groups/default';
+
+export async function enableTestPersonalGroup(ctx: APIRequestContext) {
+  const current = await (await ctx.get(PERSONAL_GROUP)).json();
+  if (!current.success || typeof current.data?.enabled !== 'boolean') throw new Error('Could not read personal group');
+  if (current.data.enabled) return false;
+  const saved = await (await ctx.put(PERSONAL_GROUP, { data: { enabled: true } })).json();
+  if (!saved.success || saved.data?.enabled !== true) throw new Error('Could not enable personal group');
+  return true;
+}
 
 const USER_TOKEN = '/api/v1/public/token';
 const PERSONAL_CONNECTIONS = '/api/v1/public/personal/channels/connections';
@@ -38,7 +50,7 @@ interface TestUpstream {
  * upstream. Token lifecycle callers can obtain an entitlement without inference.
  */
 export async function createTestToken(baseURL: string, name: string, upstream?: TestUpstream, ownerAuthorization?: string): Promise<TestToken> {
-  const authorization = ownerAuthorization ?? `Bearer ${(await acquireRouterToken(baseURL)).token}`;
+  const authorization = ownerAuthorization ?? `Bearer ${(await loginWithWallet(baseURL, Wallet.createRandom().privateKey)).token}`;
   const ctx = await apiContext(baseURL, { Authorization: authorization });
   const models = upstream ? [upstream.model, ...(upstream.additionalModels ?? [])] : [];
   const tokenBody = {
@@ -49,12 +61,13 @@ export async function createTestToken(baseURL: string, name: string, upstream?: 
     ...(upstream ? { route_policy: 'personal_only' } : {}),
     models: models.join(','),
   };
+  let activatedGroup = false;
   let tokenId = '';
   let connectionId = '';
 
   try {
-    const createToken = async () => (await (
-      await ctx.post(`${USER_TOKEN}/`, { data: tokenBody })
+    const createToken = async (personal = false) => (await (
+      await ctx.post(`${USER_TOKEN}/`, { data: personal ? { ...tokenBody, route_policy: 'personal_only' } : tokenBody })
     ).json()) as TokenEnvelope;
     let create = upstream ? undefined : await createToken();
 
@@ -84,7 +97,8 @@ export async function createTestToken(baseURL: string, name: string, upstream?: 
       }
       connectionId = connection.data.id.trim();
 
-      create = await createToken();
+      activatedGroup = await enableTestPersonalGroup(ctx);
+      create = await createToken(true);
     }
 
     if (create.data?.id != null) tokenId = String(create.data.id).trim();
@@ -106,12 +120,14 @@ export async function createTestToken(baseURL: string, name: string, upstream?: 
         if (connectionId) {
           await ctx.delete(`${PERSONAL_CONNECTIONS}/${connectionId}`).catch(() => {});
         }
+        if (activatedGroup) await ctx.put(PERSONAL_GROUP, { data: { enabled: false } });
         await ctx.dispose();
       },
     };
   } catch (error) {
     if (tokenId) await ctx.delete(`${USER_TOKEN}/${tokenId}/`).catch(() => {});
     if (connectionId) await ctx.delete(`${PERSONAL_CONNECTIONS}/${connectionId}`).catch(() => {});
+    if (activatedGroup) await ctx.put(PERSONAL_GROUP, { data: { enabled: false } });
     await ctx.dispose();
     throw error;
   }

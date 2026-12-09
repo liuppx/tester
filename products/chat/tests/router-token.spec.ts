@@ -50,7 +50,7 @@ const tokenTest = test.extend<{ ownedTokens: TestToken[] }>({
     const tokens: TestToken[] = [];
     try {
       tokens.push(await createTestToken(router, 'chat-primary', { baseURL, apiKey, model }, owner));
-      tokens.push(await createTestToken(router, 'chat-secondary', undefined, owner));
+      tokens.push(await createTestToken(router, 'chat-secondary', { baseURL, apiKey, model }, owner));
       await page.reload();
       await use(tokens);
     } finally {

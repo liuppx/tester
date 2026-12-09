@@ -8,6 +8,8 @@
  * Selectors verified against router web/src/components/TokensTable.jsx and
  * web/src/pages/Token/EditToken.jsx.
  */
+import { Wallet } from 'ethers';
+import { loginWithWallet } from '../helpers/auth';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 import { seedWalletSession } from '../helpers/session';
@@ -27,11 +29,14 @@ function skipIfNoKey() {
 test(localizedTitle("【令牌、充值与余额 / API】 令牌行支持复制和启用/禁用切换", "token row supports copy and enable/disable toggle"), async ({ page, baseURL, recorder }) => {
   skipIfNoService();
   skipIfNoKey();
-  const owned = await createTestToken(baseURL!, `e2e-uitoken-${Date.now().toString(36)}`);
+  const wallet = Wallet.createRandom();
+  const api = baseURLFor('router')!;
+  const owner = await loginWithWallet(api, wallet.privateKey);
+  const owned = await createTestToken(api, `e2e-uitoken-${Date.now().toString(36)}`, undefined, `Bearer ${owner.token}`);
 
   try {
     await page.goto(baseURL!, { waitUntil: 'domcontentloaded' });
-    await seedWalletSession(page, baseURL!, envFor('router')['ROUTER_WALLET_PRIVATE_KEY']!);
+    await seedWalletSession(page, api, wallet.privateKey);
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
     await page.goto(`${baseURL}/workspace/token`, { waitUntil: 'domcontentloaded' });
 
@@ -76,15 +81,15 @@ test(localizedTitle("【令牌、充值与余额 / API】 令牌行支持复制�
 test(localizedTitle("【令牌、充值与余额 / UI】 令牌编辑页面保存名称更改", "the token edit page saves name changes"), async ({ page, baseURL, recorder }) => {
   skipIfNoService();
   skipIfNoKey();
-  // Mint a DEDICATED token to edit: the account is shared across token specs via
-  // ROUTER_WALLET_PRIVATE_KEY, so editing firstToken() races concurrent specs that
-  // delete rows (the edit page then re-renders/detaches mid-interaction).
-  const owned = await createTestToken(baseURL!, `e2e-uiedit-${Date.now().toString(36)}`);
+  const wallet = Wallet.createRandom();
+  const api = baseURLFor('router')!;
+  const owner = await loginWithWallet(api, wallet.privateKey);
+  const owned = await createTestToken(api, `e2e-uiedit-${Date.now().toString(36)}`, undefined, `Bearer ${owner.token}`);
   const { id } = owned;
 
   try {
     await page.goto(baseURL!, { waitUntil: 'domcontentloaded' });
-    await seedWalletSession(page, baseURL!, envFor('router')['ROUTER_WALLET_PRIVATE_KEY']!);
+    await seedWalletSession(page, api, wallet.privateKey);
     await page.goto(`${baseURL}/workspace/token/${id}`, { waitUntil: 'domcontentloaded' });
 
     // The detail page (EditToken.jsx isDetailMode) opens read-only, split into
