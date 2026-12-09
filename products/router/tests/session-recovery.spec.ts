@@ -143,6 +143,30 @@ test(
   },
 );
 
+test('RT-UI-036 legacy user cache is cleared without reloading the login page', async ({ page, baseURL }) => {
+  skipIfNoService();
+  let profiles = 0;
+  await page.route('**/api/v1/public/user/self', (route) => {
+    profiles++;
+    return route.fulfill({ status: 401, json: { success: false } });
+  });
+  await page.goto(baseURL! + '/login');
+  await page.evaluate((user) => {
+    localStorage.setItem('user', JSON.stringify({ ...user, token: 'expired-test-token' }));
+    localStorage.removeItem('wallet_token');
+  }, USER);
+  let documents = 0;
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents++;
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect.poll(() => profiles).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('user'))).toBeNull();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page).toHaveURL(/\/login$/);
+  expect(documents).toBe(1);
+});
+
 // RT-UI-037 (P1)
 test(
   localizedTitle(
