@@ -354,6 +354,7 @@ class LocalSourceModeTests(unittest.TestCase):
             original.write_text(
                 "module.exports = { app: { port: 8100, corsAllowedOrigins: [] }, "
                 "issuer: { baseUrl: 'http://localhost:8100' }, "
+                "ucan: { aud: 'did:web:localhost:8100' }, "
                 "identity: { publicBaseUrl: 'http://localhost:8100', "
                 "webauthn: { origin: 'http://identity.localhost:8991', rpId: 'identity.localhost' } } };\n"
             )
@@ -362,6 +363,7 @@ class LocalSourceModeTests(unittest.TestCase):
                 "node", "-e",
                 "const c=require(process.argv[1]); console.log(JSON.stringify({port:c.app.port, "
                 "issuer:c.issuer.baseUrl, public:c.identity.publicBaseUrl, "
+                "ucanAudience:c.ucan.aud, "
                 "origin:c.identity.webauthn.origin, rpId:c.identity.webauthn.rpId, "
                 "cors:c.app.corsAllowedOrigins}))",
                 str(generated),
@@ -370,6 +372,7 @@ class LocalSourceModeTests(unittest.TestCase):
             self.assertEqual(values["port"], 18100)
             self.assertEqual(values["issuer"], "http://127.0.0.1:18100")
             self.assertEqual(values["public"], "http://localhost:18991")
+            self.assertEqual(values["ucanAudience"], "did:web:localhost:18100")
             self.assertEqual(values["origin"], manager.node_web_origin(18991))
             self.assertEqual(values["rpId"], "localhost")
             self.assertIn("http://127.0.0.1:18991", values["cors"])
