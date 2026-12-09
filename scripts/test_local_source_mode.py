@@ -267,6 +267,22 @@ class LocalSourceModeTests(unittest.TestCase):
             self.assertIn("pypi.tuna.tsinghua.edu.cn", env["UV_INDEX_URL"])
             self.assertIn("aliyun-public", Path(env["MAVEN_ARGS"].split(" ", 1)[1]).read_text())
 
+    def test_local_service_environment_preserves_private_product_settings(self):
+        manager = load_manager()
+        env_file_values = {
+            "ROUTER_PERSONAL_UPSTREAM_BASE_URL": "https://provider.example/v1",
+            "ROUTER_PERSONAL_UPSTREAM_KEY": "private-key",
+            "OPENAI_API_KEY": "private-openai-key",
+            "ROUTER_BASE_URL": "http://127.0.0.1:3011",
+        }
+        generated = {"ROUTER_BASE_URL": "http://127.0.0.1:13011"}
+        service_env = manager.service_env({**env_file_values, **generated})
+
+        self.assertEqual(service_env["ROUTER_PERSONAL_UPSTREAM_BASE_URL"], "https://provider.example/v1")
+        self.assertEqual(service_env["ROUTER_PERSONAL_UPSTREAM_KEY"], "private-key")
+        self.assertEqual(service_env["OPENAI_API_KEY"], "private-openai-key")
+        self.assertEqual(service_env["ROUTER_BASE_URL"], "http://127.0.0.1:13011")
+
     def test_unlocked_npm_dependencies_use_legacy_peer_resolution(self):
         manager = load_manager()
         with tempfile.TemporaryDirectory() as folder:

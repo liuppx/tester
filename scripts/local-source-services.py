@@ -1113,7 +1113,14 @@ def start(args: argparse.Namespace) -> int:
     services.sort(key=lambda name: order.get(name, 999))
     started: list[dict] = []
     started_groups: set[str] = set()
-    env = service_env(overrides)
+    # Keep the private Tester environment available to every local product
+    # process.  The source-mode runner previously used only the generated
+    # loopback overrides here, which silently dropped BYOK credentials and
+    # other product-specific settings from TESTER_ENV_FILE.  Router then
+    # started without its personal upstream and Chat could not provision a
+    # live Router token.  Generated values must win over the file values so
+    # each batch still uses its isolated ports and databases.
+    env = service_env({**base, **overrides})
     configure_maven_mirror(args.runtime, env)
     for project, repo in sources.items():
         prepare_dependencies(project, repo, services, args.runtime, env, logs)
@@ -1180,7 +1187,7 @@ def start(args: argparse.Namespace) -> int:
             if not cwd.is_dir():
                 raise RuntimeError(f"source directory is missing for {name}: {cwd}")
             project = next((item for item in ("node", "router", "warehouse", "chat", "social", "project", "knowledge", "orchestrator") if item in cwd.parts), None)
-            process_env = service_env(overrides, extra_env)
+            process_env = service_env({**base, **overrides}, extra_env)
             if name in SOCIAL_BACKEND_SERVICES:
                 app_id = str(uuid4())
                 callback = overrides["SOCIAL_WEB_URL"] + "/api/identity/callback"
