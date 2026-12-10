@@ -25,15 +25,16 @@ async function seedBrowserSession(
   page: import('@playwright/test').Page,
   baseURL: string,
   token: string,
+  expiresAt = 0,
 ) {
   await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
   await page.evaluate(
-    ({ sessionUser, sessionToken }) => {
+    ({ sessionUser, sessionToken, expiresAt: storedExpiresAt }) => {
       localStorage.setItem('wallet_token', sessionToken);
-      localStorage.setItem('wallet_token_expires_at', new Date(0).toISOString());
+      localStorage.setItem('wallet_token_expires_at', new Date(storedExpiresAt).toISOString());
       localStorage.setItem('user', JSON.stringify({ ...sessionUser, token: sessionToken }));
     },
-    { sessionUser: USER, sessionToken: token },
+    { sessionUser: USER, sessionToken: token, expiresAt },
   );
   await page.goto(`${baseURL}/workspace/token`, { waitUntil: 'domcontentloaded' });
 }
@@ -170,8 +171,8 @@ test('RT-UI-036 legacy user cache is cleared without reloading the login page', 
 // RT-UI-037 (P1)
 test(
   localizedTitle(
-    '【管理后台与工作台 / UI】短暂网络中断恢复后不提示 Network Error（RT-UI-037）',
-    'a transient network interruption recovers without a Network Error (RT-UI-037)',
+    '【管理后台与工作台 / UI】连续资料请求网络失败后后台恢复会话（RT-UI-037）',
+    'session recovery continues after repeated profile network failures (RT-UI-037)',
   ),
   async ({ page, baseURL, recorder }) => {
     skipIfNoService();
@@ -184,14 +185,16 @@ test(
     );
     await page.route('**/api/v1/public/user/self', (route) => {
       profileRequests += 1;
-      if (profileRequests === 1) {
+      if (profileRequests <= 3) {
         return route.abort('connectionfailed');
       }
       return route.fulfill({ json: { success: true, data: USER } });
     });
 
     await seedBrowserSession(page, baseURL!, validToken);
-    await expect.poll(() => profileRequests).toBeGreaterThanOrEqual(2);
+    await expect
+      .poll(() => profileRequests, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(4);
     await expect(page).not.toHaveURL(/\/login/);
     await expect
       .poll(() =>
@@ -203,6 +206,65 @@ test(
       .toBe(USER.username);
     await expect(page.getByText(/Network Error|无法连接到服务器|服务器不可用/i)).toHaveCount(0);
 
-    await recorder.step(page, '资料请求重试成功并保持登录');
+    await recorder.step(page, '连续资料请求网络失败后后台重试成功并保持登录');
+  },
+);
+
+// RT-UI-044 (P1)
+test(
+  localizedTitle(
+    '【管理后台与工作台 / UI】钱包刷新网络失败后后台恢复会话（RT-UI-044）',
+    'wallet refresh recovers in the background after a network failure (RT-UI-044)',
+  ),
+  async ({ page, baseURL, recorder }) => {
+    skipIfNoService();
+    const validToken = createJwt(Math.floor(Date.now() / 1000) + 3600);
+    const refreshedToken = createJwt(Math.floor(Date.now() / 1000) + 7200);
+    let refreshRequests = 0;
+    let profileRequests = 0;
+
+    await page.route('**/api/**', (route) => route.fulfill({ json: { success: true, data: {} } }));
+    await page.route('**/api/v1/public/status', (route) =>
+      route.fulfill({ json: { success: true, data: { system_name: 'Router' } } }),
+    );
+    await page.route('**/api/v1/public/auth/refresh', (route) => {
+      refreshRequests += 1;
+      if (refreshRequests === 1) return route.abort('connectionfailed');
+      return route.fulfill({
+        json: { success: true, data: { token: refreshedToken } },
+      });
+    });
+    await page.route('**/api/v1/public/user/self', (route) => {
+      profileRequests += 1;
+      if (profileRequests <= 2) {
+        return route.fulfill({ status: 401, json: { success: false } });
+      }
+      return route.fulfill({ json: { success: true, data: USER } });
+    });
+
+    await seedBrowserSession(
+      page,
+      baseURL!,
+      validToken,
+      Date.now() + 60 * 60 * 1000,
+    );
+    await expect
+      .poll(() => refreshRequests, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(2);
+    await expect
+      .poll(() => profileRequests, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(3);
+    await expect(page).not.toHaveURL(/\/login/);
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          user: JSON.parse(localStorage.getItem('user') || '{}').username,
+          token: localStorage.getItem('wallet_token'),
+        })),
+      )
+      .toEqual({ user: USER.username, token: refreshedToken });
+    await expect(page.getByText(/Network Error|无法连接到服务器|服务器不可用/i)).toHaveCount(0);
+
+    await recorder.step(page, '钱包刷新网络失败后后台重试并恢复原会话');
   },
 );
