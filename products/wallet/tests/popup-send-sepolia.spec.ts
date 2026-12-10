@@ -58,6 +58,14 @@ test(localizedTitle(
     await recorder.step(popup, '专用测试账户已切换到 Sepolia');
     await byId(popup, 'recipientAddress').fill(recipient);
     await byId(popup, 'amount').fill(AMOUNT);
+    const transferErrors: string[] = [];
+    const redactTransferError = (value: string) => value
+      .replace(/https?:\/\/[^\s"'`]+/g, '[RPC endpoint]')
+      .replace(/\b0x[\da-fA-F]{64}\b/g, '[redacted key]');
+    popup.on('console', (message) => {
+      if (message.type() === 'error') transferErrors.push(redactTransferError(message.text()));
+    });
+    popup.on('pageerror', (error) => transferErrors.push(redactTransferError(error.message)));
     await popup.addLocatorHandler(popup.locator('#passwordPromptModal'), async () => {
       await byId(popup, 'passwordPromptInput').fill(PASSWORD);
       await byId(popup, 'passwordPromptConfirm').click();
@@ -66,7 +74,16 @@ test(localizedTitle(
     const txItem = popup.locator(
       '#transactionList .transaction-item[data-tx-hash]:not([data-tx-hash=""])',
     ).first();
-    await expect(txItem).toBeVisible({ timeout: 30_000 });
+    try {
+      await expect(txItem).toBeVisible({ timeout: 30_000 });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const recentErrors = [...new Set(transferErrors)].slice(-8);
+      throw new Error([
+        detail,
+        recentErrors.length ? `Wallet console errors:\n${recentErrors.join('\n')}` : '',
+      ].filter(Boolean).join('\n'));
+    }
     const hash = await txItem.getAttribute('data-tx-hash');
     expect(hash).toMatch(/^0x[\da-fA-F]{64}$/);
     const receipt = await provider.waitForTransaction(hash!, 1, 90_000);

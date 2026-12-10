@@ -57,8 +57,8 @@ test(localizedTitle("【账户管理 / UI】 WL-UI-011 添加第二个 HD 帐户
     await byId(popup, 'accountsPage').waitFor({ state: 'visible' });
     await recorder.step(popup, '打开账户管理页');
 
-    // Add a derived account (HD wallets show an "添加账户" row).
-    const addAccount = popup.locator('#walletList .add-account-item').first();
+    // Add a derived account from the HD wallet card header.
+    const addAccount = popup.locator('#walletList .wallet-card .add-account-btn').first();
     await addAccount.waitFor({ state: 'visible' });
     await addAccount.click();
 
@@ -147,7 +147,7 @@ test(localizedTitle("【账户管理 / UI】 WL-UI-013 删除 / 移除账户", "
     await byId(popup, 'manageAccountsBtn').click();
     await byId(popup, 'accountsPage').waitFor({ state: 'visible' });
 
-    await popup.locator('#walletList .add-account-item').first().click();
+    await popup.locator('#walletList .wallet-card .add-account-btn').first().click();
     await byId(popup, 'createAccountModal').waitFor({ state: 'visible' });
     await byId(popup, 'newAccountName').fill('E2E Disposable');
     await byId(popup, 'confirmCreateAccount').click();

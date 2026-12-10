@@ -110,7 +110,7 @@ test(localizedTitle("【dApp 连接与 Provider / DAPP】 WL-DAPP-017 连接后�
     await byId(popup, 'accountSwitcherMenu').waitFor({ state: 'visible' });
     await byId(popup, 'manageAccountsBtn').click();
     await byId(popup, 'accountsPage').waitFor({ state: 'visible' });
-    await popup.locator('#walletList .add-account-item').first().click();
+    await popup.locator('#walletList .wallet-card .add-account-btn').first().click();
     await byId(popup, 'createAccountModal').waitFor({ state: 'visible' });
     await byId(popup, 'newAccountName').fill('E2E Second');
     await byId(popup, 'confirmCreateAccount').click();
