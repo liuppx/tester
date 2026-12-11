@@ -68,7 +68,7 @@ flowchart LR
   NODEAPI --> PG
   NODEAPI -. 可选 .-> REDIS
   ROUTERAPI --> PG
-  ROUTERAPI -. Redis cache 配置 .-> REDIS
+  ROUTERAPI --> REDIS
   WHAPI --> PG
   SOCIALWEB --> MYSQL & REDIS
   PROJECTWEB --> MYSQL & REDIS
@@ -90,7 +90,7 @@ flowchart LR
 | Marketplace | Marketplace 技能与 Tool Server 仓库 | 在线站点冒烟时需要 Marketplace Web | 无 |
 | Wallet | Wallet MV3 扩展 | Node、Router、Warehouse dApp 页面，按测试文件而定 | Chromium；对应服务自己的中间件 |
 | Node | Node API 与 Web | Mailpit 支持邮件验证码用例 | PostgreSQL；Redis 可选 |
-| Router | Router API 与 Web | Node API/JWKS；通行证授权还需 Node Web；真实邮箱身份流程还需 Mailpit | PostgreSQL；Redis cache 可选 |
+| Router | Router API 与 Web | Node API/JWKS；通行证授权还需 Node Web；真实邮箱身份流程还需 Mailpit | PostgreSQL、Redis |
 | Warehouse | API、WebDAV、S3 与 Web 管理界面 | 可选持久对象存储 | PostgreSQL |
 | Chat | Chat Web 应用 | Router 模型/令牌；Warehouse WebDAV 文件同步 | 依赖服务使用的中间件 |
 | Social | Platform API 与 Web | `web3-identity` | MySQL、Redis |

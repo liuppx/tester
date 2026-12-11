@@ -38,6 +38,25 @@ test(localizedTitle("【服务健康与公共信息 / API】 GET /api/v1/public/
   }
 });
 
+test(localizedTitle("【RT-API-081 服务健康与公共信息 / API】 liveness 与 readiness 区分进程和共享依赖", "RT-API-081 liveness and readiness distinguish process health from shared dependencies"), async () => {
+  skipIfNoService();
+  const ctx = await apiContext(baseURLFor('router')!);
+  try {
+    const liveness = await ctx.get('/healthz');
+    expect(liveness.status()).toBe(200);
+    expect(await liveness.json()).toEqual({ status: 'alive' });
+
+    const readiness = await ctx.get('/readyz');
+    expect(readiness.status()).toBe(200);
+    expect(await readiness.json()).toEqual({
+      status: 'ready',
+      dependencies: { postgres: true, redis: true },
+    });
+  } finally {
+    await ctx.dispose();
+  }
+});
+
 test(localizedTitle("【服务健康与公共信息 / API】 GET /api/v1/public/topup/plans 返回计划列表", "GET /api/v1/public/topup/plans returns a plans list"), async () => {
   skipIfNoService();
   const baseURL = baseURLFor('router')!;

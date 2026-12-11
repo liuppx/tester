@@ -44,6 +44,8 @@ T -> M : 删除 Router 临时 DB / 恢复本地回调配置
 
 Router 使用命名形如 `tester_router_e2e_<随机后缀>` 的独立 PostgreSQL 数据库，Warehouse 使用 `tester_warehouse_e2e_<随机后缀>`，退出时删除，不连接产品业务库。每个需要 Node API 的源码运行批次也创建独立 Node 数据库和临时 vault，Node API 自动执行迁移。Router 运行会在该 Node 数据库中创建最小 identity client fixture，并把 callback 指向本轮隔离 Router API。结束时停止服务、删除 fixture 和临时数据库，不写入共享 Node 测试库。Warehouse 在 worktree 的 `data/<批次数据库名>` 存放文件。Web 的 `/api` 和 `/dav` 由 Vite 同源代理到批次后端，S3 凭证使用批次密钥加密。运行 Warehouse 套件的主机需提供支持 bcrypt 的 `htpasswd`。启动器在私有后端配置中授权本轮随机地址，并在迁移后创建对应的口令账号。普通用户和分享接收方用独立钱包登录。若进程被 `SIGKILL` 或主机掉电打断，自动清理可能来不及完成；先检查私有运行状态文件，再用 `local-source-services.py stop` 清理。
 
+Router 源码测试为每批启动一个绑定回环随机端口的临时 Redis 容器。主测试实例使用其中的逻辑库 0，使用独立 PostgreSQL 测试库的受限实例使用逻辑库 1。启动失败或批次结束时，启动器回收这个容器。默认测试镜像为 `redis:7.2.6-alpine`，可用 `TESTER_ROUTER_REDIS_IMAGE` 指定本机可用的兼容镜像。
+
 单独运行 Node 时，启动器会在本地 PostgreSQL 中创建 `tester_node_e2e_<随机后缀>` 数据库，由 Node 启动时执行迁移。每批生成一份临时加密 vault 和管理员钱包，供测试创建、审批和下线独立应用。断连用例只拒绝该临时库的连接，在同一实例中检查存活、就绪和恢复。批次退出会删除临时库和凭证。包含 Node API 的全量及跨项目批次也使用临时数据库。Router 用例在该库登记本轮回调。
 
 Node API 与 Web 分别使用不同的回环端口。Node Web 和 WebAuthn 配置使用同一个 `localhost` 源。若历史配置将两者设为同一地址，启动器会保留 Node API 端口，并按开发默认端口和 offset 计算 Node Web 端口。Router 测试使用运行器生成的本地 API 地址。

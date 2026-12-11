@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run selected community services directly from source checkouts.
 
-The manager never starts or resets middleware. It requires middleware to be
+The manager leaves shared middleware running. It requires middleware to be
 ready, materializes clean detached worktrees at each repository's community
 main, starts product processes from those worktrees, and records exactly what
 it started so the test runner can stop them afterwards.
@@ -163,6 +163,23 @@ def should_update_node_identity_redirect(projects: list[str]) -> bool:
 
 def should_create_node_fixture(services: list[str]) -> bool:
     return "node-api" in services
+
+
+def start_router_redis_fixture(database: str, started: list[dict], image: str) -> str:
+    name = database.replace("tester_router_e2e_", "tester-router-redis-")
+    subprocess.run(
+        ["docker", "run", "--detach", "--rm", "--name", name, "--publish", "127.0.0.1::6379",
+         image, "redis-server", "--save", "", "--appendonly", "no"],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    started.append({"name": "router-redis", "container": name})
+    address = subprocess.check_output(["docker", "port", name, "6379/tcp"], text=True).strip()
+    host, port = address.rsplit(":", 1)
+    if host != "127.0.0.1" or not port.isdecimal():
+        raise RuntimeError("Router Redis fixture must listen on loopback")
+    url = f"redis://{address}"
+    wait_port(url, timeout=15)
+    return url
 
 
 def create_router_test_database(source_config: Path, database: str) -> None:
@@ -1148,7 +1165,14 @@ def start(args: argparse.Namespace) -> int:
             router_config = sources["router"] / "config.yaml"
             configure_router_identity_callback(router_config, overrides["ROUTER_BASE_URL"])
         if database_names.get("router"):
-            create_router_test_database(sources["router"] / "config.yaml", database_names["router"])
+            router_config = sources["router"] / "config.yaml"
+            router_redis = start_router_redis_fixture(
+                database_names["router"], started, env.get("TESTER_ROUTER_REDIS_IMAGE") or "redis:7.2.6-alpine",
+            )
+            private_yaml_copy(router_config, router_config, {
+                "redis": {"conn_string": router_redis + "/0", "master_name": "", "password": ""},
+            })
+            create_router_test_database(router_config, database_names["router"])
             local_databases.append({"engine": "postgres", "name": database_names["router"]})
             if "router" in projects:
                 router_config = sources["router"] / "config.yaml"
@@ -1303,9 +1327,8 @@ def start(args: argparse.Namespace) -> int:
                 private_yaml_copy(router_config, restricted_config, {
                     "server": {"port": restricted_port},
                     "auth": {"auto_register_enabled": False},
+                    "redis": {"conn_string": router_redis + "/1"},
                     "feature": {"disable_openai_compat": True, "debug": False},
-                    "redis": {"conn_string": ""},
-                    "cache": {"type": "local"},
                     "rate_limit": {"critical_rate_limit_duration_seconds": 30},
                     "database": {"sql_dsn": dsn_with_database(yaml_scalar(router_config, "database", "sql_dsn"), restricted_db)},
                 })
@@ -1389,6 +1412,12 @@ def stop(args: argparse.Namespace) -> int:
 
 
 def stop_item(item: dict) -> None:
+    if item.get("name") == "router-redis":
+        name = item.get("container", "")
+        if not re.fullmatch(r"tester-router-redis-[a-f0-9]{8}", name):
+            raise RuntimeError("invalid Router Redis fixture name")
+        subprocess.run(["docker", "rm", "--force", name], check=False, stdout=subprocess.DEVNULL)
+        return
     cwd = Path(item["cwd"])
     command = item.get("command", [])
     if command and command[0] == "scripts/starter.sh":

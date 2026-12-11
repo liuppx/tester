@@ -82,7 +82,7 @@
     {"from": "svc-node", "to": "mw-redis", "relation": "跨实例事件 / 协调", "optional": true},
     {"from": "svc-node", "to": "mw-mailpit", "relation": "测试邮件投递", "optional": true},
     {"from": "svc-router", "to": "mw-postgres", "relation": "业务数据"},
-    {"from": "svc-router", "to": "mw-redis", "relation": "Redis 缓存配置", "optional": true},
+    {"from": "svc-router", "to": "mw-redis", "relation": "必需的共享状态与缓存"},
     {"from": "svc-router", "to": "svc-node", "relation": "身份凭证校验"},
     {"from": "svc-warehouse", "to": "mw-postgres", "relation": "元数据"},
     {"from": "svc-warehouse", "to": "mw-object", "relation": "持久文件后端", "optional": true},
