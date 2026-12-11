@@ -169,6 +169,7 @@ export async function withResponsesFixture(
     routerURL: string;
     model: string;
     key: string;
+    preferBackup: () => Promise<void>;
     upstream: Awaited<ReturnType<typeof startUpstream>>;
   }) => Promise<void>,
 ) {
@@ -309,7 +310,12 @@ export async function withResponsesFixture(
     );
     tokenID = token.id;
     upstream.calls.length = 0;
-    await run({ routerURL, key: token.key, model, upstream });
+    const preferBackup = async () => {
+      await successful(await admin.put(`/api/v1/admin/group/${group.id}/channels`, {
+        data: { channels: fixtureRows.channelIDs.map((id, i) => ({ id, bound: true, priority: i === 0 ? 100 : 300 })) },
+      }), 'Change group channel priority');
+    };
+    await run({ routerURL, key: token.key, model, upstream, preferBackup });
   } finally {
     try {
       if (tokenID) {

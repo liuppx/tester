@@ -1008,6 +1008,26 @@ def wait_port(url: str, timeout: float | None = None) -> None:
     raise RuntimeError(f"service did not open {parsed.hostname}:{parsed.port} within {int(wait_seconds)}s")
 
 
+def start_router_peer(cwd: Path, runtime: Path, logs: Path, config: Path, env: dict, started: list) -> str:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    peer_config = runtime / "configs/router-peer.yaml"
+    private_yaml_copy(config, peer_config, {
+        "server": {"port": port, "log_dir": str(logs / "router-peer")},
+        "node": {"type": "slave"}, "cache": {"memory_cache_enabled": True},
+    })
+    command = ["build/router", "--config", str(peer_config), "--port", str(port)]
+    with (logs / "router-peer.log").open("a", encoding="utf-8") as stream:
+        peer = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    started.append({"name": "router-peer", "pid": peer.pid, "cwd": str(cwd), "command": command})
+    url = f"http://127.0.0.1:{port}"
+    wait_port(url)
+    verify_router_listener(url)
+    return url
+
+
 def verify_router_listener(url: str) -> None:
     port = urlparse(url).port
     if shutil.which("ss"):
@@ -1180,6 +1200,7 @@ def start(args: argparse.Namespace) -> int:
                 callback_token = secrets.token_urlsafe(32)
                 private_yaml_copy(router_config, router_config, {
                     "database": {"log_sql_dsn": ""},
+                    "feature": {"debug": False},
                     "rate_limit": {"critical_rate_limit_duration_seconds": 2},
                     "operation": {"top_up_mode": "redirect", "top_up_link": overrides["ROUTER_BASE_URL"] + "/fixture-cashier",
                                   "top_up_sign_secret": secrets.token_urlsafe(32), "top_up_callback_token": callback_token,
@@ -1316,6 +1337,9 @@ def start(args: argparse.Namespace) -> int:
                     cwd, source_root, args.runtime, shas["chat"], ports, logs, process_env, started,
                 )
             if name == "router-api" and router_test_env:
+                router_test_env["ROUTER_PEER_BASE_URL"] = start_router_peer(
+                    cwd, args.runtime, logs, router_config, process_env, started,
+                )
                 # The opposite startup flags need a separate process and schema.
                 with socket.socket() as listener:
                     listener.bind(("127.0.0.1", 0))
