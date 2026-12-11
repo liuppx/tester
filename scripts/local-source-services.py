@@ -1202,6 +1202,7 @@ def start(args: argparse.Namespace) -> int:
                     "database": {"log_sql_dsn": ""},
                     "feature": {"debug": False},
                     "rate_limit": {"critical_rate_limit_duration_seconds": 2},
+                    "metrics": {"enabled": True, "queue_size": 10, "success_rate_threshold": 0.8, "auto_recover_after_seconds": 4},
                     "operation": {"top_up_mode": "redirect", "top_up_link": overrides["ROUTER_BASE_URL"] + "/fixture-cashier",
                                   "top_up_sign_secret": secrets.token_urlsafe(32), "top_up_callback_token": callback_token,
                                   "top_up_api_create_url": "", "top_up_api_query_url": ""},

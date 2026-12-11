@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Wallet } from 'ethers';
 import { apiContext } from '../../../shared/api';
 import { baseURLFor, expect, test } from '../fixtures';
+import { successful } from '../helpers/test-channel';
 import { responsesPath, withResponsesFixture } from '../helpers/responses-fixture';
 
 const primary = baseURLFor('router');
@@ -95,6 +96,97 @@ test('RT-E2E-011 分组优先级跨实例生效，Responses 续聊仍使用原�
       expect(upstream.calls.at(-1)).toMatchObject({ channel: 'primary', body: { input: [item] } });
     } finally {
       await Promise.all([a.dispose(), b.dispose()]);
+    }
+  });
+});
+
+test('RT-E2E-012 从另一实例取消运行中的渠道任务', async () => {
+  test.setTimeout(90_000);
+  await withResponsesFixture(async ({ routerURL, primaryChannelID, adminToken, upstream }) => {
+    const headers = { Authorization: `Bearer ${adminToken}` };
+    const a = await apiContext(routerURL, headers);
+    const b = await apiContext(peer!, headers);
+    const probe = (api: typeof a) => api.post(`/api/v1/admin/channel/${primaryChannelID}/tests`, {
+      data: { target_configs: [{ model: 'gpt-5.4', endpoint: responsesPath, is_stream: true }] },
+    }).then(res => successful<{tasks: Array<{id: string}>}>(res, 'Submit probe'));
+    try {
+      upstream.setPrimaryBehavior('hold');
+      const [first, second] = await Promise.all([probe(a), probe(b)]);
+      const id = first.tasks[0]!.id;
+      expect(second.tasks).toEqual([expect.objectContaining({ id })]);
+      await expect.poll(() => upstream.calls.length).toBe(1);
+      const path = `/api/v1/admin/tasks/${id}`;
+      expect(await successful(await a.get(path), 'Read active probe')).toMatchObject({ status: 'running' });
+      expect(await successful(await b.post(`${path}/cancel`), 'Cancel from peer')).toMatchObject({ cancel_requested: true });
+      await expect.poll(async () => (await successful<{status: string}>(await a.get(path), 'Read probe')).status,
+        { timeout: 20_000 }).toBe('canceled');
+      expect(upstream.calls).toHaveLength(1);
+    } finally {
+      upstream.setPrimaryBehavior('normal');
+      await Promise.all([a.dispose(), b.dispose()]);
+    }
+  });
+});
+
+test('RT-E2E-013 两实例合计五次临时失败后暂停同一端点', async () => {
+  test.setTimeout(90_000);
+  await withResponsesFixture(async ({ routerURL, primaryChannelID, adminToken, key, model, upstream }) => {
+    const admin = await apiContext(routerURL, { Authorization: `Bearer ${adminToken}` });
+    const [a, b] = await Promise.all([routerURL, peer!].map(url => apiContext(url, { Authorization: `Bearer ${key}` })));
+    const input = { model, input: 'Hello', stream: true, store: false };
+    const endpoints = async () => (await successful<{items: Array<{enabled: boolean; disabled_by?: string; disabled_reason?: string}>}>(
+      await admin.get(`/api/v1/admin/channel/${primaryChannelID}/endpoints`), 'Read endpoint state')).items;
+    try {
+      await expect.poll(async () => {
+        await b.post(responsesPath, { data: input });
+        return upstream.calls.at(-1)?.channel;
+      }, { timeout: 6000 }).toBe('primary');
+      upstream.setPrimaryBehavior('unavailable');
+      upstream.calls.length = 0;
+      for (const api of [a, b, a, b]) await api.post(responsesPath, { data: input });
+      expect(upstream.calls.filter(call => call.channel === 'primary')).toHaveLength(4);
+      expect((await endpoints()).some(row => row.disabled_by === 'runtime')).toBe(false);
+      await a.post(responsesPath, { data: input });
+      await expect.poll(endpoints).toContainEqual(expect.objectContaining({
+        enabled: false, disabled_by: 'runtime', disabled_reason: expect.stringContaining('失败 5 次'),
+      }));
+    } finally {
+      await Promise.all([a.dispose(), b.dispose(), admin.dispose()]);
+    }
+  });
+});
+
+test('RT-E2E-014 跨实例汇总渠道成功率并从半开恢复', async () => {
+  test.setTimeout(90_000);
+  await withResponsesFixture(async ({ routerURL, primaryChannelID, backupChannelID, groupID, adminToken, key, model, upstream }) => {
+    const admin = await apiContext(routerURL, { Authorization: `Bearer ${adminToken}` });
+    const [a, b] = await Promise.all([routerURL, peer!].map(url => apiContext(url, { Authorization: `Bearer ${key}` })));
+    const data = { model, input: 'Hello', stream: true, store: false };
+    const status = async () => (await successful<{status: number}>(
+      await admin.get(`/api/v1/admin/channel/${primaryChannelID}`), 'Read channel status')).status;
+    try {
+      await successful(await admin.put(`/api/v1/admin/group/${groupID}/channels`, {
+        data: { channels: [{ id: primaryChannelID, bound: true, priority: 200 }, { id: backupChannelID, bound: false }] },
+      }), 'Keep one eligible channel for half-open recovery');
+      // The peer refreshes its route cache asynchronously. Its first successful
+      // request is the first sample in the ten-request window.
+      await expect.poll(async () => (await b.post(responsesPath, { data })).status(), { timeout: 6000 }).toBe(200);
+      for (let i = 1; i < 10; i++) {
+        const success = i % 2 === 0;
+        upstream.setPrimaryBehavior(success ? 'normal' : 'unavailable');
+        const res = await (success ? b : a).post(responsesPath, { data });
+        expect(res.status()).toBe(success ? 200 : 503);
+      }
+      expect(upstream.calls.filter(call => call.channel === 'primary')).toHaveLength(10);
+      await expect.poll(status).toBe(3);
+      await expect.poll(status, { timeout: 9000 }).toBe(5);
+      upstream.setPrimaryBehavior('normal');
+      await expect.poll(async () => {
+        const res = await b.post(responsesPath, { data });
+        return res.status() === 200 ? status() : res.status();
+      }, { timeout: 6000 }).toBe(1);
+    } finally {
+      await Promise.all([a.dispose(), b.dispose(), admin.dispose()]);
     }
   });
 });
