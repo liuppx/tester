@@ -126,7 +126,10 @@ function renderReport(item) {
   if (typeof item.report === 'string' && item.report.startsWith('/report/')) {
     const link = document.createElement('a');
     link.className = 'button button-secondary report-open';
-    link.href = item.report;
+    const returnTo = `${window.location.pathname}${window.location.search}`;
+    const reportUrl = new URL(item.report, window.location.origin);
+    reportUrl.searchParams.set('from', returnTo);
+    link.href = `${reportUrl.pathname}${reportUrl.search}${reportUrl.hash}`;
     link.textContent = '打开报告';
     row.append(link);
   }
@@ -196,6 +199,12 @@ async function loadReports() {
     reports = Array.isArray(payload.reports) ? payload.reports : [];
     updateSummary();
     populateProjects();
+    const params = new URLSearchParams(window.location.search);
+    search.value = params.get('search') || '';
+    projectFilter.value = params.get('project') || '';
+    statusFilter.value = params.get('status') || '';
+    projectSelect.refresh();
+    statusSelect.refresh();
     render();
   } catch {
     showMessage('报告列表暂时无法读取，请检查 Tester 服务后重试。');
@@ -203,9 +212,27 @@ async function loadReports() {
   }
 }
 
-search.addEventListener('input', render);
-projectFilter.addEventListener('change', render);
-statusFilter.addEventListener('change', render);
+function preserveFilters() {
+  const params = new URLSearchParams();
+  if (search.value.trim()) params.set('search', search.value.trim());
+  if (projectFilter.value) params.set('project', projectFilter.value);
+  if (statusFilter.value) params.set('status', statusFilter.value);
+  const query = params.toString();
+  window.history.replaceState(null, '', query ? `${window.location.pathname}?${query}` : window.location.pathname);
+}
+
+search.addEventListener('input', () => {
+  render();
+  preserveFilters();
+});
+projectFilter.addEventListener('change', () => {
+  render();
+  preserveFilters();
+});
+statusFilter.addEventListener('change', () => {
+  render();
+  preserveFilters();
+});
 resetButton.addEventListener('click', () => {
   search.value = '';
   projectFilter.value = '';
@@ -213,6 +240,7 @@ resetButton.addEventListener('click', () => {
   projectSelect.refresh();
   statusSelect.refresh();
   render();
+  preserveFilters();
   search.focus();
 });
 document.querySelector('#filters').addEventListener('submit', (event) => event.preventDefault());
