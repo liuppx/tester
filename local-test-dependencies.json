@@ -25,7 +25,7 @@
     },
     "wallet": {
       "repositories": ["wallet", "node", "router", "warehouse"],
-      "services": ["postgresql", "redis", "mailpit", "node-api", "node-web", "router-api", "router-web", "warehouse-api", "warehouse-webdav", "warehouse-web"]
+      "services": ["postgresql", "redis", "mailpit", "node-api", "node-web", "router-api", "router-worker", "router-web", "warehouse-api", "warehouse-webdav", "warehouse-web"]
     },
     "node": {
       "repositories": ["node"],
@@ -33,7 +33,7 @@
     },
     "router": {
       "repositories": ["router", "node"],
-      "services": ["postgresql", "redis", "mailpit", "node-api", "node-web", "router-api", "router-web"]
+      "services": ["postgresql", "redis", "mailpit", "node-api", "node-web", "router-api", "router-worker", "router-web"]
     },
     "warehouse": {
       "repositories": ["warehouse"],
@@ -41,7 +41,7 @@
     },
     "chat": {
       "repositories": ["chat", "node", "wallet", "router", "warehouse"],
-      "services": ["postgresql", "redis", "mailpit", "node-api", "node-web", "chat-web", "router-api", "warehouse-webdav"]
+      "services": ["postgresql", "redis", "mailpit", "node-api", "node-web", "chat-web", "router-api", "router-worker", "warehouse-webdav"]
     },
     "social": {
       "repositories": ["social", "node", "wallet"],
@@ -53,7 +53,7 @@
     },
     "orchestrator": {
       "repositories": ["orchestrator", "node", "wallet", "router", "warehouse"],
-      "services": ["postgresql", "redis", "mailpit", "node-api", "orchestrator-api", "orchestrator-web", "router-api", "warehouse-api"]
+      "services": ["postgresql", "redis", "mailpit", "node-api", "orchestrator-api", "orchestrator-web", "router-api", "router-worker", "warehouse-api"]
     },
     "knowledge": {
       "repositories": ["knowledge"],
@@ -82,6 +82,7 @@
     "node-api": {"url_key": "NODE_API_URL", "default_port": 8100},
     "node-web": {"url_key": "NODE_BASE_URL", "default_port": 8991},
     "router-api": {"url_key": "ROUTER_BASE_URL", "default_port": 3011},
+    "router-worker": {"kind": "background"},
     "router-web": {"url_key": "ROUTER_WEB_URL", "default_port": 5181},
     "warehouse-api": {"url_key": "WAREHOUSE_WEBDAV_URL", "default_port": 6065},
     "warehouse-webdav": {"url_key": "WAREHOUSE_WEBDAV_URL", "default_port": 6065},

@@ -212,6 +212,68 @@ def drop_router_test_database(database: str) -> None:
     )
 
 
+def run_router_migrations(repo: Path, config: Path, logs: Path) -> None:
+    with (logs / "router-migrate.log").open("a", encoding="utf-8") as stream:
+        try:
+            subprocess.run(
+                ["build/router", "--mode", "migrate", "--config", str(config), "--log-dir", str(logs / "router-migrate")],
+                cwd=repo, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=300,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            raise RuntimeError(f"Router migration failed; see {logs / 'router-migrate.log'}") from error
+
+
+def run_router_migrations_concurrently(repo: Path, config: Path, logs: Path) -> None:
+    commands = [
+        ["build/router", "--mode", "migrate", "--config", str(config), "--log-dir", str(logs / "router-migrate")]
+        for _ in range(2)
+    ]
+    streams = [(logs / f"router-migrate-concurrent-{index}.log").open("a", encoding="utf-8") for index in (1, 2)]
+    processes = []
+    try:
+        for command, stream in zip(commands, streams):
+            processes.append(subprocess.Popen(command, cwd=repo, stdout=stream, stderr=subprocess.STDOUT))
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline and any(process.poll() is None for process in processes):
+            time.sleep(0.25)
+        if any(process.poll() is None for process in processes):
+            raise RuntimeError("concurrent Router migrations did not complete within 300s")
+        failures = [process.returncode for process in processes if process.returncode != 0]
+        if failures:
+            raise RuntimeError("concurrent Router migration failed; see router-migrate-concurrent logs")
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        for stream in streams:
+            stream.close()
+
+
+def verify_router_api_migration_gate(repo: Path, config: Path, logs: Path, port: int) -> None:
+    with (logs / "router-api-before-migration.log").open("a", encoding="utf-8") as stream:
+        result = subprocess.run(
+            ["build/router", "--mode", "api", "--config", str(config), "--port", str(port)],
+            cwd=repo, stdout=stream, stderr=subprocess.STDOUT, check=False, timeout=60,
+        )
+    if result.returncode == 0:
+        raise RuntimeError(f"Router API started before its database migrations were applied; see {logs / 'router-api-before-migration.log'}")
+    if tcp_ready("127.0.0.1", port):
+        raise RuntimeError(f"Router API opened its listener before its database migrations were applied; see {logs / 'router-api-before-migration.log'}")
+
+
+def wait_process_log(process: subprocess.Popen, log_path: Path, marker: str, name: str) -> None:
+    timeout = int(os.environ.get("TESTER_LOCAL_SERVICE_START_TIMEOUT", "300"))
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"{name} exited during startup; see {log_path}")
+        if log_path.is_file() and marker in log_path.read_text(encoding="utf-8", errors="replace"):
+            return
+        time.sleep(0.25)
+    raise RuntimeError(f"{name} did not become ready within {timeout}s; see {log_path}")
+
+
 def create_warehouse_test_database(source_config: Path, database: str) -> None:
     if not re.fullmatch(r"tester_warehouse_e2e_[a-f0-9]{8}", database):
         raise RuntimeError("invalid isolated Warehouse database name")
@@ -844,7 +906,9 @@ def command_for(name: str, sources: dict[str, Path], ports: dict[str, int], ware
             {"VITE_NODE_API_ENDPOINT": f"http://127.0.0.1:{ports['NODE_API_URL']}"},
         )
     if name == "router-api":
-        return repo("router"), ["build/router", "--config", str(repo("router") / "config.yaml"), "--port", str(ports["ROUTER_BASE_URL"])], {}
+        return repo("router"), ["build/router", "--mode", "api", "--config", str(repo("router") / "config.yaml"), "--port", str(ports["ROUTER_BASE_URL"])], {}
+    if name == "router-worker":
+        return repo("router"), ["build/router", "--mode", "worker", "--config", str(repo("router") / "config.yaml")], {}
     if name == "router-web":
         return repo("router") / "web", ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(ports["ROUTER_WEB_URL"])], {"VITE_SERVER": f"http://127.0.0.1:{ports['ROUTER_BASE_URL']}"}
     if name in {"warehouse-api", "warehouse-webdav", "warehouse-admin"}:
@@ -943,7 +1007,7 @@ def prepare_dependencies(project: str, repo: Path, services: list[str], runtime:
     }
     project_services = {
         "node": {"node-api", "node-web"},
-        "router": {"router-api", "router-web"},
+        "router": {"router-api", "router-worker", "router-web"},
         "warehouse": {"warehouse-api", "warehouse-webdav", "warehouse-admin", "warehouse-web"},
         "chat": {"chat-web"},
         "social": {"social-platform", "social-server", "social-rtc", "social-identity", "social-web"},
@@ -1017,7 +1081,7 @@ def start_router_peer(cwd: Path, runtime: Path, logs: Path, config: Path, env: d
         "server": {"port": port, "log_dir": str(logs / "router-peer")},
         "node": {"type": "slave"}, "cache": {"memory_cache_enabled": True},
     })
-    command = ["build/router", "--config", str(peer_config), "--port", str(port)]
+    command = ["build/router", "--mode", "api", "--config", str(peer_config), "--port", str(port)]
     with (logs / "router-peer.log").open("a", encoding="utf-8") as stream:
         peer = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT,
                                 start_new_session=True)
@@ -1142,7 +1206,7 @@ def start(args: argparse.Namespace) -> int:
     stamps = args.runtime / "build-stamps"
     order = {name: index for index, name in enumerate((
         "postgresql", "redis", "mysql", "mailpit", "minio",
-        "node-api", "node-web", "router-api", "router-web",
+        "node-api", "node-web", "router-api", "router-worker", "router-web",
         "warehouse-api", "warehouse-webdav", "warehouse-admin", "warehouse-web",
         "chat-web", "social-platform", "social-server", "social-rtc", "social-identity", "social-web",
         "project-api", "knowledge-api", "knowledge-web", "orchestrator-api", "orchestrator-web",
@@ -1209,6 +1273,15 @@ def start(args: argparse.Namespace) -> int:
                     "notify": {"provider": "", "webhook_url": "", "secret": "", "token": ""},
                 })
                 router_test_env["ROUTER_LOCAL_TOPUP_CALLBACK_TOKEN"] = callback_token
+
+            build_for("router", sources["router"], stamps, env)
+            verify_router_api_migration_gate(
+                sources["router"], router_config, logs, int(yaml_scalar(router_config, "server", "port")),
+            )
+            run_router_migrations_concurrently(sources["router"], router_config, logs)
+            no_redis_config = args.runtime / "configs/router-migrate-no-redis.yaml"
+            private_yaml_copy(router_config, no_redis_config, {"redis": {"conn_string": ""}})
+            run_router_migrations(sources["router"], no_redis_config, logs)
 
         if database_names.get("warehouse"):
             create_warehouse_test_database(source_root / "warehouse" / "config.yaml", database_names["warehouse"])
@@ -1333,6 +1406,8 @@ def start(args: argparse.Namespace) -> int:
                 )
             if name == "router-api":
                 verify_router_listener(overrides[url_key])
+            if name == "router-worker":
+                wait_process_log(process, log_path, "worker mode ready", name)
             if name == "chat-web" and "chat" in projects:
                 chat_test_env = start_chat_access_code_instance(
                     cwd, source_root, args.runtime, shas["chat"], ports, logs, process_env, started,
@@ -1341,7 +1416,7 @@ def start(args: argparse.Namespace) -> int:
                 router_test_env["ROUTER_PEER_BASE_URL"] = start_router_peer(
                     cwd, args.runtime, logs, router_config, process_env, started,
                 )
-                # The opposite startup flags need a separate process and schema.
+                # Restricted API behavior needs a separate process and schema.
                 with socket.socket() as listener:
                     listener.bind(("127.0.0.1", 0))
                     restricted_port = listener.getsockname()[1]
@@ -1357,7 +1432,7 @@ def start(args: argparse.Namespace) -> int:
                     "rate_limit": {"critical_rate_limit_duration_seconds": 30},
                     "database": {"sql_dsn": dsn_with_database(yaml_scalar(router_config, "database", "sql_dsn"), restricted_db)},
                 })
-                restricted_command = ["build/router", "--config", str(restricted_config), "--port", str(restricted_port)]
+                restricted_command = ["build/router", "--mode", "api", "--config", str(restricted_config), "--port", str(restricted_port)]
                 with (logs / "router-restricted.log").open("a", encoding="utf-8") as stream:
                     restricted = subprocess.Popen(restricted_command, cwd=cwd, env=process_env,
                                                   stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)

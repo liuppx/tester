@@ -1781,3 +1781,31 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
 - 状态:✅ 已实现 — products/router/tests/cluster.spec.ts
 - 步骤:隔离环境配置最近 10 次调用、80% 成功率及 4 秒冷却。在同一渠道交替发送成功与临时失败请求，各实例各送 5 次。管理接口读取禁用及半开状态，向另一实例发送一次成功请求。
 - 预期结果:成功率降至 50% 后自动禁用渠道，等待后进入半开，成功请求将其恢复为启用。
+
+## 十九、发布迁移与 API/Worker 分离
+
+### RT-OPS-001 每次发布自动应用数据库迁移
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — scripts/test_router_upgrade_hook.py
+- 前置条件:临时 Router 发布目录包含升级钩子、迁移脚本、配置文件和可替代的 Router 可执行文件。
+- 步骤:
+  1. 调用目标版本的 `scripts/upgrade.sh post-copy`。
+  2. 检查该钩子调用的可执行文件参数和配置路径。
+  3. 让模拟迁移进程返回非零退出码，再次调用同一钩子。
+- 预期结果:每次发布钩子都会用目标版本配置自动执行 `--mode migrate`。迁移错误以非零状态返回升级流程，Deployer 不启动目标版本。
+
+### RT-E2E-015 Router API 和 Worker 独立启动并共享迁移后的数据库
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — scripts/test_local_source_mode.py、products/router/tests/cluster.spec.ts
+- 前置条件:本地源码 Runner 已创建一次性 PostgreSQL 数据库和 Redis。
+- 步骤:
+  1. 未迁移时以 `api` 模式尝试启动，并确认进程退出且没有开放业务端口。
+  2. 对隔离数据库并发启动两次迁移，再运行一次不含 Redis 连接地址和 API 端口的迁移。
+  3. 分别以 `api`、`worker` 模式启动两个进程。
+  4. 检查 API 监听其回环端口，Worker 保持运行且没有业务监听端口。
+  5. 经 API 提交由 Worker 处理的异步渠道任务，并从 API 读取任务结果。
+- 预期结果:迁移完成前 API 不会启动。并发及重复迁移均安全退出，迁移模式不连接 Redis。API 与 Worker 共用 PostgreSQL 和 Redis，API 只提供 HTTP，Worker 处理后台任务；关闭任一进程不要求另一进程重启。

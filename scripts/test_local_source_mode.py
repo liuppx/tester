@@ -4,6 +4,7 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -297,6 +298,50 @@ class LocalSourceModeTests(unittest.TestCase):
         source = (ROOT / "scripts/local-source-services.py").read_text()
         self.assertIn('"router": ["go", "build", "-buildvcs=false"', source)
         self.assertIn('"warehouse": ["go", "build", "-buildvcs=false"', source)
+
+    def test_router_source_services_use_independent_api_and_worker_modes(self):
+        manager = load_manager()
+        sources = {"router": Path("/source/router")}
+        _, api_command, _ = manager.command_for("router-api", sources, {"ROUTER_BASE_URL": 13011})
+        _, worker_command, _ = manager.command_for("router-worker", sources, {})
+
+        self.assertEqual(api_command[1:3], ["--mode", "api"])
+        self.assertEqual(worker_command[1:3], ["--mode", "worker"])
+        self.assertNotIn("--port", worker_command)
+
+    def test_router_source_dependencies_include_a_dedicated_worker(self):
+        manifest = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))
+
+        self.assertIn("router-worker", manifest["projects"]["router"]["services"])
+        self.assertEqual(manifest["services"]["router-worker"]["kind"], "background")
+
+    def test_router_starter_tracks_api_and_worker_processes_independently(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder)
+            (package / "scripts").mkdir()
+            (package / "build").mkdir()
+            shutil.copy2(ROOT.parent / "router/scripts/starter.sh", package / "scripts/starter.sh")
+            executable = package / "build/router"
+            executable.write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
+            executable.chmod(0o755)
+            environment = dict(os.environ)
+            environment.update({"STOP_TIMEOUT_SECONDS": "2", "FORCE_STOP_TIMEOUT_SECONDS": "2"})
+
+            def service(mode, action):
+                service_env = {**environment, "ROUTER_MODE": mode}
+                return subprocess.run(
+                    ["bash", str(package / "scripts/starter.sh"), action],
+                    cwd=package, env=service_env, capture_output=True, text=True, check=False,
+                )
+
+            try:
+                self.assertEqual(service("api", "start").returncode, 0)
+                self.assertEqual(service("worker", "start").returncode, 0)
+                self.assertTrue((package / "run/router-api.pid").is_file())
+                self.assertTrue((package / "run/router-worker.pid").is_file())
+            finally:
+                service("api", "stop")
+                service("worker", "stop")
 
     def test_service_start_wait_has_migration_headroom(self):
         source = (ROOT / "scripts/local-source-services.py").read_text()

@@ -147,6 +147,9 @@ def plan(
     services = []
     for name in service_names:
         definition = config["services"][name]
+        if definition.get("kind") == "background":
+            services.append({"name": name, "status": "ready", "detail": "started by the local-source runner"})
+            continue
         if not local_source and definition.get("kind") == "source-only":
             continue
         url_key = definition.get("url_key")
