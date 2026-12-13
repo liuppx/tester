@@ -586,6 +586,19 @@ class LocalSourceModeTests(unittest.TestCase):
             self.assertNotIn("127.0.0.1:5432/router?", result)
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
+    def test_restricted_router_database_is_migrated_before_service_start(self):
+        source = (ROOT / "scripts/local-source-services.py").read_text(encoding="utf-8")
+        database_created = source.index("create_router_test_database(router_config, restricted_db)")
+        config_written = source.index("private_yaml_copy(router_config, restricted_config")
+        migration_run = source.index(
+            'run_router_migrations(sources["router"], restricted_config, logs)'
+        )
+        service_started = source.index("restricted_command =", migration_run)
+
+        self.assertLess(database_created, config_written)
+        self.assertLess(config_written, migration_run)
+        self.assertLess(migration_run, service_started)
+
     def test_private_yaml_copy_replaces_list_with_comments_between_entries(self):
         manager = load_manager()
         with tempfile.TemporaryDirectory() as folder:

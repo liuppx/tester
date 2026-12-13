@@ -1432,6 +1432,7 @@ def start(args: argparse.Namespace) -> int:
                     "rate_limit": {"critical_rate_limit_duration_seconds": 30},
                     "database": {"sql_dsn": dsn_with_database(yaml_scalar(router_config, "database", "sql_dsn"), restricted_db)},
                 })
+                run_router_migrations(sources["router"], restricted_config, logs)
                 restricted_command = ["build/router", "--mode", "api", "--config", str(restricted_config), "--port", str(restricted_port)]
                 with (logs / "router-restricted.log").open("a", encoding="utf-8") as stream:
                     restricted = subprocess.Popen(restricted_command, cwd=cwd, env=process_env,
