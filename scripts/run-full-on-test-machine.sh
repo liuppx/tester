@@ -79,10 +79,13 @@ write_attempt() {
     chmod 644 "$temp"
     mv -f "$temp" "$attempt"
     printf '%s\n' "$message"
-    if [[ "$message" != running:* && -z "$project" ]]; then
+    if [[ "$message" != running:* && ( -z "$project" || "$stage" == published ) ]]; then
         local finished_at
         finished_at=$(date '+%Y-%m-%dT%H:%M:%S%:z')
-        if ! python3 "$notifier" --stamp "$stamp" --result "$message" --finished-at "$finished_at"; then
+        local notification_args=(--stamp "$stamp" --result "$message" --finished-at "$finished_at"
+            --report-dir "$public_root" --private-dir "$private_root")
+        if [[ -n "$project" ]]; then notification_args+=(--project "$project"); fi
+        if ! python3 "$notifier" "${notification_args[@]}"; then
             echo 'Feishu notification failed; report and test result retained.' >&2
         fi
     fi

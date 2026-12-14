@@ -39,6 +39,7 @@ def load_module(name, filename):
 
 
 notifier = load_module('report_notifier', 'notify-feishu-report.py')
+report_shares = load_module('report_shares', 'report_shares.py')
 project_report = load_module('project_report', 'publish-project-report.py')
 full_report = load_module('full_report', 'publish-bilingual-report.py')
 
@@ -70,7 +71,9 @@ class NotificationTests(unittest.TestCase):
 
     def card(self):
         return notifier.make_payload(STAMP, 'published: test runner exit code 1',
-                                     REPORT_URL, self.summary, self.root)
+                                     REPORT_URL, self.summary, self.root,
+                                     share_link_factory=lambda _url, _scope:
+                                     'https://tester.example.com/report/share#id=share&token=secret')
 
     def test_project_counts_links_and_both_times(self):
         payload = self.card()
@@ -81,9 +84,22 @@ class NotificationTests(unittest.TestCase):
         rows = elements[1]['rows']
         self.assertEqual([row['project'] for row in rows], ['chat', 'router'])
         self.assertTrue(rows[0]['failed'].startswith('[1]('))
-        self.assertIn(f'{REPORT_URL}runs/{STAMP}/full.html', rows[0]['failed'])
-        self.assertIn('#?q=p:chat s:failed', unquote(rows[0]['failed']))
-        self.assertIn('#?q=p:router s:skipped', unquote(rows[1]['skipped']))
+        self.assertIn('/report/share#id=share&token=secret', rows[0]['failed'])
+        self.assertIn('/report/share#id=share&token=secret', rows[1]['skipped'])
+        self.assertNotIn('/report/runs/', rows[0]['failed'])
+
+    def test_single_project_uses_project_scoped_share_path(self):
+        self.data['project'] = 'chat'
+        self.write_summary()
+        scopes = []
+        payload = notifier.make_payload(
+            STAMP, 'published: test runner exit code 1', REPORT_URL,
+            self.summary, self.root, project='chat',
+            share_link_factory=lambda _url, scope: scopes.append(scope) or
+            'https://tester.example.com/report/share#id=project&token=secret')
+        self.assertEqual(scopes, [f'projects/chat/runs/{STAMP}'])
+        self.assertIn('/report/share#id=project&token=secret',
+                      payload['card']['body']['elements'][2]['content'])
 
     def test_wrong_run_or_counts_are_rejected(self):
         self.data['passed'] = 2
@@ -111,6 +127,28 @@ class NotificationTests(unittest.TestCase):
     def test_no_network_send_when_constructing_card(self):
         with patch.object(notifier, 'urlopen', side_effect=AssertionError('Unexpected network')):
             self.card()
+
+    def test_share_scope_accepts_only_run_or_project_run(self):
+        self.assertEqual(report_shares.report_storage_path(STAMP), f'runs/{STAMP}')
+        self.assertEqual(report_shares.report_storage_path(STAMP, 'wallet'),
+                         f'projects/wallet/runs/{STAMP}')
+        for project in ('../wallet', 'Wallet', 'wallet/logs'):
+            with self.subTest(project=project), self.assertRaises(ValueError):
+                report_shares.report_storage_path(STAMP, project)
+        for scope in (f'runs/{STAMP}/../other', f'projects/wallet/runs/{STAMP}/logs',
+                      f'projects/wallets/runs/{STAMP}/'):
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                report_shares.issue_report_share(scope, Path('/unused'))
+
+    def test_dry_run_share_link_uses_redacted_token_placeholder(self):
+        parsed = notifier.urlsplit(REPORT_URL)
+        link = f'{parsed.scheme}://{parsed.netloc}/report/share#id=dry-run&token=REDACTED'
+        payload = notifier.make_payload(
+            STAMP, 'published: test runner exit code 0', REPORT_URL,
+            self.summary, self.root, share_link_factory=lambda *_: link)
+        serialized = json.dumps(payload)
+        self.assertIn('token=REDACTED', serialized)
+        self.assertNotIn('token=secret', serialized)
 
 
 class PublicationTests(unittest.TestCase):

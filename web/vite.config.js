@@ -28,6 +28,7 @@ export default defineConfig({
         cases: resolve(import.meta.dirname, 'cases.html'),
         architecture: resolve(import.meta.dirname, 'architecture.html'),
         report: resolve(import.meta.dirname, 'report.html'),
+        reportShare: resolve(import.meta.dirname, 'report-share.html'),
         user: resolve(import.meta.dirname, 'user.html'),
       },
     },

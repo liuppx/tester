@@ -14,9 +14,12 @@ import stat
 import sys
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import report_shares
 
 
 PRIVATE_RUNS = Path(os.environ.get('TESTER_PRIVATE_REPORT_DIR', '/data/test-results-private'))
@@ -84,7 +87,9 @@ def status_of(case: ET.Element) -> str:
 def published_card(stamp: str, report_url: str,
                    summary_path: Path = SUMMARY,
                    private_runs: Path = PRIVATE_RUNS,
-                   finished_at: str = '') -> dict:
+                   finished_at: str = '',
+                   project: str = '',
+                   share_link_factory=None) -> dict:
     if not RUN_STAMP.fullmatch(stamp):
         raise ValueError('Invalid Tester run stamp')
     parsed = urlsplit(report_url)
@@ -94,13 +99,17 @@ def published_card(stamp: str, report_url: str,
     summary = json.loads(summary_path.read_text(encoding='utf-8'))
     if summary.get('run') != stamp:
         raise ValueError('Published summary does not match this run')
-    full_path = f'runs/{stamp}/full.html'
-    if summary.get('full_report') != full_path:
+    if project and summary.get('project') != project:
+        raise ValueError('Published project summary does not match this run')
+    storage_path = report_shares.report_storage_path(stamp, project)
+    if not project and summary.get('full_report') != f'runs/{stamp}/full.html':
         raise ValueError('Published full report path does not match this run')
     end_time = (summary.get('finished_at') or finished_at
                 or datetime.fromtimestamp(summary_path.stat().st_mtime, timezone.utc).isoformat())
     started, finished = run_times(stamp, end_time)
-    full_url = urljoin(report_url.rstrip('/') + '/', full_path)
+    if share_link_factory is None:
+        share_link_factory = create_share_link
+    shared_url = share_link_factory(report_url, storage_path)
     groups: dict[str, dict[str, int]] = {}
     junit = private_runs / stamp / 'junit.xml'
     cases = list(ET.parse(junit).getroot().iter('testcase'))
@@ -119,7 +128,7 @@ def published_card(stamp: str, report_url: str,
         raise ValueError('Published JUnit counts do not match the summary')
 
     def link(count: int, *filters: str) -> str:
-        target = full_url + '#?q=' + quote(' '.join(filters), safe='')
+        target = shared_url + '&view=' + quote('?q=' + ' '.join(filters), safe='')
         return f'[{count}]({target})'
 
     rows = []
@@ -157,19 +166,28 @@ def published_card(stamp: str, report_url: str,
                 'rows': rows,
             },
             {'tag': 'markdown', 'content':
-             f'[打开本次完整报告]({full_url}) · 点击表格中的数字查看对应项目和状态'},
+            f'[打开本次完整报告]({shared_url}) · 点击表格中的数字查看对应项目和状态'},
         ]},
     }
+
+
+def create_share_link(report_url: str, storage_path: str) -> str:
+    parsed = urlsplit(report_url)
+    share = report_shares.issue_report_share(
+        storage_path,
+        Path(os.environ.get('TESTER_DATABASE_URL_FILE', '/data/tester/postgresql.conf')),
+    )
+    return f'{parsed.scheme}://{parsed.netloc}/report/share#id={share["id"]}&token={share["token"]}'
 
 
 def make_payload(stamp: str, result: str, report_url: str,
                  summary_path: Path = SUMMARY,
                  private_runs: Path = PRIVATE_RUNS,
-                 finished_at: str = '') -> dict:
+                 finished_at: str = '', project: str = '', share_link_factory=None) -> dict:
     if result.startswith('published:'):
         return {'msg_type': 'interactive',
                 'card': published_card(stamp, report_url, summary_path,
-                                       private_runs, finished_at)}
+                                       private_runs, finished_at, project, share_link_factory)}
     if not finished_at:
         finished_at = datetime.now(timezone.utc).isoformat()
     return {'msg_type': 'text',
@@ -209,6 +227,9 @@ def main() -> int:
     parser.add_argument('--finished-at', default='')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--report-url', default='')
+    parser.add_argument('--project', default='')
+    parser.add_argument('--report-dir', type=Path, default=Path(os.environ.get('TESTER_REPORT_DIR', '/data/test-results')))
+    parser.add_argument('--private-dir', type=Path, default=PRIVATE_RUNS)
     args = parser.parse_args()
     try:
         config = load_config()
@@ -217,8 +238,19 @@ def main() -> int:
             print('Feishu notification pending: dedicated webhook not configured.')
             return 0
         report_url = args.report_url or config.get('TESTER_REPORT_URL', '')
-        payload = make_payload(args.stamp, args.result, report_url,
-                               finished_at=args.finished_at)
+        if args.project:
+            args.report_dir = args.report_dir / 'projects' / args.project
+            args.private_dir = args.private_dir / 'projects' / args.project
+        summary_path = args.report_dir / 'latest.json'
+        private_runs = args.private_dir
+        share_link_factory = None
+        if args.dry_run:
+            parsed = urlsplit(report_url)
+            share_link_factory = lambda _url, _scope: (
+                f'{parsed.scheme}://{parsed.netloc}/report/share#id=dry-run&token=REDACTED')
+        payload = make_payload(args.stamp, args.result, report_url, summary_path,
+                               private_runs, args.finished_at, args.project,
+                               share_link_factory)
         if args.dry_run:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 0

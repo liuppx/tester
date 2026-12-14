@@ -386,6 +386,84 @@ paths:
           $ref: '#/components/responses/WalletRequired'
         '404':
           $ref: '#/components/responses/ReportFileNotFound'
+  /api/report-shares/exchange:
+    post:
+      tags: [Console]
+      x-category: public
+      operationId: exchangeReportShare
+      summary: 将飞书单次报告链接换为受限浏览器 Cookie
+      description: Token 仅在 URL fragment 和此同源请求体中传递，数据库保存其摘要。默认有效期为 30 天。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [share_id, token]
+              properties:
+                share_id: {type: string}
+                token: {type: string, format: password}
+                report_file:
+                  type: string
+                  enum: [index.html, full.html, full.en.html]
+                  default: full.html
+      responses:
+        '200':
+          description: Cookie 仅限该 share_id 的报告文件路径，并设置 token 过期时间。
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [report_url]
+                properties:
+                  report_url: {type: string, format: uri-reference}
+        '400':
+          description: 请求格式错误
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: 分享链接无效、已撤销或过期
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          $ref: '#/components/responses/InvalidOrigin'
+  /api/reports/shared/{share_id}/{relative_path}:
+    get:
+      tags: [Console]
+      x-category: public
+      operationId: getSharedReportFile
+      summary: 读取分享范围内的报告文件
+      description: 只允许读取签发时指定的一个全量或单项目运行目录。
+      security:
+        - ReportShareCookie: []
+      parameters:
+        - name: share_id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: relative_path
+          in: path
+          required: true
+          description: 完整报告路径，保留斜杠。
+          schema: {type: string}
+      responses:
+        '200':
+          $ref: '#/components/responses/ReportFile'
+        '401':
+          description: 分享 Cookie 缺失、无效或过期
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          $ref: '#/components/responses/ReportFileNotFound'
   /api/auth/users:
     get:
       tags: [Administration]
@@ -738,6 +816,11 @@ components:
       in: cookie
       name: tester_session
       description: 钱包验证成功后签发的浏览器会话。账号必须处于 active 状态。
+    ReportShareCookie:
+      type: apiKey
+      in: cookie
+      name: tester_report_share
+      description: 由单次报告分享 token 换取，只能访问该报告的文件路径，并随 token 同时过期。
     CsrfHeader:
       type: apiKey
       in: header

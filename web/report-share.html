@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#101d29" />
+    <title>打开测试报告 · Tester</title>
+    <link rel="stylesheet" href="/assets/report.css" />
+  </head>
+  <body>
+    <main class="report-page">
+      <section class="page-intro">
+        <div>
+          <h1>正在验证报告访问权限</h1>
+          <p id="status" class="intro-copy" role="status" aria-live="polite">请稍候…</p>
+        </div>
+      </section>
+    </main>
+    <script type="module">
+      const status = document.querySelector('#status');
+      const values = new URLSearchParams(location.hash.slice(1));
+      const token = values.get('token');
+      const shareId = values.get('id');
+      const view = values.get('view') || '';
+      history.replaceState(null, '', location.pathname);
+
+      async function exchangeShare() {
+        if (!token || !shareId) {
+          status.textContent = '分享链接无效或已过期。';
+          return;
+        }
+        try {
+          const response = await fetch('/api/report-shares/exchange', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ share_id: shareId, token, report_file: 'full.html' }),
+          });
+          const result = await response.json();
+          if (!response.ok || typeof result.report_url !== 'string'
+              || !result.report_url.startsWith(`/report/shared/${shareId}/`)) {
+            throw new Error(result.error || '分享链接无效或已过期');
+          }
+          const reportView = /^\?q=[A-Za-z0-9:_ %.-]{1,300}$/.test(view) ? `#${view}` : '';
+          location.replace(result.report_url + reportView);
+        } catch (error) {
+          status.textContent = error.message || '报告暂时无法打开，请联系值班人员重新获取链接。';
+        }
+      }
+      exchangeShare();
+    </script>
+  </body>
+</html>

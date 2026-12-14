@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import tester_database
+import report_shares
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,7 @@ IDENTITY_ISSUER_URL = os.environ.get("TESTER_IDENTITY_ISSUER_URL", "https://node
 LOGIN_TTL_SECONDS = 300
 SESSION_TTL_SECONDS = 8 * 60 * 60
 SESSION_COOKIE = "tester_session"
+REPORT_SHARE_COOKIE = "tester_report_share"
 LOGIN_SESSIONS: dict[str, dict] = {}
 AUTH_SESSIONS: dict[str, dict] = {}
 AUTH_MUTEX = threading.RLock()
@@ -1077,6 +1079,9 @@ class Handler(BaseHTTPRequestHandler):
                 while chunk := report_file.read(64 * 1024):
                     self.wfile.write(chunk)
             return
+        if path.startswith("/api/reports/shared/"):
+            self.shared_report_get(path)
+            return
         if path == "/api/overview":
             if not self.current_session():
                 self.json_reply(401, {"error": "需要钱包身份登录"})
@@ -1193,6 +1198,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
         if path not in (
+            "/api/report-shares/exchange",
             "/api/auth/identity/login/session",
             "/api/auth/identity/login/verify",
             "/api/auth/logout",
@@ -1206,6 +1212,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.origin_matches():
             self.json_reply(403, {"error": "请刷新页面后重试"})
+            return
+        if path == "/api/report-shares/exchange":
+            self.exchange_report_share()
             return
         if path == "/api/auth/identity/login/session":
             with AUTH_MUTEX:
@@ -1372,6 +1381,68 @@ class Handler(BaseHTTPRequestHandler):
             })
         except (ValueError, KeyError, json.JSONDecodeError) as error:
             self.json_reply(400, {"error": str(error)})
+
+    def exchange_report_share(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 1 or length > 4096:
+                raise ValueError("分享链接无效或已过期")
+            body = json.loads(self.rfile.read(length))
+            token = body.get("token", "") if isinstance(body, dict) else ""
+            share_id = body.get("share_id", "") if isinstance(body, dict) else ""
+            report_file = body.get("report_file", "full.html") if isinstance(body, dict) else ""
+            if (not isinstance(token, str) or not isinstance(share_id, str)
+                    or report_file not in ("index.html", "full.html", "full.en.html")):
+                raise ValueError("分享链接无效或已过期")
+            share = report_shares.lookup_report_share(share_id, token, PG_CONFIG)
+            if not share:
+                self.json_reply(401, {"error": "分享链接无效或已过期"})
+                return
+            max_age = max(0, int((datetime.fromisoformat(share["expires_at"]) - datetime.now(timezone.utc)).total_seconds()))
+            location = f"/report/shared/{share_id}/{share['storage_path']}/{report_file}"
+            self.json_reply(200, {"report_url": location}, {
+                "Set-Cookie": f"{REPORT_SHARE_COOKIE}={token}; Path=/report/shared/{share_id}/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax",
+                "Referrer-Policy": "no-referrer",
+            })
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+            self.json_reply(400, {"error": "分享链接无效或已过期"})
+
+    def shared_report_get(self, path: str) -> None:
+        parts = path.removeprefix("/api/reports/shared/").split("/", 1)
+        if len(parts) != 2:
+            self.json_reply(404, {"error": "报告文件不存在"})
+            return
+        share_id, relative_path = parts
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+            token = cookie[REPORT_SHARE_COOKIE].value if REPORT_SHARE_COOKIE in cookie else ""
+        except Exception:
+            token = ""
+        share = report_shares.lookup_report_share(share_id, token, PG_CONFIG)
+        if not share:
+            self.json_reply(401, {"error": "分享链接无效或已过期"})
+            return
+        scope = share["storage_path"].rstrip("/")
+        relative_path = relative_path or "index.html"
+        if relative_path != scope and not relative_path.startswith(scope + "/"):
+            self.json_reply(404, {"error": "报告文件不存在"})
+            return
+        target = published_report_file(relative_path)
+        if target is None:
+            self.json_reply(404, {"error": "报告文件不存在"})
+            return
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(target.stat().st_size))
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        with target.open("rb") as report_file:
+            while chunk := report_file.read(64 * 1024):
+                self.wfile.write(chunk)
 
 
 def main() -> None:

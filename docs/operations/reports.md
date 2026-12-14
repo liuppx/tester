@@ -66,6 +66,8 @@ Fill in the real webhook and report URL in that private file. Never commit
 credentials or the filled file. An unset webhook disables notification.
 Notification failure preserves the report and the test runner's exit code.
 
+已发布的全量和单项目批次在飞书卡片中附有独立分享链接。链接有效期为 30 天，访问范围仅限签发时的单个运行报告。首次打开时，浏览器从 URL fragment 读取 token 并调用同源换取接口，随后使用路径受限的 HttpOnly Cookie 读取报告文件和附件。token 不进入初始 HTTP 请求、Nginx 请求日志或数据库明文。控制服务启动时会自动执行 `0005_report_shares.sql` migration。分享入口依赖 Web 制品中的 `report-share.html` 和 Nginx 片段中的 `/report/share`、`/report/shared/` 路由，两者都要随 service 和 web 制品升级。
+
 ## Daily schedule
 
 The packaged Tester control service owns the daily schedule. The runtime template
