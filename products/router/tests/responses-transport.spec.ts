@@ -99,7 +99,7 @@ test.describe('Codex Responses relay', () => {
             { method: 'GET', status: 426 },
             { method: 'POST', status: 200 },
           ]);
-          expect(upstream.calls.map(({ channel }) => channel)).toEqual(['primary']);
+          expect(upstream.relayCalls.map(({ channel }) => channel)).toEqual(['primary']);
 
           upstream.exhaustPrimary();
           const resumed = await client.send(nextPrompt, started.threadID);
@@ -109,19 +109,23 @@ test.describe('Codex Responses relay', () => {
             { method: 'GET', status: 426 },
             { method: 'POST', status: 200 },
           ]);
-          expect(upstream.calls.map(({ channel }) => channel)).toEqual([
+          expect(upstream.relayCalls.map(({ channel }) => channel)).toEqual([
             'primary',
             'primary',
             'backup',
           ]);
-          const original = upstream.calls[1]!.body;
-          const routed = upstream.calls[2]!.body;
+          await expect.poll(
+            () => upstream.calls.some(call => call.probe && call.channel === 'primary'),
+            { message: 'The disabled primary receives a separate recovery probe', timeout: 15_000 },
+          ).toBe(true);
+          const original = upstream.relayCalls[1]!.body;
+          const routed = upstream.relayCalls[2]!.body;
           expect(routed.previous_response_id ?? null).toBeNull();
           expect(
             isDeepStrictEqual(routed.input, original.input),
             'failover preserved the input',
           ).toBe(true);
-          const firstItemID = upstream.calls[0]!.responseID.replace(/^resp_/, 'msg_');
+          const firstItemID = upstream.relayCalls[0]!.responseID.replace(/^resp_/, 'msg_');
           const input = routed.input as Array<{
             id?: string;
             role?: string;
@@ -158,7 +162,7 @@ test.describe('Codex Responses relay', () => {
           const result = await client.send('TESTER_RESPONSES_HTTP_ONLY');
           expect(result.output).toContain(firstReply);
           expect(client.requests).toEqual([{ method: 'POST', status: 200 }]);
-          expect(fixture.upstream.calls.map(({ channel }) => channel)).toEqual(['primary']);
+          expect(fixture.upstream.relayCalls.map(({ channel }) => channel)).toEqual(['primary']);
         });
       });
     },
@@ -178,21 +182,21 @@ test.describe('Codex Responses relay', () => {
             data: { ...body, input: 'Start the session' },
           });
           expect(first.status()).toBe(200);
-          const responseID = upstream.calls[0]!.responseID;
+          const responseID = upstream.relayCalls[0]!.responseID;
           const bound = await ctx.post(responsesPath, {
             data: { ...body, previous_response_id: responseID, input: 'Continue the session' },
           });
           expect(bound.status()).toBe(200);
-          expect(upstream.calls.map(({ channel }) => channel)).toEqual(['primary', 'primary']);
-          expect(upstream.calls[1]!.body.previous_response_id).toBe(responseID);
+          expect(upstream.relayCalls.map(({ channel }) => channel)).toEqual(['primary', 'primary']);
+          expect(upstream.relayCalls[1]!.body.previous_response_id).toBe(responseID);
 
           upstream.exhaustPrimary();
           const pinned = await ctx.post(responsesPath, {
             data: { ...body, previous_response_id: responseID, input: 'Use upstream state' },
           });
           expect(pinned.status()).toBe(503);
-          expect(upstream.calls[2]?.body.previous_response_id).toBe(responseID);
-          expect(upstream.calls.map(({ channel }) => channel)).toEqual([
+          expect(upstream.relayCalls[2]?.body.previous_response_id).toBe(responseID);
+          expect(upstream.relayCalls.map(({ channel }) => channel)).toEqual([
             'primary',
             'primary',
             'primary',
@@ -224,8 +228,8 @@ test.describe('Codex Responses relay', () => {
           });
           expect(replay.status()).toBe(200);
           expect(await replay.text()).toContain(backupReply);
-          expect(upstream.calls.map(({ channel }) => channel)).toEqual(['primary', 'backup']);
-          for (const call of upstream.calls) expect(call.body.input).toEqual(input);
+          expect(upstream.relayCalls.map(({ channel }) => channel)).toEqual(['primary', 'backup']);
+          for (const call of upstream.relayCalls) expect(call.body.input).toEqual(input);
         } finally {
           await ctx.dispose();
         }
@@ -247,7 +251,7 @@ test.describe('Codex Responses relay', () => {
             data: { ...body, input: 'First test prompt' },
           });
           expect(first.status()).toBe(200);
-          const itemID = upstream.calls[0]!.responseID.replace(/^resp_/, 'msg_');
+          const itemID = upstream.relayCalls[0]!.responseID.replace(/^resp_/, 'msg_');
           upstream.exhaustPrimary();
           upstream.rejectBackupItem(itemID);
 
@@ -266,13 +270,13 @@ test.describe('Codex Responses relay', () => {
               ],
             },
           });
-          expect(upstream.calls.map(({ channel }) => channel)).toEqual([
+          expect(response.status()).toBe(400);
+          expect(await response.json()).toMatchObject({ error: { code: 'state_incompatible' } });
+          expect(upstream.relayCalls.map(({ channel }) => channel)).toEqual([
             'primary',
             'primary',
             'backup',
           ]);
-          expect(response.status()).toBe(400);
-          expect(await response.json()).toMatchObject({ error: { code: 'state_incompatible' } });
         } finally {
           await ctx.dispose();
         }

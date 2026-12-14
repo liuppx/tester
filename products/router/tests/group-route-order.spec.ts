@@ -1,7 +1,7 @@
 /* eslint-disable playwright/no-skipped-test -- This mutating relay suite only runs against explicit isolated test fixtures. */
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { publishTestChannel } from '../helpers/test-channel';
+import { isChannelVerification, publishTestChannel } from '../helpers/test-channel';
 import { Wallet } from 'ethers';
 import { localizedTitle } from '../../../shared/title';
 import { activeTestEnv } from '../../../shared/env';
@@ -69,7 +69,6 @@ interface TestGroupFixture {
   groupID: string;
   packageID: string;
   channelsByName: Record<string, string>;
-  channelIDsByMarker: Record<string, string>;
 }
 
 interface StubOptions {
@@ -97,7 +96,6 @@ interface UpstreamStub {
   actionsByModel: Record<string, StubAction[]>;
   reset: () => void;
   beginRouting: () => void;
-  beginValidation: () => void;
 }
 
 async function startUpstreamStub(options: StubOptions): Promise<UpstreamStub> {
@@ -133,7 +131,8 @@ async function startUpstreamStub(options: StubOptions): Promise<UpstreamStub> {
       response.writeHead(400).end();
       return;
     }
-    received.push({ model, body: payload });
+    const probe = isChannelVerification(request.headers['user-agent']);
+    if (!probe) received.push({ model, body: payload });
     const actions = options.actionsByModel[model];
     if (!actions?.length) {
       response.writeHead(404, { 'content-type': 'application/json' });
@@ -145,7 +144,7 @@ async function startUpstreamStub(options: StubOptions): Promise<UpstreamStub> {
     const action: StubAction = validatingChannels
       ? { kind: 'success', marker: 'verification ok' }
       : actions[Math.min(actionIndex, actions.length - 1)]!;
-    actionIndexes.set(model, actionIndex + 1);
+    if (!probe) actionIndexes.set(model, actionIndex + 1);
     if (action.kind === 'transport_error') {
       request.socket.destroy();
       return;
@@ -233,9 +232,6 @@ async function startUpstreamStub(options: StubOptions): Promise<UpstreamStub> {
     server,
     received,
     actionsByModel: options.actionsByModel,
-    beginValidation: () => {
-      validatingChannels = true;
-    },
     beginRouting: () => {
       validatingChannels = false;
       received.length = 0;
@@ -419,7 +415,6 @@ async function createTestGroup(
 ): Promise<TestGroupFixture> {
   const channelIDs: string[] = [];
   const channelsByName: Record<string, string> = {};
-  const channelIDsByMarker: Record<string, string> = {};
   const bindings: Array<Record<string, unknown>> = [];
   for (const channelSpec of channelSpecs) {
     const channelResponse = await admin.post(`${ADMIN_CHANNELS}/`, {
@@ -446,7 +441,6 @@ async function createTestGroup(
     );
     channelIDs.push(channelID);
     channelsByName[channelSpec.name] = channelID;
-    channelIDsByMarker[channelSpec.upstreamModel] = channelID;
     bindings.push({
       model: logicalModel,
       channel_id: channelID,
@@ -497,7 +491,7 @@ async function createTestGroup(
     const assignment = (await assignmentResponse.json()) as Envelope<unknown>;
     expect(assignment.success, assignment.message).toBe(true);
   }
-  return { groupID, packageID, channelsByName, channelIDsByMarker };
+  return { groupID, packageID, channelsByName };
 }
 
 async function removeTestGroups(
@@ -511,7 +505,8 @@ async function removeTestGroups(
   for (const id of [...uniqueUserIDs, ...fixtureGroupIDs, ...fixturePackageIDs]) {
     expect(id).toMatch(/^[a-zA-Z0-9-]+$/);
   }
-  const groupColumn = envFor('router').ROUTER_GROUP_ROUTE_E2E_DB_ENGINE === 'postgres' ? '"group"' : '`group`';
+  const groupColumn =
+    envFor('router').ROUTER_GROUP_ROUTE_E2E_DB_ENGINE === 'postgres' ? '"group"' : '`group`';
   executeDisposableDatabaseStatements([
     `UPDATE user_package_subscriptions SET status = 4 WHERE user_id IN (${uniqueUserIDs.map((id) => `'${id}'`).join(',')}) AND package_id IN (${fixturePackageIDs.map((id) => `'${id}'`).join(',')}) AND status = 1`,
     `UPDATE users SET ${groupColumn} = '' WHERE id IN (${uniqueUserIDs.map((id) => `'${id}'`).join(',')}) AND ${groupColumn} IN (${fixtureGroupIDs.map((id) => `'${id}'`).join(',')})`,
@@ -701,540 +696,6 @@ async function abortStreamingRequestAfterFirstChunk(
   });
 }
 
-interface GroupRouteScenarioContext {
-  admin: Awaited<ReturnType<typeof createAdminContext>>;
-  userContext: Awaited<ReturnType<typeof apiContext>>;
-  userID: string;
-  adminUserID: string;
-  logicalModel: string;
-  upstreamModel: string;
-  firstGroup: string;
-  preferredGroup: string;
-  noCandidateGroup: string;
-  firstGroupFixture: TestGroupFixture;
-  preferredGroupFixture: TestGroupFixture;
-  noCandidateFixture: TestGroupFixture;
-  entitledGroupIDs: string[];
-  adminGroupOrder: string[];
-  stub: UpstreamStub;
-  baseURL: string;
-}
-
-async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContext): Promise<void> {
-  const {
-    admin,
-    userContext,
-    userID,
-    adminUserID,
-    logicalModel,
-    upstreamModel,
-    firstGroup,
-    preferredGroup,
-    firstGroupFixture,
-    preferredGroupFixture,
-    entitledGroupIDs,
-    adminGroupOrder,
-    stub,
-    baseURL,
-  } = context;
-  const orderAFirst = [
-    firstGroup,
-    preferredGroup,
-    ...entitledGroupIDs.filter((id) => id !== firstGroup && id !== preferredGroup),
-  ];
-  const orderBFirst = [
-    preferredGroup,
-    firstGroup,
-    ...entitledGroupIDs.filter((id) => id !== firstGroup && id !== preferredGroup),
-  ];
-
-  async function resetScenario(): Promise<void> {
-    const markers = new Set(stub.received.map((request) => request.model));
-    const channelIDsByMarker = {
-      ...firstGroupFixture.channelIDsByMarker,
-      ...preferredGroupFixture.channelIDsByMarker,
-    };
-    if (markers.size === 0) {
-      stub.reset();
-      return;
-    }
-    const token = await createTokenWithGroupOrder(admin, adminGroupOrder, logicalModel, {
-      tokenName: `gr-health-reset-${Date.now()}`,
-    });
-    stub.beginValidation();
-    try {
-      for (const marker of markers) {
-        const channelID = channelIDsByMarker[marker];
-        expect(channelID, `Known fixture channel for ${marker}`).toBeTruthy();
-        const enabled = (await (
-          await admin.put(`${ADMIN_CHANNELS}/${channelID}/endpoints`, {
-            data: { model: 'gpt-5.4', endpoint: '/v1/chat/completions', enabled: true },
-          })
-        ).json()) as Envelope<unknown>;
-        expect(enabled.success, enabled.message).toBe(true);
-        // A successful relay clears the shared Redis failure window as well
-        // as exercising the restored endpoint through normal routing.
-        const relay = await apiContext(baseURL, {
-          Authorization: `Bearer ${token.key}-${channelID}`,
-        });
-        try {
-          const response = await relay.post(CHAT_COMPLETIONS, {
-            data: { model: logicalModel, messages: [{ role: 'user', content: 'Reset fixture health.' }] },
-          });
-          expect(response.status()).toBe(200);
-          expect(await response.json()).toMatchObject({
-            choices: [{ message: { content: 'verification ok' } }],
-          });
-        } finally {
-          await relay.dispose();
-        }
-      }
-    } finally {
-      stub.beginRouting();
-      await admin.delete(`${USER_TOKEN}/${token.id}/`);
-    }
-  }
-
-  await resetScenario();
-
-  // Legacy Tokens can have no persisted order rows. Removing the order row in
-  // the disposable DB must use the documented deterministic entitlement order.
-  const legacyOrder = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
-    tokenName: `gr-legacy-order-${Date.now()}`,
-    beforeRelay: async (tokenID) => deleteTokenGroupOrder(tokenID),
-  });
-  expect.soft(legacyOrder.status).toBe(200);
-  expect.soft(legacyOrder.marker).toBe('served-by:group-a-primary');
-  expect.soft(stub.received.map((request) => request.model)).toEqual(['group-a-primary']);
-  await resetScenario();
-
-  // GR-E2E-005. An upstream HTTP 429 within one group should move to the next
-  // channel in that group regardless of RetryTimes.
-  await setRetryTimes(admin, 0);
-  stub.actionsByModel['group-a-primary'] = [
-    {
-      kind: 'http_error',
-      status: 429,
-      code: 'rate_limit_exceeded',
-      message: 'fixture channel rate limit',
-    },
-  ];
-  stub.actionsByModel['group-a-secondary'] = [
-    { kind: 'success', marker: 'served-by:group-a-secondary' },
-  ];
-  const sameGroupFallback = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    tokenName: `gr005-${Date.now()}`,
-  });
-  expect.soft(sameGroupFallback.status).toBe(200);
-  expect.soft(sameGroupFallback.marker).toBe('served-by:group-a-secondary');
-  expect
-    .soft(stub.received.map((item) => item.model))
-    .toEqual(['group-a-primary', 'group-a-secondary']);
-  await resetScenario();
-
-  // GR-E2E-006. Exhaust the first group's HTTP-failing candidates, then serve
-  // the request from the next entitled group. RetryTimes remains zero.
-  stub.actionsByModel['group-a-secondary'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-b-http-error'] = [
-    {
-      kind: 'http_error',
-      status: 429,
-      code: 'rate_limit_exceeded',
-      message: 'fixture channel rate limit',
-    },
-  ];
-  stub.actionsByModel['group-a-http-error'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-a-transport-error'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-a-stream'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel[upstreamModel] = [
-    {
-      kind: 'http_error',
-      status: 429,
-      code: 'rate_limit_exceeded',
-      message: 'fixture primary channel rate limit',
-    },
-  ];
-  const crossGroupFallback = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    tokenName: `gr006-${Date.now()}`,
-  });
-  expect.soft(crossGroupFallback.status).toBe(200);
-  expect.soft(crossGroupFallback.marker).toBe('served-by:group-b-secondary');
-  expect
-    .soft(stub.received.map((item) => item.model))
-    .toEqual([
-      'group-a-primary',
-      'group-a-secondary',
-      'group-a-http-error',
-      'group-a-transport-error',
-      'group-a-stream',
-      upstreamModel,
-      'group-b-http-error',
-      'group-b-secondary',
-    ]);
-  const crossGroupLogs = await waitForUserLogs(userContext, crossGroupFallback.tokenName, (rows) =>
-    rows.some((row) => Number(row.type) === 2),
-  );
-  const crossGroupSuccesses = crossGroupLogs.filter((row) => Number(row.type) === 2);
-  expect.soft(crossGroupSuccesses).toHaveLength(1);
-  expect.soft(String(crossGroupSuccesses[0]?.group_id ?? '').trim()).toBe(preferredGroup);
-  await resetScenario();
-
-  // GR-E2E-007. RetryTimes=0 stops after an explicit transport failure.
-  // RetryTimes=1 permits one attempt at the next eligible channel.
-  stub.actionsByModel['group-a-primary'] = [{ kind: 'transport_error' }];
-  stub.actionsByModel['group-a-secondary'] = [
-    { kind: 'success', marker: 'served-by:group-a-secondary' },
-  ];
-  await setRetryTimes(admin, 0);
-  const noTransportRetry = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    tokenName: `gr007-zero-${Date.now()}`,
-  });
-  expect.soft(noTransportRetry.status).toBeGreaterThanOrEqual(500);
-  expect.soft(stub.received.map((item) => item.model)).toEqual(['group-a-primary']);
-  await resetScenario();
-  await setRetryTimes(admin, 1);
-  const oneTransportRetry = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    tokenName: `gr007-one-${Date.now()}`,
-  });
-  expect.soft(oneTransportRetry.status).toBe(200);
-  expect.soft(oneTransportRetry.marker).toBe('served-by:group-a-secondary');
-  expect
-    .soft(stub.received.map((item) => item.model))
-    .toEqual(['group-a-primary', 'group-a-secondary']);
-  await resetScenario();
-
-  // GR-E2E-008. User/token scope, local quota, client input errors, content
-  // policy responses and client cancellation must not escape to another group.
-  const outsideModel = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
-    requestModel: `${logicalModel}-outside-token-scope`,
-  });
-  expect.soft(outsideModel.status).toBeGreaterThanOrEqual(400);
-  expect.soft(outsideModel.status).toBeLessThan(500);
-  expect.soft(stub.received).toHaveLength(0);
-
-  const noTokenQuota = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
-    remainQuota: 0,
-    unlimitedQuota: false,
-  });
-  expect.soft(noTokenQuota.status).toBeGreaterThanOrEqual(400);
-  expect.soft(stub.received).toHaveLength(0);
-  await resetScenario();
-
-  const malformedRequest = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
-    rawBody: '{ this is not valid json',
-  });
-  expect.soft(malformedRequest.status).toBeGreaterThanOrEqual(400);
-  expect.soft(stub.received).toHaveLength(0);
-
-  stub.actionsByModel[upstreamModel] = [
-    {
-      kind: 'http_error',
-      status: 400,
-      code: 'content_policy_violation',
-      message: 'fixture safety rejection',
-    },
-  ];
-  const contentRejection = await requestWithGroupOrder(userContext, orderBFirst, logicalModel);
-  expect.soft(contentRejection.status).toBe(400);
-  expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
-  await resetScenario();
-  stub.actionsByModel[upstreamModel] = [{ kind: 'success', marker: 'served-by:group-b' }];
-
-  // GR-E2E-009. Several failed candidates followed by success produce a
-  // single successful settlement in the group that actually served the call.
-  stub.actionsByModel['group-a-primary'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  stub.actionsByModel['group-a-secondary'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  const initialCounters = groupCounters(userID, [firstGroup, preferredGroup], 'consumed_quota');
-  const consumedA = initialCounters.get(firstGroup) ?? 0;
-  const consumedB = initialCounters.get(preferredGroup) ?? 0;
-  const settledFallback = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    tokenName: `gr009-${Date.now()}`,
-  });
-  expect.soft(settledFallback.status).toBe(200);
-  const settlementLogs = await waitForUserLogs(userContext, settledFallback.tokenName, (rows) =>
-    rows.some((row) => Number(row.type) === 2),
-  );
-  const successRows = settlementLogs.filter((row) => Number(row.type) === 2);
-  expect.soft(successRows).toHaveLength(1);
-  expect.soft(String(successRows[0]?.group_id ?? '').trim()).toBe(preferredGroup);
-  expect.soft(successRows[0]?.fallback_count ?? 0).toBeGreaterThan(0);
-  // PRC-E2E-001 verifies canonical pricing survives candidate failures and settlement.
-  expect.soft(successRows[0]?.billing_price_unit).toBe('per_1m_tokens');
-  expect.soft(successRows[0]?.prompt_tokens).toBe(1);
-  expect.soft(successRows[0]?.completion_tokens).toBe(1);
-  const decision = JSON.parse(successRows[0]?.billing_decision ?? '{}') as {
-    price_unit?: string;
-    currency?: string;
-    amount?: number;
-    charge_amount?: number;
-  };
-  expect.soft(decision.price_unit).toBe('per_1m_tokens');
-  expect.soft(decision.currency).toBe('CNY');
-  expect.soft(decision.amount).toBeCloseTo(0.002, 10);
-  const charge = Number(successRows[0]?.quota);
-  expect.soft(decision.charge_amount).toBe(charge);
-  expect.soft(charge).toBeGreaterThan(0);
-  const settledCounters = groupCounters(userID, [firstGroup, preferredGroup], 'consumed_quota');
-  expect.soft(settledCounters.get(firstGroup) ?? 0).toBe(consumedA);
-  expect.soft(settledCounters.get(preferredGroup) ?? 0).toBe(consumedB + charge);
-  const reservedCounters = groupCounters(userID, [firstGroup, preferredGroup], 'reserved_quota');
-  for (const groupID of [firstGroup, preferredGroup]) {
-    expect.soft(reservedCounters.get(groupID) ?? 0).toBe(0);
-  }
-  await resetScenario();
-
-  // Start the cancellable stream after measuring the isolated request's quota delta.
-  const streamToken = await createTokenWithGroupOrder(userContext, orderBFirst, logicalModel, {
-    tokenName: `gr008-abort-${Date.now()}`,
-  });
-  stub.actionsByModel[upstreamModel] = [{ kind: 'stream_hold', marker: 'partial-from-b' }];
-  const clientAbort = await abortStreamingRequestAfterFirstChunk(
-    baseURL,
-    streamToken.key,
-    logicalModel,
-  );
-  expect.soft(clientAbort.receivedChunk).toBe(true);
-  expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
-  await userContext.delete(`${USER_TOKEN}/${streamToken.id}/`).catch(() => {});
-  await resetScenario();
-  stub.actionsByModel[upstreamModel] = [{ kind: 'success', marker: 'served-by:group-b' }];
-
-  // GR-E2E-010. A caller-selected channel is fixed even when its upstream
-  // returns an HTTP failure. It must not enter ordered group failover.
-  stub.actionsByModel[upstreamModel] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'pinned channel failure',
-    },
-  ];
-  const orderForAdmin = [preferredGroup, ...adminGroupOrder.filter((id) => id !== preferredGroup)];
-  const pinned = await requestWithGroupOrder(admin, orderForAdmin, logicalModel, {
-    specificChannelID: preferredGroupFixture.channelsByName.primary,
-  });
-  expect.soft(pinned.status).toBe(503);
-  expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
-  await resetScenario();
-
-  // GR-E2E-011. If every entitled candidate reports a channel failure, the
-  // relay returns a controlled error and records no successful settlement.
-  stub.actionsByModel['group-a-primary'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-a-secondary'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-a-http-error'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-a-transport-error'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-a-stream'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-b-http-error'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-b-secondary'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel['group-b-stream'] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  stub.actionsByModel[upstreamModel] = [
-    {
-      kind: 'http_error',
-      status: 503,
-      code: 'upstream_unavailable',
-      message: 'fixture unavailable',
-    },
-  ];
-  const exhausted = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    tokenName: `gr011-${Date.now()}`,
-  });
-  expect.soft(exhausted.status).toBeGreaterThanOrEqual(400);
-  expect.soft(exhausted.marker).toBeUndefined();
-  expect.soft(stub.received.map((item) => item.model)).toHaveLength(9);
-  const exhaustedLogs = await waitForUserLogs(
-    userContext,
-    exhausted.tokenName,
-    (rows) => rows.length > 0,
-  );
-  expect.soft(exhaustedLogs.filter((row) => Number(row.type) === 2)).toHaveLength(0);
-  await resetScenario();
-
-  // GR-E2E-012. Non-streaming and streaming requests may fail over before any
-  // response bytes. Once the client has received a chunk, cancellation stops
-  // further upstream attempts.
-  stub.actionsByModel['group-a-primary'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  stub.actionsByModel['group-a-secondary'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  stub.actionsByModel['group-a-http-error'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  stub.actionsByModel['group-a-transport-error'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  stub.actionsByModel['group-a-stream'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  stub.actionsByModel['group-b-stream'] = [
-    { kind: 'stream_success', marker: 'streamed-by:group-b' },
-  ];
-  stub.actionsByModel['group-b-http-error'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  stub.actionsByModel['group-b-secondary'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  stub.actionsByModel[upstreamModel] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  const streamFailover = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    requestModel: logicalModel,
-    stream: true,
-  });
-  expect.soft(streamFailover.status).toBe(200);
-  expect.soft(streamFailover.marker).toContain('streamed-by:group-b');
-  expect
-    .soft(stub.received.map((item) => item.model))
-    .toEqual([
-      'group-a-primary',
-      'group-a-secondary',
-      'group-a-http-error',
-      'group-a-transport-error',
-      'group-a-stream',
-      upstreamModel,
-      'group-b-http-error',
-      'group-b-secondary',
-      'group-b-stream',
-    ]);
-  await resetScenario();
-
-  // GR-E2E-013. Default and explicit-on enable HTTP error failover. Explicit
-  // off returns the first failure without touching the next group.
-  stub.actionsByModel['group-b-secondary'] = [
-    { kind: 'success', marker: 'served-by:group-b-secondary' },
-  ];
-  stub.actionsByModel['group-a-primary'] = [
-    { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture rate limit' },
-  ];
-  const autoDefault = await createTokenWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    tokenName: `gr013-default-${Date.now()}`,
-  });
-  expect.soft(autoDefault.autoFailover).toBe(true);
-  await userContext.delete(`${USER_TOKEN}/${autoDefault.id}/`).catch(() => {});
-  const autoOn = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    automaticFailover: true,
-  });
-  expect.soft(autoOn.status).toBe(200);
-  expect.soft(stub.received.map((item) => item.model).length).toBeGreaterThan(1);
-  await resetScenario();
-  const autoOff = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    automaticFailover: false,
-  });
-  expect.soft(autoOff.autoFailover).toBe(false);
-  expect.soft(autoOff.status).toBe(429);
-  expect.soft(stub.received.map((item) => item.model)).toEqual(['group-a-primary']);
-
-  await resetScenario();
-
-  // GR-E2E-003 runs last because it revokes one package entitlement from the
-  // dedicated user and administrator fixtures in the disposable test DB.
-  stub.actionsByModel[upstreamModel] = [{ kind: 'success', marker: 'served-by:group-b' }];
-  const staleOrderResult = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
-    tokenName: `gr003-${Date.now()}`,
-    beforeRelay: async () => {
-      cancelPackageEntitlements([userID, adminUserID], firstGroupFixture.packageID);
-    },
-  });
-  expect.soft(staleOrderResult.status).toBe(200);
-  expect.soft(staleOrderResult.marker).toBe('served-by:group-b');
-  expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
-}
-
 async function createTokenWithGroupOrder(
   ctx: Awaited<ReturnType<typeof apiContext>>,
   order: string[],
@@ -1269,6 +730,9 @@ async function createTokenWithGroupOrder(
 function normalizedURL(value: string): string {
   return value.trim().replace(/\/+$/, '');
 }
+
+// The fixture port and Router's RetryTimes option are shared within this file.
+test.describe.configure({ mode: 'default' });
 
 test(
   localizedTitle(
@@ -1374,12 +838,9 @@ test(
         ),
       ];
 
-      const createdToken = await createTokenWithGroupOrder(
-        ctx,
-        order,
-        logicalModel,
-        { tokenName: `e2e-group-order-${Date.now()}` },
-      );
+      const createdToken = await createTokenWithGroupOrder(ctx, order, logicalModel, {
+        tokenName: `e2e-group-order-${Date.now()}`,
+      });
       tokenID = createdToken.id;
       const persistedTokenResponse = await ctx.get(`${USER_TOKEN}/${tokenID}`);
       const persistedToken = (await persistedTokenResponse.json()) as Envelope<CreatedToken>;
@@ -1402,265 +863,795 @@ test(
   },
 );
 
-test(
-  localizedTitle(
-    '【分组路由 / E2E】 Token 顺序选择首个可用组并跳过无候选组',
-    'group routing follows token order and skips groups without candidates',
-  ),
-  async () => {
-    const env = envFor('router');
-    test.setTimeout(180_000);
-    const enabled = env['ROUTER_GROUP_ROUTE_E2E_ENABLED'] === 'true';
-    test.skip(
-      !enabled,
-      'Set ROUTER_GROUP_ROUTE_E2E_ENABLED=true for the isolated Router E2E suite',
-    );
-    const local = activeTestEnv === 'local';
-    if (local)
-      expect(env.ROUTER_GROUP_ROUTE_E2E_DB_NAME).toMatch(/^tester_router_e2e_[a-f0-9]{8}$/);
-    else expect(activeTestEnv).toBe('test');
+interface GroupRouteScenarioContext {
+  admin: Awaited<ReturnType<typeof createAdminContext>>;
+  userContext: Awaited<ReturnType<typeof apiContext>>;
+  userID: string;
+  adminUserID: string;
+  logicalModel: string;
+  upstreamModel: string;
+  firstGroup: string;
+  preferredGroup: string;
+  noCandidateGroup: string;
+  firstGroupFixture: TestGroupFixture;
+  preferredGroupFixture: TestGroupFixture;
+  orderAFirst: string[];
+  orderBFirst: string[];
+  entitledGroupIDs: string[];
+  adminGroupOrder: string[];
+  stub: UpstreamStub;
+  baseURL: string;
+}
 
-    const baseURL = baseURLFor('router');
-    const allowedURL = env['ROUTER_GROUP_ROUTE_E2E_ALLOWED_ROUTER_URL'] ?? '';
-    expect(baseURL).toBeTruthy();
-    expect(allowedURL).not.toBe('');
-    expect(normalizedURL(baseURL!)).toBe(normalizedURL(allowedURL));
-    expect(['127.0.0.1', 'localhost', '::1']).toContain(new URL(baseURL!).hostname);
+const routeTest = test.extend<{ route: GroupRouteScenarioContext }>({
+  route: [
+    async ({}, use) => {
+      const env = envFor('router');
 
-    const userPrivateKey = local
-      ? Wallet.createRandom().privateKey
-      : (env.ROUTER_GROUP_ROUTE_E2E_USER_PRIVATE_KEY ?? '');
-    const adminPrivateKey =
-      (local ? env.ROUTER_ADMIN_PRIVATE_KEY : env.ROUTER_GROUP_ROUTE_E2E_ADMIN_PRIVATE_KEY) ?? '';
-    const logicalModel = env.ROUTER_GROUP_ROUTE_E2E_MODEL ?? (local ? 'group-router-fixture' : '');
-    const upstreamModel =
-      env.ROUTER_GROUP_ROUTE_E2E_UPSTREAM_MODEL_B ?? (local ? 'group-b-primary' : '');
-    const stubPort = Number(env['ROUTER_GROUP_ROUTE_E2E_STUB_PORT']?.trim() || '39091');
-    expect(adminPrivateKey).not.toBe('');
-    expect(userPrivateKey).not.toBe('');
-    expect(logicalModel).not.toBe('');
-    expect(upstreamModel).not.toBe('');
-    expect(env['ROUTER_GROUP_ROUTE_E2E_DATABASE_DISPOSABLE']).toBe('true');
-    expect(Number.isInteger(stubPort) && stubPort > 0 && stubPort < 65536).toBe(true);
-
-    const mockBaseURL = `http://127.0.0.1:${stubPort}`;
-    const stub = await startUpstreamStub({
-      port: stubPort,
-      actionsByModel: {
-        'group-a-primary': [{ kind: 'success', marker: 'served-by:group-a-primary' }],
-        'group-a-secondary': [{ kind: 'success', marker: 'served-by:group-a-secondary' }],
-        [upstreamModel]: [{ kind: 'success', marker: 'served-by:group-b' }],
-        'group-b-secondary': [{ kind: 'success', marker: 'served-by:group-b-secondary' }],
-        'group-a-http-error': [
-          {
-            kind: 'http_error',
-            status: 429,
-            code: 'rate_limit_exceeded',
-            message: 'fixture upstream rate limit',
-          },
-        ],
-        'group-b-http-error': [
-          {
-            kind: 'http_error',
-            status: 429,
-            code: 'rate_limit_exceeded',
-            message: 'fixture upstream rate limit',
-          },
-        ],
-        'group-a-transport-error': [{ kind: 'transport_error' }],
-        'group-b-stream': [{ kind: 'stream_success', marker: 'streamed-by:group-b' }],
-        'group-a-stream': [
-          {
-            kind: 'http_error',
-            status: 429,
-            code: 'rate_limit_exceeded',
-            message: 'fixture stream rate limit',
-          },
-        ],
-      },
-    });
-    let ctx: Awaited<ReturnType<typeof apiContext>> | undefined;
-    let admin: Awaited<ReturnType<typeof createAdminContext>> | undefined;
-    let userID = '';
-    let adminUserID = '';
-    const fixtureGroups: TestGroupFixture[] = [];
-
-    try {
-      const user = await loginWithWallet(baseURL!, userPrivateKey);
-      const adminIdentity = await loginWithWallet(baseURL!, adminPrivateKey);
-      expect(user.userId).not.toBe(adminIdentity.userId);
-      userID = user.userId.trim();
-      adminUserID = adminIdentity.userId.trim();
-      ctx = await apiContext(baseURL!, { Authorization: `Bearer ${user.token}` });
-      admin = await createAdminContext(baseURL!, adminPrivateKey);
-      const beforeFixture = (await (await ctx.get(AVAILABLE_MODELS)).json()) as AvailableModels;
-      expect(beforeFixture.success, beforeFixture.message).toBe(true);
-      expect(beforeFixture.sources ?? []).toEqual([]);
-
-      const firstGroupFixture = await createTestGroup(
-        admin,
-        [userID, adminUserID],
-        mockBaseURL,
-        'group-a',
-        logicalModel,
-        [
-          { name: 'primary', upstreamModel: 'group-a-primary', priority: 300 },
-          { name: 'secondary', upstreamModel: 'group-a-secondary', priority: 200 },
-          { name: 'http-fallback', upstreamModel: 'group-a-http-error', priority: 100 },
-          { name: 'transport-fallback', upstreamModel: 'group-a-transport-error', priority: 50 },
-          { name: 'stream', upstreamModel: 'group-a-stream', priority: 25 },
-        ],
+      const enabled = env['ROUTER_GROUP_ROUTE_E2E_ENABLED'] === 'true';
+      test.skip(
+        !enabled,
+        'Set ROUTER_GROUP_ROUTE_E2E_ENABLED=true for the isolated Router E2E suite',
       );
-      const preferredGroupFixture = await createTestGroup(
-        admin,
-        [userID, adminUserID],
-        mockBaseURL,
-        'group-b',
-        logicalModel,
-        [
-          { name: 'primary', upstreamModel, priority: 300 },
-          { name: 'http-fallback', upstreamModel: 'group-b-http-error', priority: 200 },
-          { name: 'group-fallback', upstreamModel: 'group-b-secondary', priority: 150 },
-          { name: 'stream', upstreamModel: 'group-b-stream', priority: 100 },
-        ],
-      );
-      const noCandidateFixture = await createTestGroup(
-        admin,
-        [userID, adminUserID],
-        mockBaseURL,
-        'group-empty',
-        logicalModel,
-        [],
-      );
-      fixtureGroups.push(firstGroupFixture, preferredGroupFixture, noCandidateFixture);
-      stub.beginRouting();
-      const firstGroup = firstGroupFixture.groupID;
-      const preferredGroup = preferredGroupFixture.groupID;
-      const noCandidateGroup = noCandidateFixture.groupID;
-      const originalRetryTimes = await getRetryTimes(admin);
+      const local = activeTestEnv === 'local';
+      if (local)
+        expect(env.ROUTER_GROUP_ROUTE_E2E_DB_NAME).toMatch(/^tester_router_e2e_[a-f0-9]{8}$/);
+      else expect(activeTestEnv).toBe('test');
 
-      const available = (await (await ctx.get(AVAILABLE_MODELS)).json()) as AvailableModels;
-      expect(available.success, available.message).toBe(true);
-      expect(available.data).toContain(logicalModel);
-      const entitledGroupIDs = [
-        ...new Set(
-          (available.sources ?? [])
-            .map((source) => String(source.group_id ?? '').trim())
-            .filter(Boolean),
-        ),
-      ];
-      expect(entitledGroupIDs).toContain(firstGroup);
-      expect(entitledGroupIDs).toContain(preferredGroup);
-      expect(entitledGroupIDs).toContain(noCandidateGroup);
-      const adminAvailable = (await (await admin.get(AVAILABLE_MODELS)).json()) as AvailableModels;
-      expect(adminAvailable.success, adminAvailable.message).toBe(true);
-      expect(adminAvailable.data).toContain(logicalModel);
-      const adminGroupOrder = [
-        ...new Set(
-          (adminAvailable.sources ?? [])
-            .map((source) => String(source.group_id ?? '').trim())
-            .filter(Boolean),
-        ),
-      ];
-      expect(adminGroupOrder).toContain(preferredGroup);
+      const baseURL = baseURLFor('router');
+      const allowedURL = env['ROUTER_GROUP_ROUTE_E2E_ALLOWED_ROUTER_URL'] ?? '';
+      expect(baseURL).toBeTruthy();
+      expect(allowedURL).not.toBe('');
+      expect(normalizedURL(baseURL!)).toBe(normalizedURL(allowedURL));
+      expect(['127.0.0.1', 'localhost', '::1']).toContain(new URL(baseURL!).hostname);
 
-      const order = [
-        preferredGroup,
-        firstGroup,
-        noCandidateGroup,
-        ...entitledGroupIDs.filter(
-          (id) => id !== preferredGroup && id !== firstGroup && id !== noCandidateGroup,
-        ),
-      ];
-      const preferredOrderResult = await requestWithGroupOrder(ctx, order, logicalModel);
-      const preferredOrderCalls = stub.received.map((request) => request.model);
-      const routeLogs = await waitForUserLogs(ctx, preferredOrderResult.tokenName, (rows) =>
-        rows.some((row) => Number(row.type) === 2),
-      );
-      const preferredSuccessLog = routeLogs.find((row) => Number(row.type) === 2);
-      stub.reset();
+      const userPrivateKey = local
+        ? Wallet.createRandom().privateKey
+        : (env.ROUTER_GROUP_ROUTE_E2E_USER_PRIVATE_KEY ?? '');
+      const adminPrivateKey =
+        (local ? env.ROUTER_ADMIN_PRIVATE_KEY : env.ROUTER_GROUP_ROUTE_E2E_ADMIN_PRIVATE_KEY) ?? '';
+      const logicalModel =
+        env.ROUTER_GROUP_ROUTE_E2E_MODEL ?? (local ? 'group-router-fixture' : '');
+      const upstreamModel =
+        env.ROUTER_GROUP_ROUTE_E2E_UPSTREAM_MODEL_B ?? (local ? 'group-b-primary' : '');
+      const stubPort = Number(env['ROUTER_GROUP_ROUTE_E2E_STUB_PORT']?.trim() || '39091');
+      expect(adminPrivateKey).not.toBe('');
+      expect(userPrivateKey).not.toBe('');
+      expect(logicalModel).not.toBe('');
+      expect(upstreamModel).not.toBe('');
+      expect(env['ROUTER_GROUP_ROUTE_E2E_DATABASE_DISPOSABLE']).toBe('true');
+      expect(Number.isInteger(stubPort) && stubPort > 0 && stubPort < 65536).toBe(true);
 
-      const emptyGroupFirstOrder = [
-        noCandidateGroup,
-        preferredGroup,
-        firstGroup,
-        ...entitledGroupIDs.filter(
-          (id) => id !== preferredGroup && id !== firstGroup && id !== noCandidateGroup,
-        ),
-      ];
-      const emptyGroupResult = await requestWithGroupOrder(ctx, emptyGroupFirstOrder, logicalModel);
-      const emptyGroupCalls = stub.received.map((request) => request.model);
-      stub.reset();
-      expect
-        .soft({
-          preferredOrder: {
-            status: preferredOrderResult.status,
-            marker: preferredOrderResult.marker,
-            unauthorizedModelStatus: preferredOrderResult.unauthorizedModelStatus,
-            routeLog: preferredSuccessLog,
-            upstreamModels: preferredOrderCalls,
-          },
-          emptyFirst: {
-            status: emptyGroupResult.status,
-            marker: emptyGroupResult.marker,
-            unauthorizedModelStatus: emptyGroupResult.unauthorizedModelStatus,
-            upstreamModels: emptyGroupCalls,
-          },
-        })
-        .toEqual({
-          preferredOrder: {
-            status: 200,
-            marker: 'served-by:group-b',
-            unauthorizedModelStatus: expect.any(Number),
-            routeLog: expect.objectContaining({ group_id: preferredGroup }),
-            upstreamModels: [upstreamModel],
-          },
-          emptyFirst: {
-            status: 200,
-            marker: 'served-by:group-b',
-            unauthorizedModelStatus: expect.any(Number),
-            upstreamModels: [upstreamModel],
-          },
-        });
-      expect.soft(preferredOrderResult.unauthorizedModelStatus).toBeGreaterThanOrEqual(400);
-      expect.soft(preferredOrderResult.unauthorizedModelStatus).toBeLessThan(500);
-      expect.soft(emptyGroupResult.unauthorizedModelStatus).toBeGreaterThanOrEqual(400);
-      expect.soft(emptyGroupResult.unauthorizedModelStatus).toBeLessThan(500);
+      const mockBaseURL = `http://127.0.0.1:${stubPort}`;
+      const stub = await startUpstreamStub({
+        port: stubPort,
+        actionsByModel: {
+          'group-a-primary': [{ kind: 'success', marker: 'served-by:group-a-primary' }],
+          'group-a-secondary': [{ kind: 'success', marker: 'served-by:group-a-secondary' }],
+          [upstreamModel]: [{ kind: 'success', marker: 'served-by:group-b' }],
+          'group-b-secondary': [{ kind: 'success', marker: 'served-by:group-b-secondary' }],
+          'group-a-http-error': [
+            {
+              kind: 'http_error',
+              status: 429,
+              code: 'rate_limit_exceeded',
+              message: 'fixture upstream rate limit',
+            },
+          ],
+          'group-b-http-error': [
+            {
+              kind: 'http_error',
+              status: 429,
+              code: 'rate_limit_exceeded',
+              message: 'fixture upstream rate limit',
+            },
+          ],
+          'group-a-transport-error': [{ kind: 'transport_error' }],
+          'group-b-stream': [{ kind: 'stream_success', marker: 'streamed-by:group-b' }],
+          'group-a-stream': [
+            {
+              kind: 'http_error',
+              status: 429,
+              code: 'rate_limit_exceeded',
+              message: 'fixture stream rate limit',
+            },
+          ],
+        },
+      });
+      let ctx: Awaited<ReturnType<typeof apiContext>> | undefined;
+      let admin: Awaited<ReturnType<typeof createAdminContext>> | undefined;
+      let userID = '';
+      let adminUserID = '';
+      const fixtureGroups: TestGroupFixture[] = [];
 
       try {
-        await runRemainingGroupRouteScenarios({
+        const user = await loginWithWallet(baseURL!, userPrivateKey);
+        const adminIdentity = await loginWithWallet(baseURL!, adminPrivateKey);
+        expect(user.userId).not.toBe(adminIdentity.userId);
+        userID = user.userId.trim();
+        adminUserID = adminIdentity.userId.trim();
+        ctx = await apiContext(baseURL!, { Authorization: `Bearer ${user.token}` });
+        admin = await createAdminContext(baseURL!, adminPrivateKey);
+        const beforeFixture = (await (await ctx.get(AVAILABLE_MODELS)).json()) as AvailableModels;
+        expect(beforeFixture.success, beforeFixture.message).toBe(true);
+        expect(beforeFixture.sources ?? []).toEqual([]);
+
+        const firstGroupFixture = await createTestGroup(
           admin,
-          userContext: ctx,
-          userID,
-          adminUserID,
+          [userID, adminUserID],
+          mockBaseURL,
+          'group-a',
           logicalModel,
-          upstreamModel,
+          [
+            { name: 'primary', upstreamModel: 'group-a-primary', priority: 300 },
+            { name: 'secondary', upstreamModel: 'group-a-secondary', priority: 200 },
+            { name: 'http-fallback', upstreamModel: 'group-a-http-error', priority: 100 },
+            { name: 'transport-fallback', upstreamModel: 'group-a-transport-error', priority: 50 },
+            { name: 'stream', upstreamModel: 'group-a-stream', priority: 25 },
+          ],
+        );
+        fixtureGroups.push(firstGroupFixture);
+        const preferredGroupFixture = await createTestGroup(
+          admin,
+          [userID, adminUserID],
+          mockBaseURL,
+          'group-b',
+          logicalModel,
+          [
+            { name: 'primary', upstreamModel, priority: 300 },
+            { name: 'http-fallback', upstreamModel: 'group-b-http-error', priority: 200 },
+            { name: 'group-fallback', upstreamModel: 'group-b-secondary', priority: 150 },
+            { name: 'stream', upstreamModel: 'group-b-stream', priority: 100 },
+          ],
+        );
+        fixtureGroups.push(preferredGroupFixture);
+        const noCandidateFixture = await createTestGroup(
+          admin,
+          [userID, adminUserID],
+          mockBaseURL,
+          'group-empty',
+          logicalModel,
+          [],
+        );
+        fixtureGroups.push(noCandidateFixture);
+        stub.beginRouting();
+        const firstGroup = firstGroupFixture.groupID;
+        const preferredGroup = preferredGroupFixture.groupID;
+        const noCandidateGroup = noCandidateFixture.groupID;
+        const originalRetryTimes = await getRetryTimes(admin);
+
+        const available = (await (await ctx.get(AVAILABLE_MODELS)).json()) as AvailableModels;
+        expect(available.success, available.message).toBe(true);
+        expect(available.data).toContain(logicalModel);
+        const entitledGroupIDs = [
+          ...new Set(
+            (available.sources ?? [])
+              .map((source) => String(source.group_id ?? '').trim())
+              .filter(Boolean),
+          ),
+        ];
+        expect(entitledGroupIDs).toContain(firstGroup);
+        expect(entitledGroupIDs).toContain(preferredGroup);
+        expect(entitledGroupIDs).toContain(noCandidateGroup);
+        const adminAvailable = (await (
+          await admin.get(AVAILABLE_MODELS)
+        ).json()) as AvailableModels;
+        expect(adminAvailable.success, adminAvailable.message).toBe(true);
+        expect(adminAvailable.data).toContain(logicalModel);
+        const adminGroupOrder = [
+          ...new Set(
+            (adminAvailable.sources ?? [])
+              .map((source) => String(source.group_id ?? '').trim())
+              .filter(Boolean),
+          ),
+        ];
+        expect(adminGroupOrder).toContain(preferredGroup);
+
+        const orderAFirst = [
           firstGroup,
           preferredGroup,
-          noCandidateGroup,
-          firstGroupFixture,
-          preferredGroupFixture,
-          noCandidateFixture,
-          entitledGroupIDs,
-          adminGroupOrder,
-          stub,
-          baseURL: baseURL!,
-        });
-      } finally {
-        await setRetryTimes(admin, Number(originalRetryTimes));
-      }
-    } finally {
-      try {
-        if (admin && userID && adminUserID && fixtureGroups.length > 0) {
-          await removeTestGroups(admin, fixtureGroups, [userID, adminUserID]);
+          ...entitledGroupIDs.filter((id) => id !== firstGroup && id !== preferredGroup),
+        ];
+        const orderBFirst = [
+          preferredGroup,
+          firstGroup,
+          ...entitledGroupIDs.filter((id) => id !== firstGroup && id !== preferredGroup),
+        ];
+
+        try {
+          await use({
+            admin,
+            userContext: ctx,
+            userID,
+            adminUserID,
+            logicalModel,
+            upstreamModel,
+            firstGroup,
+            preferredGroup,
+            noCandidateGroup,
+            firstGroupFixture,
+            preferredGroupFixture,
+            entitledGroupIDs,
+            adminGroupOrder,
+            orderAFirst,
+            orderBFirst,
+            stub,
+            baseURL: baseURL!,
+          });
+        } finally {
+          await setRetryTimes(admin, Number(originalRetryTimes));
         }
       } finally {
-        if (ctx) await ctx.dispose();
-        if (admin) await admin.dispose();
-        await new Promise<void>((resolve, reject) => {
-          stub.server.close((error) => (error ? reject(error) : resolve()));
-        });
+        try {
+          if (admin && userID && adminUserID && fixtureGroups.length > 0) {
+            await removeTestGroups(admin, fixtureGroups, [userID, adminUserID]);
+          }
+        } finally {
+          if (ctx) await ctx.dispose();
+          if (admin) await admin.dispose();
+          await new Promise<void>((resolve, reject) => {
+            stub.server.close((error) => (error ? reject(error) : resolve()));
+          });
+        }
       }
+    },
+    { timeout: 180_000 },
+  ],
+});
+
+const groupAChannels = [
+  'group-a-primary',
+  'group-a-secondary',
+  'group-a-http-error',
+  'group-a-transport-error',
+  'group-a-stream',
+];
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-001/002 Token 顺序选择首个可用组并跳过无候选组',
+    'GR-E2E-001/002 token order skips groups without candidates',
+  ),
+  async ({ route }) => {
+    const {
+      userContext,
+      logicalModel,
+      upstreamModel,
+      firstGroup,
+      preferredGroup,
+      noCandidateGroup,
+      entitledGroupIDs,
+      stub,
+    } = route;
+    const order = [
+      preferredGroup,
+      firstGroup,
+      noCandidateGroup,
+      ...entitledGroupIDs.filter(
+        (id) => id !== preferredGroup && id !== firstGroup && id !== noCandidateGroup,
+      ),
+    ];
+    const preferredOrderResult = await requestWithGroupOrder(userContext, order, logicalModel);
+    const preferredOrderCalls = stub.received.map((request) => request.model);
+    const routeLogs = await waitForUserLogs(userContext, preferredOrderResult.tokenName, (rows) =>
+      rows.some((row) => Number(row.type) === 2),
+    );
+    const preferredSuccessLog = routeLogs.find((row) => Number(row.type) === 2);
+    stub.reset();
+
+    const emptyGroupFirstOrder = [
+      noCandidateGroup,
+      preferredGroup,
+      firstGroup,
+      ...entitledGroupIDs.filter(
+        (id) => id !== preferredGroup && id !== firstGroup && id !== noCandidateGroup,
+      ),
+    ];
+    const emptyGroupResult = await requestWithGroupOrder(
+      userContext,
+      emptyGroupFirstOrder,
+      logicalModel,
+    );
+    const emptyGroupCalls = stub.received.map((request) => request.model);
+    stub.reset();
+    expect
+      .soft({
+        preferredOrder: {
+          status: preferredOrderResult.status,
+          marker: preferredOrderResult.marker,
+          unauthorizedModelStatus: preferredOrderResult.unauthorizedModelStatus,
+          routeLog: preferredSuccessLog,
+          upstreamModels: preferredOrderCalls,
+        },
+        emptyFirst: {
+          status: emptyGroupResult.status,
+          marker: emptyGroupResult.marker,
+          unauthorizedModelStatus: emptyGroupResult.unauthorizedModelStatus,
+          upstreamModels: emptyGroupCalls,
+        },
+      })
+      .toEqual({
+        preferredOrder: {
+          status: 200,
+          marker: 'served-by:group-b',
+          unauthorizedModelStatus: expect.any(Number),
+          routeLog: expect.objectContaining({ group_id: preferredGroup }),
+          upstreamModels: [upstreamModel],
+        },
+        emptyFirst: {
+          status: 200,
+          marker: 'served-by:group-b',
+          unauthorizedModelStatus: expect.any(Number),
+          upstreamModels: [upstreamModel],
+        },
+      });
+    expect.soft(preferredOrderResult.unauthorizedModelStatus).toBeGreaterThanOrEqual(400);
+    expect.soft(preferredOrderResult.unauthorizedModelStatus).toBeLessThan(500);
+    expect.soft(emptyGroupResult.unauthorizedModelStatus).toBeGreaterThanOrEqual(400);
+    expect.soft(emptyGroupResult.unauthorizedModelStatus).toBeLessThan(500);
+  },
+);
+
+routeTest(
+  localizedTitle('旧 Token 使用默认权益顺序', 'legacy tokens use entitlement order'),
+  async ({ route }) => {
+    const { userContext, logicalModel, orderBFirst, stub } = route;
+    const legacyOrder = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
+      tokenName: `gr-legacy-order-${Date.now()}`,
+      beforeRelay: async (tokenID) => deleteTokenGroupOrder(tokenID),
+    });
+    expect.soft(legacyOrder.status).toBe(200);
+    expect.soft(legacyOrder.marker).toBe('served-by:group-a-primary');
+    expect.soft(stub.received.map((request) => request.model)).toEqual(['group-a-primary']);
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-005 同组渠道限流后回退',
+    'GR-E2E-005 rate limits fall back within a group',
+  ),
+  async ({ route }) => {
+    const { admin, userContext, logicalModel, orderAFirst, stub } = route;
+    await setRetryTimes(admin, 0);
+    stub.actionsByModel['group-a-primary'] = [
+      {
+        kind: 'http_error',
+        status: 429,
+        code: 'rate_limit_exceeded',
+        message: 'fixture channel rate limit',
+      },
+    ];
+    stub.actionsByModel['group-a-secondary'] = [
+      { kind: 'success', marker: 'served-by:group-a-secondary' },
+    ];
+    const sameGroupFallback = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr005-${Date.now()}`,
+    });
+    expect.soft(sameGroupFallback.status).toBe(200);
+    expect.soft(sameGroupFallback.marker).toBe('served-by:group-a-secondary');
+    expect
+      .soft(stub.received.map((item) => item.model))
+      .toEqual(['group-a-primary', 'group-a-secondary']);
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-006 同组渠道耗尽后跨组回退',
+    'GR-E2E-006 exhausted candidates fall back across groups',
+  ),
+  async ({ route }) => {
+    const { admin, userContext, logicalModel, upstreamModel, preferredGroup, orderAFirst, stub } =
+      route;
+    await setRetryTimes(admin, 0);
+    stub.actionsByModel['group-a-primary'] = [
+      {
+        kind: 'http_error',
+        status: 429,
+        code: 'rate_limit_exceeded',
+        message: 'fixture rate limit',
+      },
+    ];
+    stub.actionsByModel['group-a-secondary'] = [
+      {
+        kind: 'http_error',
+        status: 503,
+        code: 'upstream_unavailable',
+        message: 'fixture unavailable',
+      },
+    ];
+    stub.actionsByModel['group-b-http-error'] = [
+      {
+        kind: 'http_error',
+        status: 429,
+        code: 'rate_limit_exceeded',
+        message: 'fixture channel rate limit',
+      },
+    ];
+    stub.actionsByModel['group-a-http-error'] = [
+      {
+        kind: 'http_error',
+        status: 503,
+        code: 'upstream_unavailable',
+        message: 'fixture unavailable',
+      },
+    ];
+    stub.actionsByModel['group-a-transport-error'] = [
+      {
+        kind: 'http_error',
+        status: 503,
+        code: 'upstream_unavailable',
+        message: 'fixture unavailable',
+      },
+    ];
+    stub.actionsByModel['group-a-stream'] = [
+      {
+        kind: 'http_error',
+        status: 503,
+        code: 'upstream_unavailable',
+        message: 'fixture unavailable',
+      },
+    ];
+    stub.actionsByModel[upstreamModel] = [
+      {
+        kind: 'http_error',
+        status: 429,
+        code: 'rate_limit_exceeded',
+        message: 'fixture primary channel rate limit',
+      },
+    ];
+    const crossGroupFallback = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr006-${Date.now()}`,
+    });
+    expect.soft(crossGroupFallback.status).toBe(200);
+    expect.soft(crossGroupFallback.marker).toBe('served-by:group-b-secondary');
+    expect
+      .soft(stub.received.map((item) => item.model))
+      .toEqual([
+        'group-a-primary',
+        'group-a-secondary',
+        'group-a-http-error',
+        'group-a-transport-error',
+        'group-a-stream',
+        upstreamModel,
+        'group-b-http-error',
+        'group-b-secondary',
+      ]);
+    const crossGroupLogs = await waitForUserLogs(
+      userContext,
+      crossGroupFallback.tokenName,
+      (rows) => rows.some((row) => Number(row.type) === 2),
+    );
+    const crossGroupSuccesses = crossGroupLogs.filter((row) => Number(row.type) === 2);
+    expect.soft(crossGroupSuccesses).toHaveLength(1);
+    expect.soft(String(crossGroupSuccesses[0]?.group_id ?? '').trim()).toBe(preferredGroup);
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-007 传输错误遵循重试设置',
+    'GR-E2E-007 transport failures respect the retry limit',
+  ),
+  async ({ route }) => {
+    const { admin, userContext, logicalModel, orderAFirst, stub } = route;
+    stub.actionsByModel['group-a-primary'] = [{ kind: 'transport_error' }];
+    stub.actionsByModel['group-a-secondary'] = [
+      { kind: 'success', marker: 'served-by:group-a-secondary' },
+    ];
+    await setRetryTimes(admin, 0);
+    const noTransportRetry = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr007-zero-${Date.now()}`,
+    });
+    expect.soft(noTransportRetry.status).toBeGreaterThanOrEqual(500);
+    expect.soft(stub.received.map((item) => item.model)).toEqual(['group-a-primary']);
+    stub.reset();
+    await setRetryTimes(admin, 1);
+    const oneTransportRetry = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr007-one-${Date.now()}`,
+    });
+    expect.soft(oneTransportRetry.status).toBe(200);
+    expect.soft(oneTransportRetry.marker).toBe('served-by:group-a-secondary');
+    expect
+      .soft(stub.received.map((item) => item.model))
+      .toEqual(['group-a-primary', 'group-a-secondary']);
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-004/008 本地拒绝和取消保持请求边界',
+    'GR-E2E-004/008 local errors and cancellation preserve routing boundaries',
+  ),
+  async ({ route }) => {
+    const { userContext, logicalModel, upstreamModel, orderBFirst, stub, baseURL } = route;
+    const outsideModel = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
+      requestModel: `${logicalModel}-outside-token-scope`,
+    });
+    expect.soft(outsideModel.status).toBeGreaterThanOrEqual(400);
+    expect.soft(outsideModel.status).toBeLessThan(500);
+    expect.soft(stub.received).toHaveLength(0);
+
+    const noTokenQuota = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
+      remainQuota: 0,
+      unlimitedQuota: false,
+    });
+    expect.soft(noTokenQuota.status).toBeGreaterThanOrEqual(400);
+    expect.soft(stub.received).toHaveLength(0);
+    stub.reset();
+
+    const malformedRequest = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
+      rawBody: '{ this is not valid json',
+    });
+    expect.soft(malformedRequest.status).toBeGreaterThanOrEqual(400);
+    expect.soft(stub.received).toHaveLength(0);
+
+    stub.actionsByModel[upstreamModel] = [
+      {
+        kind: 'http_error',
+        status: 400,
+        code: 'content_policy_violation',
+        message: 'fixture safety rejection',
+      },
+    ];
+    const contentRejection = await requestWithGroupOrder(userContext, orderBFirst, logicalModel);
+    expect.soft(contentRejection.status).toBe(400);
+    expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
+    stub.reset();
+    const streamToken = await createTokenWithGroupOrder(userContext, orderBFirst, logicalModel, {
+      tokenName: `gr008-abort-${Date.now()}`,
+    });
+    stub.actionsByModel[upstreamModel] = [{ kind: 'stream_hold', marker: 'partial-from-b' }];
+    const clientAbort = await abortStreamingRequestAfterFirstChunk(
+      baseURL,
+      streamToken.key,
+      logicalModel,
+    );
+    expect.soft(clientAbort.receivedChunk).toBe(true);
+    expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
+    await userContext.delete(`${USER_TOKEN}/${streamToken.id}/`).catch(() => {});
+  },
+);
+
+routeTest(
+  localizedTitle('GR-E2E-009 回退成功只结算一次', 'GR-E2E-009 successful failover settles once'),
+  async ({ route }) => {
+    const { userContext, userID, logicalModel, firstGroup, preferredGroup, orderAFirst, stub } =
+      route;
+    // Exhaust every A candidate so the billed success must belong to B.
+    for (const marker of groupAChannels) {
+      stub.actionsByModel[marker] = [
+        {
+          kind: 'http_error',
+          status: 503,
+          code: 'upstream_unavailable',
+          message: 'fixture unavailable',
+        },
+      ];
     }
+    const initialCounters = groupCounters(userID, [firstGroup, preferredGroup], 'consumed_quota');
+    const consumedA = initialCounters.get(firstGroup) ?? 0;
+    const consumedB = initialCounters.get(preferredGroup) ?? 0;
+    const settledFallback = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr009-${Date.now()}`,
+    });
+    expect.soft(settledFallback.status).toBe(200);
+    const settlementLogs = await waitForUserLogs(userContext, settledFallback.tokenName, (rows) =>
+      rows.some((row) => Number(row.type) === 2),
+    );
+    const successRows = settlementLogs.filter((row) => Number(row.type) === 2);
+    expect.soft(successRows).toHaveLength(1);
+    expect.soft(String(successRows[0]?.group_id ?? '').trim()).toBe(preferredGroup);
+    expect.soft(successRows[0]?.fallback_count ?? 0).toBeGreaterThan(0);
+    // PRC-E2E-001 verifies canonical pricing survives candidate failures and settlement.
+    expect.soft(successRows[0]?.billing_price_unit).toBe('per_1m_tokens');
+    expect.soft(successRows[0]?.prompt_tokens).toBe(1);
+    expect.soft(successRows[0]?.completion_tokens).toBe(1);
+    const decision = JSON.parse(successRows[0]?.billing_decision ?? '{}') as {
+      price_unit?: string;
+      currency?: string;
+      amount?: number;
+      charge_amount?: number;
+    };
+    expect.soft(decision.price_unit).toBe('per_1m_tokens');
+    expect.soft(decision.currency).toBe('CNY');
+    expect.soft(decision.amount).toBeCloseTo(0.002, 10);
+    const charge = Number(successRows[0]?.quota);
+    expect.soft(decision.charge_amount).toBe(charge);
+    expect.soft(charge).toBeGreaterThan(0);
+    const settledCounters = groupCounters(userID, [firstGroup, preferredGroup], 'consumed_quota');
+    expect.soft(settledCounters.get(firstGroup) ?? 0).toBe(consumedA);
+    expect.soft(settledCounters.get(preferredGroup) ?? 0).toBe(consumedB + charge);
+    const reservedCounters = groupCounters(userID, [firstGroup, preferredGroup], 'reserved_quota');
+    for (const groupID of [firstGroup, preferredGroup]) {
+      expect.soft(reservedCounters.get(groupID) ?? 0).toBe(0);
+    }
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-010 指定渠道的错误原样返回',
+    'GR-E2E-010 pinned channel failures are returned',
+  ),
+  async ({ route }) => {
+    const {
+      admin,
+      logicalModel,
+      upstreamModel,
+      preferredGroup,
+      preferredGroupFixture,
+      adminGroupOrder,
+      stub,
+    } = route;
+    stub.actionsByModel[upstreamModel] = [
+      {
+        kind: 'http_error',
+        status: 503,
+        code: 'upstream_unavailable',
+        message: 'pinned channel failure',
+      },
+    ];
+    const orderForAdmin = [
+      preferredGroup,
+      ...adminGroupOrder.filter((id) => id !== preferredGroup),
+    ];
+    const pinned = await requestWithGroupOrder(admin, orderForAdmin, logicalModel, {
+      specificChannelID: preferredGroupFixture.channelsByName.primary,
+    });
+    expect.soft(pinned.status).toBe(503);
+    expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-011 全部候选失败时无成功结算',
+    'GR-E2E-011 exhausted candidates produce no successful settlement',
+  ),
+  async ({ route }) => {
+    const { userContext, logicalModel, upstreamModel, orderAFirst, stub } = route;
+    for (const marker of [
+      ...groupAChannels,
+      upstreamModel,
+      'group-b-http-error',
+      'group-b-secondary',
+      'group-b-stream',
+    ]) {
+      stub.actionsByModel[marker] = [
+        {
+          kind: 'http_error',
+          status: 503,
+          code: 'upstream_unavailable',
+          message: 'fixture unavailable',
+        },
+      ];
+    }
+    const exhausted = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr011-${Date.now()}`,
+    });
+    expect.soft(exhausted.status).toBeGreaterThanOrEqual(400);
+    expect.soft(exhausted.marker).toBeUndefined();
+    expect.soft(stub.received.map((item) => item.model)).toHaveLength(9);
+    const exhaustedLogs = await waitForUserLogs(
+      userContext,
+      exhausted.tokenName,
+      (rows) => rows.length > 0,
+    );
+    expect.soft(exhaustedLogs.filter((row) => Number(row.type) === 2)).toHaveLength(0);
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-012 首字节前流式请求可跨组回退',
+    'GR-E2E-012 streaming can fail over before the first byte',
+  ),
+  async ({ route }) => {
+    const { userContext, logicalModel, upstreamModel, orderAFirst, stub } = route;
+    for (const marker of [
+      ...groupAChannels,
+      upstreamModel,
+      'group-b-http-error',
+      'group-b-secondary',
+      'group-b-stream',
+    ]) {
+      stub.actionsByModel[marker] = [
+        {
+          kind: 'http_error',
+          status: 429,
+          code: 'rate_limit_exceeded',
+          message: 'fixture unavailable',
+        },
+      ];
+    }
+    stub.actionsByModel['group-b-stream'] = [
+      { kind: 'stream_success', marker: 'streamed-by:group-b' },
+    ];
+    const streamFailover = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      requestModel: logicalModel,
+      stream: true,
+    });
+    expect.soft(streamFailover.status).toBe(200);
+    expect.soft(streamFailover.marker).toContain('streamed-by:group-b');
+    expect
+      .soft(stub.received.map((item) => item.model))
+      .toEqual([
+        'group-a-primary',
+        'group-a-secondary',
+        'group-a-http-error',
+        'group-a-transport-error',
+        'group-a-stream',
+        upstreamModel,
+        'group-b-http-error',
+        'group-b-secondary',
+        'group-b-stream',
+      ]);
+  },
+);
+
+routeTest(
+  localizedTitle('GR-E2E-013 Token 控制自动切换', 'GR-E2E-013 token controls automatic failover'),
+  async ({ route }) => {
+    const { userContext, logicalModel, orderAFirst, stub } = route;
+    stub.actionsByModel['group-a-primary'] = [
+      {
+        kind: 'http_error',
+        status: 429,
+        code: 'rate_limit_exceeded',
+        message: 'fixture rate limit',
+      },
+    ];
+    const autoDefault = await createTokenWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr013-default-${Date.now()}`,
+    });
+    expect.soft(autoDefault.autoFailover).toBe(true);
+    await userContext.delete(`${USER_TOKEN}/${autoDefault.id}/`).catch(() => {});
+    const autoOn = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      automaticFailover: true,
+    });
+    expect.soft(autoOn.status).toBe(200);
+    expect
+      .soft(stub.received.map((item) => item.model))
+      .toEqual(['group-a-primary', 'group-a-secondary']);
+    stub.reset();
+    const autoOff = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      automaticFailover: false,
+    });
+    expect.soft(autoOff.autoFailover).toBe(false);
+    expect.soft(autoOff.status).toBe(429);
+    expect.soft(stub.received.map((item) => item.model)).toEqual(['group-a-primary']);
+
+    stub.reset();
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-003 撤销首组权益后从有效分组选择',
+    'GR-E2E-003 revoked entitlements are skipped',
+  ),
+  async ({ route }) => {
+    const {
+      userContext,
+      userID,
+      adminUserID,
+      logicalModel,
+      upstreamModel,
+      firstGroupFixture,
+      orderAFirst,
+      stub,
+    } = route;
+    stub.actionsByModel[upstreamModel] = [{ kind: 'success', marker: 'served-by:group-b' }];
+    const staleOrderResult = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr003-${Date.now()}`,
+      beforeRelay: async () => {
+        cancelPackageEntitlements([userID, adminUserID], firstGroupFixture.packageID);
+      },
+    });
+    expect.soft(staleOrderResult.status).toBe(200);
+    expect.soft(staleOrderResult.marker).toBe('served-by:group-b');
+    expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
   },
 );

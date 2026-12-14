@@ -40,7 +40,7 @@ test(localizedTitle("【文件管理与导航界面 / UI】 侧面板在回收�
 
   // --- 回收站 -------------------------------------------------------------
   await sidePanel.getByRole('button', { name: '回收站' }).click();
-  await expect(page.locator('.section-title', { hasText: '回收站' })).toBeVisible({
+  await expect(page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: '回收站', exact: true })).toBeVisible({
     timeout: 10_000,
   });
   await expect(page.getByText('删除记录')).toBeVisible();

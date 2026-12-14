@@ -2,7 +2,7 @@
  * warehouse — Post-login side panel navigation.
  *
  * After a successful SIWE login the SPA renders an `aside.side-panel`
- * with four nav groups (我的资产 / 分享与协作 / 管理 / 帮助). This spec
+ * with four nav groups (资产 / 分享 / 管理 / 帮助). This spec
  * asserts that every group + the items it contains render once the SDK
  * is hydrated with a real JWT. Conditional admin items (用户管理) are
  * asserted conditionally on `canManageUsers` so the test does not fail
@@ -42,15 +42,14 @@ test(localizedTitle("【文件管理与导航界面 / UI】 经过身份验证�
   await expect(sidePanel).toBeVisible({ timeout: 10_000 });
 
   // All four nav group titles should be present in the expanded side panel.
-  for (const title of ['我的资产', '分享与协作', '管理', '帮助']) {
-    await expect(sidePanel.getByText(title, { exact: true })).toBeVisible();
-  }
+  const groupTitles = sidePanel.locator('.nav-group-title:visible');
+  await expect(groupTitles).toHaveText(['资产', '分享', '管理', '帮助']);
 
-  // 我的资产 → 回收站 (asset spaces are user-specific; we just assert the
+  // 资产 → 回收站 (asset spaces are user-specific; we just assert the
   // always-present 回收站 item).
   await expect(sidePanel.getByRole('button', { name: '回收站' })).toBeVisible();
 
-  // 分享与协作 → 分享 + 收到的分享
+  // 分享 → 分享 + 收到的分享
   await expect(sidePanel.getByRole('button', { name: '分享', exact: true })).toBeVisible();
   await expect(sidePanel.getByRole('button', { name: '收到的分享', exact: true })).toBeVisible();
 

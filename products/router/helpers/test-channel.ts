@@ -1,6 +1,11 @@
 import type { APIRequestContext, APIResponse } from '@playwright/test';
 import { setTimeout as wait } from 'node:timers/promises';
 
+// Router uses this agent for both manual channel checks and recovery probes.
+export function isChannelVerification(userAgent: string | undefined): boolean {
+  return userAgent?.startsWith('router-channel-model-tester/') ?? false;
+}
+
 export async function successful<T>(response: APIResponse, label: string): Promise<T> {
   const body = (await response.json()) as { success?: boolean; data: T; message?: string };
   if (!response.ok() || !body.success) {

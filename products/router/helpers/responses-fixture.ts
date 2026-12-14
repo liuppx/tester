@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { publishTestChannel, successful } from './test-channel';
+import { isChannelVerification, publishTestChannel, successful } from './test-channel';
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { Wallet } from 'ethers';
@@ -81,7 +81,7 @@ function writeResponse(response: ServerResponse, model: string, id: string, text
 }
 
 async function startUpstream() {
-  const calls: Array<{ channel: UpstreamChannel; body: ResponsesBody; responseID: string }> = [];
+  const calls: Array<{ channel: UpstreamChannel; body: ResponsesBody; responseID: string; probe: boolean }> = [];
   let primaryExhausted = false;
   let primaryBehavior: 'normal' | 'hold' | 'unavailable' = 'normal';
   let rejectedBackupItem: string | undefined;
@@ -121,7 +121,8 @@ async function startUpstream() {
     }
 
     const id = randomUUID().replaceAll('-', '');
-    calls.push({ channel, body, responseID: `resp_${id}` });
+    const probe = isChannelVerification(request.headers['user-agent']);
+    calls.push({ channel, body, responseID: `resp_${id}`, probe });
     if (channel === 'primary' && primaryBehavior === 'hold') return;
     if (channel === 'primary' && primaryBehavior === 'unavailable') {
       response.writeHead(503, { 'content-type': 'application/json' }).end(
@@ -163,6 +164,9 @@ async function startUpstream() {
   return {
     ...listener,
     calls,
+    get relayCalls() {
+      return calls.filter(call => !call.probe);
+    },
     setPrimaryBehavior: (value: typeof primaryBehavior) => { primaryBehavior = value; },
     rejectBackupItem: (id: string) => {
       rejectedBackupItem = id;
