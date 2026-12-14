@@ -360,6 +360,35 @@ class LocalSourceModeTests(unittest.TestCase):
         self.assertEqual(command[0], "bin/warehouse")
         self.assertEqual(env["WAREHOUSE_S3_ENABLED"], "true")
         self.assertEqual(env["WAREHOUSE_S3_CREDENTIAL_MASTER_KEY"], master_key)
+        self.assertEqual(env["WEBDAV_NODE_ROLE"], "standalone")
+        self.assertEqual(env["WEBDAV_NODE_REPLICA_DIRECTORY"], "")
+
+    def test_warehouse_fixture_replaces_legacy_cluster_settings_in_private_copy(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            original = Path(folder) / "source"
+            worktree = Path(folder) / "worktree"
+            original.mkdir()
+            worktree.mkdir()
+            config = original / "config.yaml"
+            legacy = ('server:\n  port: 6065\ns3:\n  port: 6066\n'
+                      'webdav:\n  directory: /data/files\n'
+                      'node:\n  role: "active"\n  replica_directory: /data/replica\n'
+                      'replication:\n  enabled: true\n')
+            config.write_text(legacy)
+            manager.overlay_runtime_configuration(
+                "warehouse", original, worktree, manager.DEFAULT_PORTS, {}
+            )
+            runtime_config = (worktree / "config.yaml").read_text()
+            self.assertIn('role: "standalone"', runtime_config)
+            self.assertIn('replica_directory: ""', runtime_config)
+            self.assertIn('enabled: false', runtime_config)
+            self.assertEqual(config.read_text(), legacy)
+
+    def test_local_service_start_failure_is_terminal_and_lock_contention_is_retryable(self):
+        runner = (ROOT / "scripts/run-full-on-test-machine.sh").read_text()
+        self.assertRegex(runner, r"write_attempt 'blocked: local source services[^\n]+\n\s+exit 78")
+        self.assertIn("exit 75", runner)
 
     def test_warehouse_database_isolated_to_loopback_postgres(self):
         manager = load_manager()

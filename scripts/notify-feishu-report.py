@@ -64,16 +64,21 @@ def format_message(stamp: str, result: str, finished_at: str) -> str:
         status = '测试未通过（报告已生成）'
     elif result.startswith('skipped:'):
         status = '本轮跳过；上一份报告保留'
+    elif result.startswith('blocked:'):
+        status = '测试环境启动失败，本批次结束，上一份报告保留'
     else:
         status = '本轮未生成新报告；上一份报告保留'
     started, finished = run_times(stamp, finished_at)
-    return '\n'.join((
+    lines = [
         '[Tester 测试环境报告]',
         '运行时间（北京时间）：',
         f'开始：{started}',
         f'结束：{finished}',
         f'结果：{status}',
-    ))
+    ]
+    if result.startswith('blocked: local source services'):
+        lines.append('原因：本地源码服务启动失败，请检查批次私有 test.log 和服务启动日志。')
+    return '\n'.join(lines)
 
 
 def status_of(case: ET.Element) -> str:

@@ -716,7 +716,10 @@ def overlay_runtime_configuration(project: str, original: Path, worktree: Path, 
             "server": {"address": "127.0.0.1", "port": ports["WAREHOUSE_WEBDAV_URL"]},
             "s3": {"address": "127.0.0.1", "port": ports["WAREHOUSE_ADMIN_URL"]},
             "webdav": {"directory": str(worktree / "data" / database_names.get("warehouse", ""))},
+            "node": {"role": "standalone", "replica_directory": ""},
         }
+        if re.search(r"^replication:\s*(?:#.*)?$", (original / "config.yaml").read_text(), re.MULTILINE):
+            updates["replication"] = {"enabled": False}
         if database_names.get("warehouse"):
             updates["database"] = {"host": "127.0.0.1", "port": 5432, "database": database_names["warehouse"]}
         private_yaml_copy(original / "config.yaml", worktree / "config.yaml", updates)
@@ -921,6 +924,8 @@ def command_for(name: str, sources: dict[str, Path], ports: dict[str, int], ware
         if len(decoded_key) != 32:
             raise RuntimeError("Warehouse local-source mode requires an ephemeral 32-byte S3 credential key")
         return repo("warehouse"), ["bin/warehouse", "--config", str(repo("warehouse") / "config.yaml")], {
+            "WEBDAV_NODE_ROLE": "standalone",
+            "WEBDAV_NODE_REPLICA_DIRECTORY": "",
             "WAREHOUSE_S3_ENABLED": "true",
             "WAREHOUSE_S3_CREDENTIAL_MASTER_KEY": warehouse_s3_master_key,
         }

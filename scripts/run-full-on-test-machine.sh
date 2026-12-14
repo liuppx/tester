@@ -144,7 +144,7 @@ if [[ "$TESTER_LOCAL_SOURCE_MODE" == 1 ]]; then
     fi
     if ! python3 "$runner_home/scripts/local-source-services.py" "${local_args[@]}" >> "$run_dir/test.log" 2>&1; then
         write_attempt 'blocked: local source services could not be started; previous report retained' preflight-services
-        exit 75
+        exit 78
     fi
     # The private batch environment includes fixture credentials and loopback URLs.
     # shellcheck disable=SC1090

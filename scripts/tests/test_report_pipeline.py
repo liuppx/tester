@@ -124,6 +124,15 @@ class NotificationTests(unittest.TestCase):
             with patch.dict(os.environ, {'TESTER_REPORT_URL': REPORT_URL}):
                 self.assertEqual(notifier.load_config()['TESTER_REPORT_URL'], REPORT_URL)
 
+    def test_local_service_failure_reports_terminal_environment_error(self):
+        payload = notifier.make_payload(
+            STAMP, 'blocked: local source services could not be started; previous report retained',
+            '', finished_at=FINISHED)
+        message = payload['content']['text']
+        self.assertIn('测试环境启动失败，本批次结束', message)
+        self.assertIn('本地源码服务启动失败', message)
+        self.assertIn('test.log', message)
+
     def test_no_network_send_when_constructing_card(self):
         with patch.object(notifier, 'urlopen', side_effect=AssertionError('Unexpected network')):
             self.card()
