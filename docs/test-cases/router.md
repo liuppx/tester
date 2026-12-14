@@ -489,7 +489,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:已进入后台任意页。
 - 步骤:
   1. 点击 Header 语言下拉 `.router-header-dropdown`,选择另一语言。
-- 预期结果:界面文案随之切换(如“令牌”↔“Token”),`i18n.changeLanguage` 生效。
+- 预期结果:界面语言切换后，模型中心的菜单文案随之切换，API Token 名称保留。
 
 ### RT-UI-013 用户下拉“退出/Logout”登出并清理会话
 
@@ -615,7 +615,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:已注入钱包会话。
 - 步骤:
   1. 打开 `/workspace/token`。
-- 预期结果:`.router-list-table` 可见;“新增令牌/Add Token”按钮可见。
+- 预期结果:`.router-list-table` 可见;“新增 API Token / Add API Token”按钮可见。
 
 ### RT-UI-018 日志页渲染“路由异常概览”标题
 
@@ -690,10 +690,10 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 状态:✅ 已实现 — products/router/tests/token-lifecycle.spec.ts
 - 前置条件:配置钱包私钥;stub `GET /user/models/available` 返回非空以启用“确认”按钮。
 - 步骤:
-  1. 注入会话,打开 `/workspace/token`,点“新增令牌”。
-  2. 填名称 `e2e-tok-<ts>`,点“确认”触发真实 `POST /token/`。
-  3. 有可用模型:断言“令牌已创建”卡片、列表出现该行,`finally` 用 Bearer 调 `DELETE /token/:id/` 清理;无可用模型:断言到达后端门槛消息。
-- 预期结果:请求体 `name` 与输入一致;账号有套餐权益时走「创建→列表可见→删除」完整闭环,无权益时断言到达后端模型门槛。该用例不创建付费资源。
+  1. 注入会话,打开 `/workspace/token`,点“新增 API Token”。
+  2. 确认剩余消费限额默认使用 YYC，填写 `812345` 和名称 `e2e-tok-<ts>`，点“确认”触发真实 `POST /token/`。
+  3. 有可用模型:断言“API Token 已创建”卡片、列表出现该行,`finally` 用 Bearer 调 `DELETE /token/:id/` 清理;无可用模型:断言到达后端门槛消息。
+- 预期结果:请求体中的 `name` 和 `remain_quota` 与输入一致，`unlimited_quota` 为 false。账号有套餐权益时走「创建→列表可见→删除」完整闭环,无权益时断言到达后端模型门槛。该用例不创建付费资源。
 
 ### RT-API-024 POST /token/ 创建令牌返回 key
 
@@ -775,7 +775,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:已创建并取得令牌 key。
 - 步骤:
   1. 用 `Authorization: Bearer <key>` GET `/token/status`(API 返回的原始 key 为 48 位、**无 `sk-` 前缀**;`sk-` 仅前端 `renderFullToken` 展示/cURL 时附加)。
-- 预期结果:返回该令牌剩余额度/请求次数等状态字段。
+- 预期结果:返回该 API Token 的剩余消费限额（YYC）和请求次数。核对用例创建的不限额凭证，`unlimited_quota` 与 `unlimited_request_count` 均为 true，数量字段不能解释为账户余额。
 
 ### RT-UI-023 令牌编辑页修改名称并保存
 
@@ -800,8 +800,8 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:配置钱包私钥;stub `GET /user/topup/plans`(合成套餐)与 `POST /user/topup/orders`(返回 pending + `about:blank`)。
 - 步骤:
   1. 注入会话,打开 `/workspace/service/pricing`。
-  2. 在充值卡片 `.router-balance-topup-card` 点“立即充值”。
-- 预期结果:先打开支付弹窗,再触发 `POST /user/topup/orders`;请求体 `business_type='balance_topup'`、`plan_id` 正确;订单返回 pending。不越过真实支付网关。
+  2. 在充值卡片核对支付金额和预计到账的 YYC，检查无法折算的档位不可购买，再点击可用档位的“立即充值”。
+- 预期结果:先打开支付弹窗,再触发 `POST /user/topup/orders`;请求体 `business_type='balance_topup'`、`plan_id` 正确;订单返回 pending。模拟订单查询返回 `paid`，仅显示支付成功。重新同步返回 `fulfilled` 后按订单 `quota` 展示实际到账的 YYC，即使其与档位预估值不同。所有支付请求均由测试拦截。
 
 ### RT-API-032 POST /user/topup/orders 创建 balance_topup 订单
 
@@ -874,10 +874,10 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ## 八、余额与兑换码
 
-### RT-UI-025 工作台展示总额度、已用和剩余额度
+### RT-UI-025 工作台展示账户余额、总额度、已用和剩余额度
 
 - 优先级 P2。实现见 `products/router/tests/pricing-ui.spec.ts`。
-- 使用已登录的钱包打开 `/workspace/topup`，以 YYC 为显示单位。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、数值和单位。
+- 使用已登录的钱包打开 `/workspace/topup`，保留旧的 USD 显示偏好，验证主金额仍按整数 YYC 展示。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、数值和单位。账户余额（Credits）单独显示 `balance.current_amount`，与套餐合计的剩余额度分开。
 - 充值、兑换和赠送三类余额的 API 契约见 RT-API-038。
 
 ### RT-E2E-003 从工作台提交无效兑换码并显示错误

@@ -21,7 +21,7 @@
  * models gate independently of that stub.
  *
  * Selectors verified against router `web/src/pages/Token/**` +
- * `web/src/components/TokensTable.jsx`. The success card title `令牌已创建`
+ * `web/src/components/TokensTable.jsx`. The success card title `API Token 已创建`
  * is hardcoded (not i18n), so it is asserted verbatim; other labels follow
  * the browser locale and are matched zh|en.
  */
@@ -66,13 +66,18 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
   try {
     // --- Open the create-token page ----------------------------------------
     await page.goto(`${baseURL}/workspace/token`, { waitUntil: 'domcontentloaded' });
-    // Two "新增令牌/Add Token" buttons exist (page header + empty-table CTA);
+    // Two "新增 API Token/Add API Token" buttons exist (page header + empty-table CTA);
     // the page-level one is first in the DOM.
-    await page.getByRole('button', { name: /新增令牌|Add Token/ }).first().click();
+    await page.getByRole('button', { name: /新增 API Token|Add API Token/ }).first().click();
 
     const nameInput = page.getByPlaceholder(/请输入名称|Please enter name/);
     await nameInput.waitFor({ state: 'visible', timeout: 15_000 });
     await nameInput.fill(tokenName);
+    const spendingLimit = page.locator('.router-token-quota-field').filter({
+      hasText: /剩余消费限额|Remaining spending limit/i,
+    });
+    await expect(spendingLimit.locator('.router-section-input-unit-dropdown')).toHaveText('YYC');
+    await spendingLimit.getByRole('spinbutton').fill('812345');
     await recorder.step(page, `填写令牌名称 ${tokenName}`);
 
     // --- Confirm → real POST /token/ ---------------------------------------
@@ -81,13 +86,16 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
         r => r.url().includes('/api/v1/public/token/') && r.request().method() === 'POST',
         { timeout: 20_000 },
       ),
-      page.getByRole('button', { name: /^确认$|^Confirm$/ }).click(),
+      page.getByRole('button', { name: /^确\s*认$|^Confirm$/ }).click(),
     ]);
 
     // The UI must have wired the typed name into the request body regardless
     // of the backend's decision.
-    const postData = (createRes.request().postDataJSON() ?? {}) as { name?: string };
-    expect(postData.name).toBe(tokenName);
+    expect(createRes.request().postDataJSON()).toMatchObject({
+      name: tokenName,
+      remain_quota: 812345,
+      unlimited_quota: false,
+    });
 
     const createBody = (await createRes.json()) as {
       success?: boolean;
@@ -103,9 +111,9 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
       // The one-time key card (title from token.created.title, i18n-driven → follows
       // the app language, so match zh/en) confirms the create.
       await expect(
-        page.getByRole('heading', { name: /令牌已创建|Token created/ }),
+        page.getByRole('heading', { name: /API Token 已创建|API Token created/ }),
       ).toBeVisible({ timeout: 15_000 });
-      await recorder.step(page, '令牌已创建');
+      await recorder.step(page, 'API Token 已创建');
 
       // Back to the list → the new token row is present.
       await page.goto(`${baseURL}/workspace/token`, { waitUntil: 'domcontentloaded' });

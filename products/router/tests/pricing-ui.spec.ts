@@ -40,30 +40,29 @@ test(localizedTitle("【pricing ui / UI】 定价页面展示套餐卡片或无�
 });
 
 test(localizedTitle(
-  '【余额与兑换码 / UI】 RT-UI-025 工作台显示总额度、已用和剩余额度',
-  'RT-UI-025 the workspace shows total, used and remaining quota',
+  '【余额与兑换码 / UI】 RT-UI-025 工作台显示账户余额、总额度、已用和剩余额度',
+  'RT-UI-025 the workspace shows credits, total, used and remaining quota',
 ), async ({ page, baseURL }) => {
   skipIfNoService();
   test.skip(!envFor('router').ROUTER_WALLET_PRIVATE_KEY, 'Router wallet is required');
   await page.goto(baseURL!);
   await seedWalletSession(page, baseURL!);
-  await page.evaluate(() => localStorage.setItem('topup_display_currency', 'YYC'));
+  await page.evaluate(() => localStorage.setItem('topup_display_currency', 'USD'));
   const [overview] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/public/user/quota/overview'),
     page.goto('/workspace/topup'),
   ]);
   const body = await overview.json();
   expect(body.success).toBe(true);
-  for (const [field, label] of [
-    ['total_amount', /总额度|Total Quota/i],
-    ['used_amount', /已用额度|Used Quota/i],
-    ['remaining_amount', /剩余额度|Remaining Quota/i],
+  for (const [value, label] of [
+    [body.data.total_amount, /总额度|Total Quota/i],
+    [body.data.used_amount, /已用额度|Used Quota/i],
+    [body.data.remaining_amount, /剩余额度|Remaining Quota/i],
+    [body.data.balance.current_amount, /账户余额|Credits/i],
   ] as const) {
     const card = page.locator('.router-quota-summary-item').filter({ hasText: label });
-    expect(typeof body.data[field]).toBe('number');
-    const amount = body.data[field].toLocaleString('en-US', {
-      minimumFractionDigits: 2, maximumFractionDigits: 2,
-    });
+    expect(Number.isSafeInteger(value)).toBe(true);
+    const amount = await page.evaluate((n: number) => n.toLocaleString(), value);
     await expect(card.locator('.router-topup-amount-trigger')).toHaveText(amount + 'YYC');
   }
 });

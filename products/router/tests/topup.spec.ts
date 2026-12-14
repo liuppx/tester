@@ -1,21 +1,9 @@
 /**
  * router — top-up order-creation boundary (NO real payment).
  *
- * Per the agreed scope, top-up is exercised only to the order-creation
- * boundary: click 立即充值, assert the app opens the payment popup and fires
- * `POST /api/v1/public/user/topup/orders`, then stop. No real payment gateway
- * is reached — the order POST is stubbed to return a pending order whose
- * `redirect_url` is `about:blank`, so the popup navigates nowhere real.
- *
- * Two reads are stubbed so the boundary is deterministic:
- *   - GET  /user/topup/plans  → one synthetic plan (so a 立即充值 card renders)
- *   - POST /user/topup/orders → { success, data:{ status:'pending',
- *                                 redirect_url:'about:blank' } }
- *
- * Click sequence verified in router `web/src/pages/TopUp/provider.jsx`:
- * `window.open('', '_blank')` fires FIRST, then the POST, then
- * `popup.location.href = data.redirect_url`. A non-paid status keeps the code
- * on the redirect branch (a paid status would close the popup instead).
+ * Stub plans, order creation and order status. A pending order opens about:blank.
+ * Payment confirmation and credit fulfillment are separate states. Use another
+ * amount on the fulfilled order to catch clients reusing the plan estimate.
  */
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
@@ -26,7 +14,7 @@ function skipIfNoService() {
   test.skip(!baseURLFor('router'), 'ROUTER_BASE_URL not configured');
 }
 
-test(localizedTitle("【令牌、充值与余额 / UI】 立即充值打开付款弹出窗口并创建订单（仅限边界）", "立即充值 opens the payment popup and creates an order (boundary only)"), async ({
+test(localizedTitle("【令牌、充值与余额 / UI】 充值区分付款、预计到账和实际到账（模拟订单）", "top-up separates payment, estimated credits and fulfilled credits (stubbed orders)"), async ({
   page,
   baseURL,
   recorder,
@@ -52,8 +40,17 @@ test(localizedTitle("【令牌、充值与余额 / UI】 立即充值打开付�
             amount_currency: 'CNY',
             quota_amount: 10,
             quota_currency: 'USD',
+            credit_amount: 5000000,
             validity_days: 0,
             supported_models: [],
+          },
+          {
+            id: 'e2e-unavailable',
+            name: 'E2E 缺少折算汇率',
+            amount: 20,
+            amount_currency: 'CNY',
+            quota_amount: 20,
+            quota_currency: 'EUR',
           },
         ],
       }),
@@ -84,14 +81,27 @@ test(localizedTitle("【令牌、充值与余额 / UI】 立即充值打开付�
     });
   });
 
+  const order = { id: 'e2e-order', business_type: 'balance_topup', quota: 4750001 };
+  await page.route('**/api/v1/public/user/topup/orders/e2e-order', route =>
+    route.fulfill({ json: { success: true, data: { ...order, status: 'paid' } } }),
+  );
+  await page.route('**/api/v1/public/user/topup/orders/e2e-order/refresh', route =>
+    route.fulfill({ json: { success: true, data: { ...order, status: 'fulfilled' } } }),
+  );
+
   await page.goto(baseURL!, { waitUntil: 'domcontentloaded' });
   await seedWalletSession(page, baseURL!, env['ROUTER_WALLET_PRIVATE_KEY']!);
 
   await page.goto(`${baseURL}/workspace/service/pricing`, { waitUntil: 'domcontentloaded' });
 
-  const card = page.locator('.router-balance-topup-card').first();
+  const cards = page.locator('.router-balance-topup-card');
+  const card = cards.filter({ hasText: 'E2E 充值套餐' });
   await expect(card).toBeVisible({ timeout: 15_000 });
-  await recorder.step(page, '充值套餐卡片');
+  await expect(card.locator('.router-balance-topup-payline')).toContainText('CNY 10.00');
+  await expect(card.locator('.router-balance-topup-quota')).toHaveText('5,000,000 YYC');
+  const unavailable = cards.filter({ hasText: 'E2E 缺少折算汇率' });
+  await expect(unavailable.getByRole('button', { name: /立即充值|Top Up Now/ })).toBeDisabled();
+  await recorder.step(page, '核对付款金额、预计到账的 YYC 和不可购买档位');
 
   // Click 立即充值 → the app opens a popup first, then POSTs the order.
   const [popup, orderRes] = await Promise.all([
@@ -114,4 +124,10 @@ test(localizedTitle("【令牌、充值与余额 / UI】 立即充值打开付�
   await recorder.step(page, '已创建订单并打开支付弹窗（到下单边界为止）');
 
   await popup.close().catch(() => {});
+  const result = page.locator('.router-topup-return-page');
+  await expect(result.getByText(/支付成功|Payment successful/)).toBeVisible();
+  await expect(result).not.toContainText(/已到账|Credits added/);
+  await result.getByRole('button', { name: /重新同步|Re-sync/ }).click();
+  await expect(result.getByText(/已到账|Credits added/)).toContainText('4,750,001 YYC');
+  await recorder.step(page, '核对实际到账的 YYC 取自已完成订单');
 });

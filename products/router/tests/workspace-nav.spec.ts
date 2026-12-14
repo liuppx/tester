@@ -43,10 +43,10 @@ test(
     const nav = page.locator('.router-admin-nav-menu');
     await expect(nav).toBeVisible({ timeout: 15_000 });
     // A normal-user session renders the flat workspace menu (buildUserWorkspaceMenuItems):
-    // 模型中心 / 令牌 / 我的渠道 / 额度. Account & log moved to the header avatar dropdown.
+    // 模型中心 / API Token / 我的渠道 / 额度. Account & log moved to the header avatar dropdown.
     for (const label of [
       /模型中心|Model Center/,
-      /令牌|Token/,
+      /API Tokens?/,
       /我的渠道|My channels/,
       /额度|Quota/,
     ]) {
@@ -80,20 +80,16 @@ test(
     const langTrigger = page.locator('.router-header-dropdown').first();
     await langTrigger.click();
 
-    // Read the current Token label to decide which way to switch.
-    const tokenItem = nav.getByText(/令牌|Token/).first();
-    const before = (await tokenItem.textContent())?.trim() ?? '';
-    const switchToChinese = /Token/i.test(before) && !/令牌/.test(before);
+    const modelItem = nav.getByText(/模型中心|Model Center/).first();
+    await expect(modelItem).toBeVisible();
+    const switchToChinese = /Model Center/.test(await modelItem.innerText());
     await page
       .getByText(switchToChinese ? '中文' : 'English', { exact: true })
       .first()
       .click();
 
-    if (switchToChinese) {
-      await expect(nav.getByText('令牌').first()).toBeVisible({ timeout: 10_000 });
-    } else {
-      await expect(nav.getByText(/Token/).first()).toBeVisible({ timeout: 10_000 });
-    }
+    await expect(modelItem).toHaveText(switchToChinese ? '模型中心' : 'Model Center');
+    await expect(nav.getByText(/API Tokens?/).first()).toBeVisible();
     await recorder.step(page, '语言切换生效');
   },
 );

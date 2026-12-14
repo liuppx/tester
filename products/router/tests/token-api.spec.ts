@@ -238,7 +238,7 @@ test(localizedTitle("【令牌、充值与余额 / API】 GET /token/search 返�
 // `/token/status` requires a minted API key. If the shared account has no
 // package entitlement, createTestToken supplies one temporary synthetic BYOK
 // model and removes it with the token; no external upstream request is made.
-test(localizedTitle("【令牌(Token)生命周期 / API】 RT-API-031 token/status 以 API Key 返回额度状态", "token/status returns quota status for an API Key (RT-API-031)"), async () => {
+test(localizedTitle("【令牌(Token)生命周期 / API】 RT-API-031 token/status 返回 API Token 的消费和次数限制", "token/status returns spending and request limits for an API Token (RT-API-031)"), async () => {
   skipIfNoService();
   skipIfNoKey();
   const baseURL = baseURLFor('router')!;
@@ -253,7 +253,13 @@ test(localizedTitle("【令牌(Token)生命周期 / API】 RT-API-031 token/stat
     const res = await keyCtx.get('/api/v1/public/token/status');
     expect(res.status()).toBe(200);
     const body = (await res.json()) as { data?: Record<string, unknown> };
-    expect(body.data).toBeTruthy();
+    expect(body.data).toMatchObject({
+      token_id: owned.id,
+      unlimited_quota: true,
+      unlimited_request_count: true,
+      remaining_amount: expect.any(Number),
+      remaining_request_count: expect.any(Number),
+    });
   } finally {
     await keyCtx.dispose();
     await owned.cleanup();

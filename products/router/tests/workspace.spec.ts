@@ -6,7 +6,7 @@
  * This spec proves each one mounts its distinctive content:
  *
  *   - /workspace/topup?tab=quota → quota stat cards (.router-topup-statistic)
- *   - /workspace/token           → the tokens table + 新增令牌 button
+ *   - /workspace/token           → the tokens table + 新增 API Token button
  *   - /workspace/log             → the user's own call log (.router-log-table)
  *
  * These are read-only; the token create/delete loop lives in
@@ -47,9 +47,9 @@ test(localizedTitle("【管理后台与工作台 / UI】 为经过身份验证�
   await page.goto(`${baseURL}/workspace/token`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.router-list-table')).toBeVisible({ timeout: 15_000 });
   // The UI language follows the browser locale (zh fallback / en when the
-  // browser reports en-US), so match either label. Two "Add Token" buttons can
+  // browser reports en-US), so match either label. Two "Add API Token" buttons can
   // exist (page header + empty-table CTA); the page-level one is first.
-  await expect(page.getByRole('button', { name: /新增令牌|Add Token/ }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /新增 API Token|Add API Token/ }).first()).toBeVisible();
   await recorder.step(page, '工作台 · 令牌列表');
 
   // --- 日志 (logs) ---------------------------------------------------------
