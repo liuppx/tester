@@ -190,6 +190,7 @@ export async function withResponsesFixture(
     channelRuntimeCounts: (channelID: string) => Record<string, number>;
     upstream: Awaited<ReturnType<typeof startUpstream>>;
   }) => Promise<void>,
+  options: { manualProbesOnly?: boolean } = {},
 ) {
   const routerURL = baseURLFor('router');
   if (!routerURL || (activeTestEnv !== 'test' && activeTestEnv !== 'local')) {
@@ -232,6 +233,19 @@ export async function withResponsesFixture(
     throw new Error('Responses E2E requires the HTTP origin of a local test Router');
   }
 
+  function runFixtureSQL(...commands: string[]) {
+    if (databaseEngine !== 'postgres') throw new Error('Runtime inspection requires PostgreSQL');
+    return execFileSync(
+      'psql',
+      [
+        '-X', '-qAt', '-F', '|', '-v', 'ON_ERROR_STOP=1',
+        '-h', databaseHost!, '-p', databasePort!, '-U', databaseUser!, '-d', databaseName,
+        ...commands.flatMap((command) => ['-c', command]),
+      ],
+      { env: disposablePostgresEnv(env), encoding: 'utf8', stdio: 'pipe' },
+    );
+  }
+
   const adminWallet = await loginWithWallet(routerURL, requireEnv('ROUTER_ADMIN_PRIVATE_KEY'));
   const userWallet = await loginWithWallet(routerURL, Wallet.createRandom().privateKey);
   const admin = await apiContext(routerURL, { Authorization: `Bearer ${adminWallet.token}` });
@@ -268,6 +282,14 @@ export async function withResponsesFixture(
       );
       fixtureRows.channelIDs.push(channel.id);
       await publishTestChannel(admin, channel.id, upstreamModel, model, responsesPath, true);
+      if (options.manualProbesOnly) {
+        // Seed the observation normally created by the periodic health scan.
+        if (!/^[a-zA-Z0-9-]+$/.test(channel.id)) throw new Error('Invalid disposable channel identity');
+        runFixtureSQL(`INSERT INTO channel_model_availability
+          (channel_id, model, upstream_model, state, checked_at, missing_since)
+          SELECT channel_id, model, upstream_model, 'present', EXTRACT(EPOCH FROM now())::bigint, 0
+          FROM channel_models WHERE channel_id = '${channel.id}' AND selected AND publish_enabled`);
+      }
       bindings.push({
         model,
         channel_id: channel.id,
@@ -327,6 +349,16 @@ export async function withResponsesFixture(
       'Create Responses API key',
     );
     tokenID = token.id;
+    if (options.manualProbesOnly) {
+      // Token creation requires an enabled model. Keep its bindings but exclude
+      // this fixture from periodic Worker scans before taking runtime snapshots.
+      await successful(
+        await admin.put(`/api/v1/admin/group/${group.id}/models`, {
+          data: { models: bindings.map((binding) => ({ ...binding, enabled: false })) },
+        }),
+        'Isolate manual channel probes',
+      );
+    }
     upstream.calls.length = 0;
     const preferBackup = async () => {
       await successful(await admin.put(`/api/v1/admin/group/${group.id}/channels`, {
@@ -338,8 +370,6 @@ export async function withResponsesFixture(
       channelRuntimeCounts: (channelID) => {
         if (!fixtureRows.channelIDs.includes(channelID))
           throw new Error('Unknown disposable channel');
-        if (env['ROUTER_RESPONSES_E2E_DB_ENGINE'] !== 'postgres')
-          throw new Error('Runtime inspection requires PostgreSQL');
         const tables = [
           'channel_models',
           'channel_model_price_components',
@@ -357,40 +387,23 @@ export async function withResponsesFixture(
           .join(' UNION ALL ');
         if (!/^[a-zA-Z0-9-]+$/.test(channelID))
           throw new Error('Invalid disposable channel identity');
-        const output = execFileSync(
-          'psql',
-          [
-            '-X',
-            '-At',
-            '-v',
-            'ON_ERROR_STOP=1',
-            '-h',
-            env['ROUTER_RESPONSES_E2E_DB_HOST']!,
-            '-p',
-            env['ROUTER_RESPONSES_E2E_DB_PORT']!,
-            '-U',
-            env['ROUTER_RESPONSES_E2E_DB_USER']!,
-            '-d',
-            env['ROUTER_RESPONSES_E2E_DB_NAME']!,
-            '-c',
-            `BEGIN READ ONLY; ${queries}; COMMIT;`,
-          ],
-          {
-            env: disposablePostgresEnv(env),
-            encoding: 'utf8',
-            stdio: 'pipe',
-          },
-        );
-        return Object.fromEntries(
-          output
-            .trim()
-            .split('\n')
-            .filter((line) => line.includes('|'))
-            .map((line) => {
-              const [table, count] = line.split('|');
-              return [table!, Number(count)];
-            }),
-        );
+        // psql 14 only prints the last result of a multi-statement -c.
+        const output = runFixtureSQL('BEGIN READ ONLY', queries, 'COMMIT');
+        const counts: Record<string, number> = {};
+        const missing = new Set(tables);
+        for (const line of output.trimEnd().split(/\r?\n/)) {
+          if (!line) continue;
+          const [table, rawCount, extra] = line.split('|');
+          if (!table || !missing.delete(table))
+            throw new Error('Unexpected or duplicate table in Router runtime counts');
+          const count = Number(rawCount);
+          if (extra !== undefined || !/^\d+$/.test(rawCount ?? '') || !Number.isSafeInteger(count))
+            throw new Error(`Invalid Router runtime count for ${table}`);
+          counts[table] = count;
+        }
+        if (missing.size)
+          throw new Error(`Missing Router runtime counts from psql for ${[...missing].join(', ')}`);
+        return counts;
       },
     });
   } finally {

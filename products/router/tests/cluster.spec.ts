@@ -235,7 +235,11 @@ test('RT-E2E-015 删除渠道后跨实例取消探测并清理运行配置', asy
         const before = channelRuntimeCounts(primaryChannelID);
         expect(before['channel_model_endpoints']).toBeGreaterThan(0);
         expect(before['group_channels']).toBeGreaterThan(0);
+        expect(before['group_model_channels']).toBeGreaterThan(0);
+        expect(before['channel_model_availability']).toBe(1);
         const backup = channelRuntimeCounts(backupChannelID);
+        expect(backup['channel_model_availability']).toBe(1);
+        expect(backup['group_model_channels']).toBeGreaterThan(0);
         upstream.calls.length = 0;
         upstream.setPrimaryBehavior('hold');
         const running = (await submit()).tasks[0]!.id;
@@ -258,5 +262,6 @@ test('RT-E2E-015 删除渠道后跨实例取消探测并清理运行配置', asy
         await Promise.all([a.dispose(), b.dispose()]);
       }
     },
+    { manualProbesOnly: true },
   );
 });
