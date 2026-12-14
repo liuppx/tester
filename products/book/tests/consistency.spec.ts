@@ -19,7 +19,7 @@ test(
     const overviewPrefix = productRoot.replace(/^yeying\//, '');
     const tableFiles = new Set(
       parseLinks(overview)
-        .map((link) => link.url.split('#')[0])
+        .map((link) => link.url.split('#')[0]!)
         .filter((url) => url.startsWith(`${overviewPrefix}/`) && url.endsWith('产品说明.md'))
         .map((url) => url.slice(overviewPrefix.length + 1)),
     );

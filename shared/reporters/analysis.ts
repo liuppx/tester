@@ -56,7 +56,7 @@ export default class AnalysisReporter implements Reporter {
     const template = readFileSync(join(this.config.rootDir, 'tester.env.template'), 'utf8');
     const configured = Object.fromEntries(
       Array.from(template.matchAll(/^[ 	]*(?:#[ 	]*)?([A-Z][A-Z0-9_]+)=/gm), match => [
-        match[1], Boolean(process.env[match[1]]?.trim()),
+        match[1]!, Boolean(process.env[match[1]!]?.trim()),
       ]),
     );
     const temporary = output + '.tmp';

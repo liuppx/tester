@@ -83,7 +83,7 @@ test(localizedTitle("【转账与交易 / API】 广播 Bitcoin 本机 BTC 传�
 
     // The broadcast body must be a segwit-serialised tx: version 2 (LE) +
     // marker/flag 0x00 0x01 = "020000000001..." hex prefix.
-    const rawHex = captured.sentTxs[captured.sentTxs.length - 1];
+    const rawHex = captured.sentTxs[captured.sentTxs.length - 1]!;
     expect(rawHex).toMatch(/^[0-9a-fA-F]+$/);
     expect(rawHex.startsWith('020000000001')).toBe(true);
   } finally {

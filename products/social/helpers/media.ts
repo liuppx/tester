@@ -11,7 +11,7 @@ export function makePng(w = 16, h = 16): Buffer {
   }
   const crc32 = (buf: Buffer) => {
     let c = ~0;
-    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    for (const byte of buf) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
     return (~c) >>> 0;
   };
   const chunk = (type: string, data: Buffer) => {

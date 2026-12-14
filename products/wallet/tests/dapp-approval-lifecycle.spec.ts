@@ -98,7 +98,7 @@ test(localizedTitle("【错误、异常与安全边界 / DAPP】 WL-DAPP-021 同
     // resolves — the wallet must de-dupe them onto one approval window.
     const bothPromise = dapp.evaluate(async () => {
       const eth = (globalThis as any).ethereum;
-      const settle = (p: Promise<any>) =>
+      const settle = (p: Promise<string[]>): Promise<{ ok: boolean; accounts?: string[]; code?: number; message?: string }> =>
         p.then(
           (accounts) => ({ ok: true, accounts }),
           (err) => ({ ok: false, code: err?.code, message: err?.message }),
@@ -128,7 +128,7 @@ test(localizedTitle("【错误、异常与安全边界 / DAPP】 WL-DAPP-021 同
 
     await approval.locator('#approveConnect').click({ timeout: 10_000 });
 
-    const [r1, r2] = (await bothPromise) as Array<{ ok: boolean; accounts?: string[] }>;
+    const [r1, r2] = await bothPromise;
     expect(r1.ok && r2.ok, `both should resolve: ${JSON.stringify([r1, r2])}`).toBe(true);
     expect(r1.accounts![0]).toMatch(/^0x[\da-fA-F]{40}$/);
     // Both concurrent calls resolve to the same account list.

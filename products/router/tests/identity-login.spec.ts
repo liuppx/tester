@@ -154,7 +154,8 @@ async function onboardAndPresent(
   const connectApproval = await getApproval(ctx.context, ctx.extensionId, 'connect');
   await connectApproval.locator('#approveConnect').click({ timeout: 10_000 });
   const accounts = (await connectPromise) as string[];
-  expect(accounts[0].toLowerCase()).toBe(identity.address.toLowerCase());
+  expect(accounts).toHaveLength(1);
+  expect(accounts[0]!.toLowerCase()).toBe(identity.address.toLowerCase());
 
   // Request the identity presentation for Router's session parameters. The
   // wallet grants the identity scopes silently on the back of the fresh connect

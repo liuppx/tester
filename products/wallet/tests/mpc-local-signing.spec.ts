@@ -88,7 +88,7 @@ async function createGroup(members: Members, threshold: number): Promise<Group> 
   return { members, walletId: wallet.id, address };
 }
 
-const test = base.extend<{}, { group: Group }>({
+const test = base.extend<object, { group: Group }>({
   group: [async ({}, use) => {
     await withMembers(2, async members => use(await createGroup(members, 2)));
   }, { scope: 'worker', timeout: 15 * 60_000 }],
@@ -147,7 +147,7 @@ async function connect(member: Participant, group: Group, ethereum = false) {
 
 async function requests(member: Participant, walletId: string) {
   return (await send(member.page, 'MPC_LIST_SIGN_REQUESTS', { walletId })).items as
-    { id: string; status: string; signature?: string }[];
+    { id: string; sessionId: string; status: string; signature?: string }[];
 }
 
 async function sessionAuditSummary(member: Participant, sessionId: string) {

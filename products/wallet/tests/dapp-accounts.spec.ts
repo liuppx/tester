@@ -93,7 +93,8 @@ test(localizedTitle("【dApp 连接与 Provider / DAPP】 WL-DAPP-017 连接后�
     const approval = await waitForApproval(ctx.context, ctx.extensionId, { requestType: 'connect' });
     await approval.locator('#approveConnect').click({ timeout: 10_000 });
     const accounts = (await connectPromise) as string[];
-    const accountA = accounts[0].toLowerCase();
+    expect(accounts).toHaveLength(1);
+    const accountA = accounts[0]!.toLowerCase();
     expect(accountA).toMatch(/^0x[\da-fA-F]{40}$/);
 
     await dapp.evaluate(() => {

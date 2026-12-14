@@ -80,8 +80,8 @@ export async function configureSync(popup: Page): Promise<void> {
 export async function decryptSyncPayload(popup: Page, ciphertext: string, mnemonic: string): Promise<any> {
   return popup.evaluate(
     async ({ ciphertext, mnemonic }) => {
-      const enc = await import('/js/common/crypto/encryption.js');
-      const utils = await import('/js/common/crypto/crypto-utils.js');
+      const enc = await import(new URL('/js/common/crypto/encryption.js', location.href).href);
+      const utils = await import(new URL('/js/common/crypto/crypto-utils.js', location.href).href);
       const syncKey = await utils.hashHex(`yeying-sync-key:${mnemonic}`);
       return enc.decryptObject(ciphertext, syncKey);
     },

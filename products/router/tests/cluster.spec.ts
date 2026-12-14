@@ -132,7 +132,10 @@ test('RT-E2E-013 两实例合计五次临时失败后暂停同一端点', async 
   test.setTimeout(90_000);
   await withResponsesFixture(async ({ routerURL, primaryChannelID, adminToken, key, model, upstream }) => {
     const admin = await apiContext(routerURL, { Authorization: `Bearer ${adminToken}` });
-    const [a, b] = await Promise.all([routerURL, peer!].map(url => apiContext(url, { Authorization: `Bearer ${key}` })));
+    const [a, b] = await Promise.all([
+      apiContext(routerURL, { Authorization: `Bearer ${key}` }),
+      apiContext(peer!, { Authorization: `Bearer ${key}` }),
+    ]);
     const input = { model, input: 'Hello', stream: true, store: false };
     const endpoints = async () => (await successful<{items: Array<{enabled: boolean; disabled_by?: string; disabled_reason?: string}>}>(
       await admin.get(`/api/v1/admin/channel/${primaryChannelID}/endpoints`), 'Read endpoint state')).items;
@@ -160,7 +163,10 @@ test('RT-E2E-014 跨实例汇总渠道成功率并从半开恢复', async () => 
   test.setTimeout(90_000);
   await withResponsesFixture(async ({ routerURL, primaryChannelID, backupChannelID, groupID, adminToken, key, model, upstream }) => {
     const admin = await apiContext(routerURL, { Authorization: `Bearer ${adminToken}` });
-    const [a, b] = await Promise.all([routerURL, peer!].map(url => apiContext(url, { Authorization: `Bearer ${key}` })));
+    const [a, b] = await Promise.all([
+      apiContext(routerURL, { Authorization: `Bearer ${key}` }),
+      apiContext(peer!, { Authorization: `Bearer ${key}` }),
+    ]);
     const data = { model, input: 'Hello', stream: true, store: false };
     const status = async () => (await successful<{status: number}>(
       await admin.get(`/api/v1/admin/channel/${primaryChannelID}`), 'Read channel status')).status;

@@ -75,8 +75,8 @@ test(localizedTitle("【钱包导入 / UI】 import Solana 私钥以预期的 ba
     const [head, tail] = displayedAddress.split(/…|\.\.\./);
     expect(head).toMatch(/^[1-9A-HJ-NP-Za-km-z]+$/);
     expect(tail).toMatch(/^[1-9A-HJ-NP-Za-km-z]+$/);
-    expect(EXPECTED_SOLANA_ADDRESS.startsWith(head)).toBe(true);
-    expect(EXPECTED_SOLANA_ADDRESS.endsWith(tail)).toBe(true);
+    expect(EXPECTED_SOLANA_ADDRESS.startsWith(head!)).toBe(true);
+    expect(EXPECTED_SOLANA_ADDRESS.endsWith(tail!)).toBe(true);
 
     // Cross-check the *full* address through the SW message bus so the
     // truncation marker doesn't fool us. handleGetCurrentAccount wraps the

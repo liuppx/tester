@@ -153,7 +153,7 @@ test(
       let m: RegExpExecArray | null;
       while ((m = re.exec(text))) {
         count++;
-        const raw = m[1].replace(/[.,;)]+$/, '');
+        const raw = m[1]!.replace(/[.,;)]+$/, '');
         try {
           const u = new URL(raw);
           if (!u.host) bad.push(`${file} -> ${raw}`);

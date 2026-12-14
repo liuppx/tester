@@ -58,8 +58,8 @@ test(localizedTitle("【锚点与交叉引用 / DATA】 BK-DATA-021 标题重复
       const s = slug(h);
       counts[s] = (counts[s] || 0) + 1;
     }
-    for (const s of Object.keys(counts)) {
-      if (counts[s] > 1) ambiguous.push(`${relOf(file)} slug="${s}" x${counts[s]} (auto -1/-2 suffixes)`);
+    for (const [s, count] of Object.entries(counts)) {
+      if (count > 1) ambiguous.push(`${relOf(file)} slug="${s}" x${count} (auto -1/-2 suffixes)`);
     }
   }
   // detection ran; findings are reported (warning-level only, not a failure)

@@ -31,7 +31,7 @@ test(localizedTitle("【目录结构与 SUMMARY 解析 / DATA】 BK-DATA-004 SUM
   expect(nums.length).toBeGreaterThanOrEqual(18);
   // 00 前言, 01-16 正文, 99 附录 — strictly ascending, no gaps/misorder
   for (let i = 1; i < nums.length; i++) {
-    expect(nums[i]).toBeGreaterThan(nums[i - 1]);
+    expect(nums[i]).toBeGreaterThan(nums[i - 1]!);
   }
   expect(nums[0]).toBe(0);
   expect(nums[nums.length - 1]).toBe(99);

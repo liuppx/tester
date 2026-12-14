@@ -105,7 +105,7 @@ export async function stubCustody(
     const url = req.url();
     const method = req.method();
     const postData = req.postData();
-    const path = url.slice(CUSTODY_ENDPOINT.length).split('?')[0];
+    const path = new URL(url).pathname;
     requests.push({ method, url, path, postData });
 
     if (method === 'POST' && path === '/api/v1/public/identity/authorize/request') {
@@ -183,7 +183,7 @@ export async function stubCustody(
       );
     }
     if (method === 'GET' && recSecretMatch) {
-      const walletId = decodeURIComponent(recSecretMatch[1]);
+      const walletId = decodeURIComponent(recSecretMatch[1]!);
       const rec = opts.recoverySecrets?.[walletId];
       if (!rec)
         return route.fulfill({
@@ -202,7 +202,7 @@ export async function stubCustody(
       );
     }
     if (method === 'GET' && secretMatch) {
-      const walletId = decodeURIComponent(secretMatch[1]);
+      const walletId = decodeURIComponent(secretMatch[1]!);
       const rec = opts.authorizedSecrets?.[walletId];
       if (!rec)
         return route.fulfill({
@@ -252,7 +252,7 @@ export async function encryptSecret(
 ): Promise<string> {
   return page.evaluate(
     async ({ secret, password }) => {
-      const mod = await import('/js/common/crypto/encryption.js');
+      const mod = await import(new URL('/js/common/crypto/encryption.js', location.href).href);
       return mod.encryptObject(secret, password);
     },
     { secret, password },

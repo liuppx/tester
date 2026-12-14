@@ -67,8 +67,8 @@ test(localizedTitle("【钱包导入 / UI】 import Bitcoin 私钥登陆 #wallet
     // rendering detail). Full address cross-checked via the SW bus below.
     expect(displayedAddress).toMatch(/…|\.\.\./);
     const [head, tail] = displayedAddress.split(/…|\.\.\./);
-    expect(EXPECTED_BITCOIN_ADDRESS.startsWith(head)).toBe(true);
-    expect(EXPECTED_BITCOIN_ADDRESS.endsWith(tail)).toBe(true);
+    expect(EXPECTED_BITCOIN_ADDRESS.startsWith(head!)).toBe(true);
+    expect(EXPECTED_BITCOIN_ADDRESS.endsWith(tail!)).toBe(true);
 
     const response = await sendSw<{ success?: boolean; account?: { address: string; namespace: string; chainKey: string } }>(
       popup,

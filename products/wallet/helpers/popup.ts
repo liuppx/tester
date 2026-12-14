@@ -34,6 +34,7 @@ export const SELECTORS = {
   passwordPromptInput: '#passwordPromptInput',
   passwordPromptConfirm: '#passwordPromptConfirm',
   createWalletTypeTrigger: '#createWalletTypeTrigger',
+  createWalletTypeGroup: '#createWalletTypeGroup',
 
   walletPage: '#walletPage',
   accountAddress: '#accountAddress',
@@ -120,6 +121,7 @@ export const SELECTORS = {
   globalWaitingOverlay: '#globalWaitingOverlay',
 
   transferPage: '#transferPage',
+  transferTokenSymbol: '#transferTokenSymbol',
   transferBtn: '#transferBtn',
   recipientAddress: '#recipientAddress',
   amount: '#amount',

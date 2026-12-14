@@ -21,7 +21,7 @@ const DAPP_ORIGIN = 'https://dapp.e2e.invalid/';
 const SIWE_DOMAIN = 'dapp.e2e.invalid';
 const SIWE_URI = 'https://dapp.e2e.invalid';
 const RECAP_RESOURCE = 'https://notify.e2e.invalid';
-const RECAP_ACTIONS = ['notifications/receive', 'messages/send'];
+const RECAP_ACTIONS = ['notifications/receive', 'messages/send'] as const;
 
 test(localizedTitle("【消息签名与授权 / DAPP】 WL-DAPP-005 ReCap(EIP-5573)能力结构化展示", "WL-DAPP-005: a ReCap (EIP-5573) resource is decoded into a structured capability list"), async ({
   recorder,

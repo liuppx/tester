@@ -78,7 +78,7 @@ export function parseLinks(text: string): MdLink[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(stripped))) {
     if (m[1] === '!') continue; // image, not a link
-    out.push({ text: m[2], url: m[3].trim() });
+    out.push({ text: m[2]!, url: m[3]!.trim() });
   }
   return out;
 }
@@ -95,7 +95,7 @@ export function parseImages(text: string): MdImage[] {
   const out: MdImage[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(stripped))) {
-    out.push({ alt: m[1], src: m[2].trim() });
+    out.push({ alt: m[1]!, src: m[2]!.trim() });
   }
   return out;
 }
@@ -106,7 +106,7 @@ export function headings(text: string): string[] {
   const out: string[] = [];
   for (const line of stripped.split('\n')) {
     const m = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (m) out.push(m[2].replace(/#+\s*$/, '').trim());
+    if (m) out.push(m[2]!.replace(/#+\s*$/, '').trim());
   }
   return out;
 }

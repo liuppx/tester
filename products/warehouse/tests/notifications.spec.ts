@@ -90,7 +90,7 @@ test.describe(localizedTitle("【通知】通知（notifications）", "notificat
     expect(Array.isArray(body.items)).toBe(true);
     expect(body.items.length).toBeGreaterThanOrEqual(1);
 
-    const target = body.items[0];
+    const target = body.items[0]!;
     const type = prefType(target);
     const before = prefEnabled(target);
 

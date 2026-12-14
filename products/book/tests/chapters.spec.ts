@@ -77,7 +77,7 @@ test(
       .map((m) => Number(m[1]));
     // ascending in SUMMARY order, no swapped titles/files
     for (let i = 1; i < summaryNums.length; i++) {
-      expect(summaryNums[i]).toBeGreaterThan(summaryNums[i - 1]);
+      expect(summaryNums[i]).toBeGreaterThan(summaryNums[i - 1]!);
     }
     // numbered SUMMARY chapters == numbered disk chapters (same set)
     const diskNums = diskChapterFiles()
@@ -113,7 +113,7 @@ test(
     const overviewPrefix = dir.replace(/^yeying\//, '');
     const overviewProductDocs = new Set(
       parseLinks(overview)
-        .map((link) => link.url.split('#')[0])
+        .map((link) => link.url.split('#')[0]!)
         .filter((url) => url.startsWith(`${overviewPrefix}/`) && url.endsWith('产品说明.md'))
         .map((url) => url.slice(overviewPrefix.length + 1)),
     );

@@ -220,7 +220,7 @@ export async function onboardWalletIdentity(args: {
     const parts = String(token).split('.');
     if (parts.length >= 2) {
       try {
-        const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+        const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString());
         for (const t of payload?.vc?.type ?? []) credentialTypes.add(t);
       } catch {
         /* ignore malformed */

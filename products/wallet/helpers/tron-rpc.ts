@@ -163,7 +163,7 @@ export async function routeTronNode(
         // `raw_data` + `txID`. We mirror the wire shape from a real
         // TronGrid response so the adapter doesn't choke on a field it
         // happens to read.
-        body = {
+        const transaction = {
           visible: true,
           txID: '00'.repeat(32),
           raw_data: {
@@ -184,7 +184,8 @@ export async function routeTronNode(
         };
         // spec 用 captured.rawDataHex[lastIndex] 作 unsigned 参考；这里把
         // createtransaction 的 raw_data_hex 也 push 进去。
-        captured.rawDataHex.push(String(body.raw_data_hex));
+        body = transaction;
+        captured.rawDataHex.push(transaction.raw_data_hex);
       }
     } else if (path.endsWith('/wallet/triggerconstantcontract')) {
       // TRC20 read-only call (balanceOf): return the balance as a 32-byte

@@ -168,7 +168,7 @@ test(localizedTitle("【渠道与供应商管理 / API】 渠道列表支持分�
     }>;
     expect(compact.success).toBe(true);
     if (compact.data!.items.length > 0) {
-      const it = compact.data!.items[0];
+      const it = compact.data!.items[0]!;
       // compact keeps exactly id/protocol/status/name — no billing/quota fields
       expect(Object.keys(it).sort()).toEqual(['id', 'name', 'protocol', 'status']);
     }

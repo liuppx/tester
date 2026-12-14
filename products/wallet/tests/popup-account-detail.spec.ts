@@ -87,8 +87,8 @@ test(
       expect(clip ?? '').toMatch(/^0x[\da-fA-F]{40}$/);
       // The copied full address is consistent with the shortened display.
       const [prefix, suffix] = shown.toLowerCase().split(/…|\.\.\./);
-      expect(clip!.toLowerCase().startsWith(prefix)).toBe(true);
-      expect(clip!.toLowerCase().endsWith(suffix)).toBe(true);
+      expect(clip!.toLowerCase().startsWith(prefix!)).toBe(true);
+      expect(clip!.toLowerCase().endsWith(suffix!)).toBe(true);
       await recorder.step(popup, '复制成功,剪贴板为完整地址');
     } finally {
       await teardownWalletContext(ctx);
