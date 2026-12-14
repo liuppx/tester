@@ -36,6 +36,10 @@ interface UserLogRow {
   group_id?: string;
   fallback_count?: number;
   route_decision?: string;
+  billing_price_unit?: string;
+  billing_decision?: string;
+  prompt_tokens?: number;
+  completion_tokens?: number;
 }
 
 interface CreatedToken {
@@ -935,7 +939,21 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   expect.soft(successRows).toHaveLength(1);
   expect.soft(String(successRows[0]?.group_id ?? '').trim()).toBe(preferredGroup);
   expect.soft(successRows[0]?.fallback_count ?? 0).toBeGreaterThan(0);
+  // PRC-E2E-001 verifies canonical pricing survives candidate failures and settlement.
+  expect.soft(successRows[0]?.billing_price_unit).toBe('per_1m_tokens');
+  expect.soft(successRows[0]?.prompt_tokens).toBe(1);
+  expect.soft(successRows[0]?.completion_tokens).toBe(1);
+  const decision = JSON.parse(successRows[0]?.billing_decision ?? '{}') as {
+    price_unit?: string;
+    currency?: string;
+    amount?: number;
+    charge_amount?: number;
+  };
+  expect.soft(decision.price_unit).toBe('per_1m_tokens');
+  expect.soft(decision.currency).toBe('CNY');
+  expect.soft(decision.amount).toBeCloseTo(0.002, 10);
   const charge = Number(successRows[0]?.quota);
+  expect.soft(decision.charge_amount).toBe(charge);
   expect.soft(charge).toBeGreaterThan(0);
   const settledCounters = groupCounters(userID, [firstGroup, preferredGroup], 'consumed_quota');
   expect.soft(settledCounters.get(firstGroup) ?? 0).toBe(consumedA);

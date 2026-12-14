@@ -1616,7 +1616,7 @@ end note
 
 运行前，测试用户和管理员账号需使用独立测试身份。普通测试用户应没有已有权益和个人渠道。测试 Router 必须连接专用的一次性数据库，并且 Tester 配置的数据库引擎、主机、端口、库名和凭据必须指向同一实例。GR-E2E-003 需要数据库客户端执行精确的订阅状态更新，因为 Router 没有单条套餐分配撤销 API。用例执行完成后会通过 Router API 删除订阅关联的套餐、分组和渠道。
 
-A、B 组通过管理 API 把上游目录中的 `gpt-5.4` 发布为同一逻辑模型。stub 用每条渠道的测试密钥区分候选，B 组主候选使用 `ROUTER_GROUP_ROUTE_E2E_UPSTREAM_MODEL_B` 标记。A、B 组至少分别配置两个渠道候选，用于同组切换和失败后继续尝试。候选使用 `per_1k_tokens` 价格和套餐额度。创建的渠道 Base URL 指向 `http://127.0.0.1:<ROUTER_GROUP_ROUTE_E2E_STUB_PORT>`。
+A、B 组通过管理 API 把上游目录中的 `gpt-5.4` 发布为同一逻辑模型。stub 用每条渠道的测试密钥区分候选，B 组主候选使用 `ROUTER_GROUP_ROUTE_E2E_UPSTREAM_MODEL_B` 标记。A、B 组至少分别配置两个渠道候选，用于同组切换和失败后继续尝试。候选使用输入、输出各 `1000 CNY / 百万 Token` 的 `per_1m_tokens` 价格和套餐额度。GR-E2E-009 同时验证 PRC-E2E-001，stub 输入和输出各 1 Token，只产生一笔 `0.002 CNY` 结算，日志记录百万 Token 单位，并核对套餐实扣与预占释放。创建的渠道 Base URL 指向 `http://127.0.0.1:<ROUTER_GROUP_ROUTE_E2E_STUB_PORT>`。
 
 该用例需要 Tester 与 Router 共享测试机的 loopback 网络空间。stub 只绑定 `127.0.0.1`，不对外监听。若 Router 在隔离容器内运行，应通过受控的 loopback/host 网络配置让 Router 能访问该地址。
 
@@ -1809,3 +1809,16 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
   4. 检查 API 监听其回环端口，Worker 保持运行且没有业务监听端口。
   5. 经 API 提交由 Worker 处理的异步渠道任务，并从 API 读取任务结果。
 - 预期结果:迁移完成前 API 不会启动。并发及重复迁移均安全退出，迁移模式不连接 Redis。API 与 Worker 共用 PostgreSQL 和 Redis，API 只提供 HTTP，Worker 处理后台任务；关闭任一进程不要求另一进程重启。
+
+
+## 每百万 Token 定价
+
+| 用例 | 场景 | 业务断言 |
+| --- | --- | --- |
+| PRC-E2E-001 | GR-E2E-009 的失败候选切换与成功结算 | 采用每百万 Token 报价，输入和输出各 1 Token 的金额为 0.002 CNY，成功分组只扣一次，预占全部释放，账单保留单位及最终实扣 |
+| PRC-UI-001 | 用户浏览公开模型报价 | 300000、1200000 微美元分别显示为 0.3、1.2 USD / 百万 Token |
+| PRC-UI-002 | 发布者编辑报价 | 原始微美元回显为美元，输入 0.000001 与 1.234567 后分别提交 1 与 1234567 微美元 |
+
+PRC-E2E-001 位于 `products/router/tests/group-route-order.spec.ts`，采用该套件已有的一次性数据库和 stub 配置。PRC-UI-001、002 位于 `products/router/tests/token-pricing.spec.ts`，使用真实 Router 页面和拦截的确定性 API 数据，运行时使用 `ROUTER_WEB_URL` 指向待验收前端，单地址部署可使用 `ROUTER_BASE_URL`。
+
+数据库事务回滚、迁移重试及重复启动、旧单位写入转换、混合单位缓存与阶梯价格、微小金额、免费倍率、预扣退款差额、图片 Token 与采购报价换算，由 Router 的 Go 回归测试覆盖。浏览器用例和受控结算用例分别验证页面契约与请求链路。
