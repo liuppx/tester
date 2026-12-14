@@ -187,6 +187,7 @@ export async function withResponsesFixture(
     backupChannelID: string;
     groupID: string;
     adminToken: string;
+    channelRuntimeCounts: (channelID: string) => Record<string, number>;
     upstream: Awaited<ReturnType<typeof startUpstream>>;
   }) => Promise<void>,
 ) {
@@ -333,7 +334,65 @@ export async function withResponsesFixture(
       }), 'Change group channel priority');
     };
     await run({ routerURL, key: token.key, model, upstream, preferBackup,
-      primaryChannelID: fixtureRows.channelIDs[0]!, backupChannelID: fixtureRows.channelIDs[1]!, groupID: group.id, adminToken: adminWallet.token });
+      primaryChannelID: fixtureRows.channelIDs[0]!, backupChannelID: fixtureRows.channelIDs[1]!, groupID: group.id, adminToken: adminWallet.token,
+      channelRuntimeCounts: (channelID) => {
+        if (!fixtureRows.channelIDs.includes(channelID))
+          throw new Error('Unknown disposable channel');
+        if (env['ROUTER_RESPONSES_E2E_DB_ENGINE'] !== 'postgres')
+          throw new Error('Runtime inspection requires PostgreSQL');
+        const tables = [
+          'channel_models',
+          'channel_model_price_components',
+          'channel_model_endpoints',
+          'channel_model_endpoint_policies',
+          'channel_model_availability',
+          'group_channels',
+          'group_model_channels',
+        ];
+        const queries = tables
+          .map(
+            (table) =>
+              `SELECT '${table}', count(*) FROM ${table} WHERE channel_id = '${channelID}'`,
+          )
+          .join(' UNION ALL ');
+        if (!/^[a-zA-Z0-9-]+$/.test(channelID))
+          throw new Error('Invalid disposable channel identity');
+        const output = execFileSync(
+          'psql',
+          [
+            '-X',
+            '-At',
+            '-v',
+            'ON_ERROR_STOP=1',
+            '-h',
+            env['ROUTER_RESPONSES_E2E_DB_HOST']!,
+            '-p',
+            env['ROUTER_RESPONSES_E2E_DB_PORT']!,
+            '-U',
+            env['ROUTER_RESPONSES_E2E_DB_USER']!,
+            '-d',
+            env['ROUTER_RESPONSES_E2E_DB_NAME']!,
+            '-c',
+            `BEGIN READ ONLY; ${queries}; COMMIT;`,
+          ],
+          {
+            env: disposablePostgresEnv(env),
+            encoding: 'utf8',
+            stdio: 'pipe',
+          },
+        );
+        return Object.fromEntries(
+          output
+            .trim()
+            .split('\n')
+            .filter((line) => line.includes('|'))
+            .map((line) => {
+              const [table, count] = line.split('|');
+              return [table!, Number(count)];
+            }),
+        );
+      },
+    });
   } finally {
     try {
       if (tokenID) {
@@ -372,6 +431,14 @@ export async function withResponsesFixture(
   }
 }
 
+function disposablePostgresEnv(env: NodeJS.ProcessEnv) {
+  return {
+    ...env,
+    PGPASSWORD: env['ROUTER_RESPONSES_E2E_DB_PASSWORD'],
+    PGGSSENCMODE: env['PGGSSENCMODE'] ?? 'disable',
+  };
+}
+
 function cleanupResponsesSubscription(
   userID: string,
   packageID: string,
@@ -400,7 +467,7 @@ function cleanupResponsesSubscription(
       'psql',
       ['-X', '-q', '-h', host, '-p', port, '-U', username, '-d', database, '-c', queries],
       {
-        env: { ...process.env, PGPASSWORD: password },
+        env: disposablePostgresEnv(env),
         stdio: 'pipe',
       },
     );

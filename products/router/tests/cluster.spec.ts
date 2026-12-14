@@ -196,3 +196,67 @@ test('RT-E2E-014 跨实例汇总渠道成功率并从半开恢复', async () => 
     }
   });
 });
+
+test('RT-E2E-015 删除渠道后跨实例取消探测并清理运行配置', async () => {
+  test.setTimeout(90_000);
+  await withResponsesFixture(
+    async ({
+      routerURL,
+      primaryChannelID,
+      backupChannelID,
+      adminToken,
+      upstream,
+      channelRuntimeCounts,
+    }) => {
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      const a = await apiContext(routerURL, headers);
+      const b = await apiContext(peer!, headers);
+      const channelPath = `/api/v1/admin/channel/${primaryChannelID}`;
+      const submit = async () =>
+        successful<{ tasks: Array<{ id: string }> }>(
+          await a.post(`${channelPath}/tests`, {
+            data: {
+              target_configs: [{ model: 'gpt-5.4', endpoint: responsesPath, is_stream: true }],
+            },
+          }),
+          'Submit lifecycle probe',
+        );
+      const read = async (id: string) =>
+        successful<{ status: string; result?: string }>(
+          await a.get(`/api/v1/admin/tasks/${id}`),
+          'Read lifecycle task',
+        );
+      try {
+        const completed = (await submit()).tasks[0]!.id;
+        await expect
+          .poll(async () => (await read(completed)).status, { timeout: 20_000 })
+          .toBe('succeeded');
+        const history = await read(completed);
+        const before = channelRuntimeCounts(primaryChannelID);
+        expect(before['channel_model_endpoints']).toBeGreaterThan(0);
+        expect(before['group_channels']).toBeGreaterThan(0);
+        const backup = channelRuntimeCounts(backupChannelID);
+        upstream.calls.length = 0;
+        upstream.setPrimaryBehavior('hold');
+        const running = (await submit()).tasks[0]!.id;
+        await expect.poll(() => upstream.calls.length).toBe(1);
+        expect((await read(running)).status).toBe('running');
+        await successful(await b.delete(channelPath), 'Delete channel from peer');
+        await expect
+          .poll(async () => (await read(running)).status, { timeout: 20_000 })
+          .toBe('canceled');
+        expect(await read(completed)).toMatchObject({
+          status: 'succeeded',
+          result: history.result,
+        });
+        expect(Object.values(channelRuntimeCounts(primaryChannelID))).toEqual(Array(7).fill(0));
+        expect(channelRuntimeCounts(backupChannelID)).toEqual(backup);
+        await successful(await b.delete(channelPath), 'Repeat channel deletion');
+        expect(upstream.calls).toHaveLength(1);
+      } finally {
+        upstream.setPrimaryBehavior('normal');
+        await Promise.all([a.dispose(), b.dispose()]);
+      }
+    },
+  );
+});

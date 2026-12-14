@@ -1,4 +1,7 @@
 import type { Page } from '@playwright/test';
+import { apiContext } from '../../../shared/api';
+import { withResponsesFixture } from '../helpers/responses-fixture';
+import { successful } from '../helpers/test-channel';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, routerWebURLFor } from '../fixtures';
 
@@ -97,3 +100,35 @@ test(
     expect(payload).not.toHaveProperty('output_price_usd');
   },
 );
+
+test('PRC-API-001 拒绝千 Token 主价与分项且保留原渠道模型', async () => {
+  test.skip(process.env.ROUTER_RESPONSES_E2E_ENABLED !== 'true', 'Requires a disposable Router');
+  await withResponsesFixture(async ({ routerURL, primaryChannelID, adminToken }) => {
+    const api = await apiContext(routerURL, { Authorization: `Bearer ${adminToken}` });
+    const path = `/api/v1/admin/channel/${primaryChannelID}/models`;
+    const read = async () =>
+      successful<{ items: Array<Record<string, unknown>> }>(await api.get(path), 'Read models');
+    try {
+      const before = await read();
+      expect(before.items.length).toBeGreaterThan(0);
+      for (const override of [
+        { price_unit: 'per_1k_tokens' },
+        {
+          price_unit: 'per_1m_tokens',
+          price_components: [{ component: 'text_cache_read', price_unit: 'per_1k_tokens' }],
+        },
+      ]) {
+        const response = await api.put(path, {
+          data: { channel_models: [{ ...before.items[0], input_price: 13, ...override }] },
+        });
+        expect(await response.json()).toMatchObject({
+          success: false,
+          message: expect.stringContaining('per_1m_tokens'),
+        });
+        expect((await read()).items).toEqual(before.items);
+      }
+    } finally {
+      await api.dispose();
+    }
+  });
+});
