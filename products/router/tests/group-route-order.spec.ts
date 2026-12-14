@@ -69,6 +69,7 @@ interface TestGroupFixture {
   groupID: string;
   packageID: string;
   channelsByName: Record<string, string>;
+  channelIDsByMarker: Record<string, string>;
 }
 
 interface StubOptions {
@@ -96,6 +97,7 @@ interface UpstreamStub {
   actionsByModel: Record<string, StubAction[]>;
   reset: () => void;
   beginRouting: () => void;
+  beginValidation: () => void;
 }
 
 async function startUpstreamStub(options: StubOptions): Promise<UpstreamStub> {
@@ -231,6 +233,9 @@ async function startUpstreamStub(options: StubOptions): Promise<UpstreamStub> {
     server,
     received,
     actionsByModel: options.actionsByModel,
+    beginValidation: () => {
+      validatingChannels = true;
+    },
     beginRouting: () => {
       validatingChannels = false;
       received.length = 0;
@@ -414,6 +419,7 @@ async function createTestGroup(
 ): Promise<TestGroupFixture> {
   const channelIDs: string[] = [];
   const channelsByName: Record<string, string> = {};
+  const channelIDsByMarker: Record<string, string> = {};
   const bindings: Array<Record<string, unknown>> = [];
   for (const channelSpec of channelSpecs) {
     const channelResponse = await admin.post(`${ADMIN_CHANNELS}/`, {
@@ -440,6 +446,7 @@ async function createTestGroup(
     );
     channelIDs.push(channelID);
     channelsByName[channelSpec.name] = channelID;
+    channelIDsByMarker[channelSpec.upstreamModel] = channelID;
     bindings.push({
       model: logicalModel,
       channel_id: channelID,
@@ -490,7 +497,7 @@ async function createTestGroup(
     const assignment = (await assignmentResponse.json()) as Envelope<unknown>;
     expect(assignment.success, assignment.message).toBe(true);
   }
-  return { groupID, packageID, channelsByName };
+  return { groupID, packageID, channelsByName, channelIDsByMarker };
 }
 
 async function removeTestGroups(
@@ -741,6 +748,55 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
     ...entitledGroupIDs.filter((id) => id !== firstGroup && id !== preferredGroup),
   ];
 
+  async function resetScenario(): Promise<void> {
+    const markers = new Set(stub.received.map((request) => request.model));
+    const channelIDsByMarker = {
+      ...firstGroupFixture.channelIDsByMarker,
+      ...preferredGroupFixture.channelIDsByMarker,
+    };
+    if (markers.size === 0) {
+      stub.reset();
+      return;
+    }
+    const token = await createTokenWithGroupOrder(admin, adminGroupOrder, logicalModel, {
+      tokenName: `gr-health-reset-${Date.now()}`,
+    });
+    stub.beginValidation();
+    try {
+      for (const marker of markers) {
+        const channelID = channelIDsByMarker[marker];
+        expect(channelID, `Known fixture channel for ${marker}`).toBeTruthy();
+        const enabled = (await (
+          await admin.put(`${ADMIN_CHANNELS}/${channelID}/endpoints`, {
+            data: { model: 'gpt-5.4', endpoint: '/v1/chat/completions', enabled: true },
+          })
+        ).json()) as Envelope<unknown>;
+        expect(enabled.success, enabled.message).toBe(true);
+        // A successful relay clears the shared Redis failure window as well
+        // as exercising the restored endpoint through normal routing.
+        const relay = await apiContext(baseURL, {
+          Authorization: `Bearer ${token.key}-${channelID}`,
+        });
+        try {
+          const response = await relay.post(CHAT_COMPLETIONS, {
+            data: { model: logicalModel, messages: [{ role: 'user', content: 'Reset fixture health.' }] },
+          });
+          expect(response.status()).toBe(200);
+          expect(await response.json()).toMatchObject({
+            choices: [{ message: { content: 'verification ok' } }],
+          });
+        } finally {
+          await relay.dispose();
+        }
+      }
+    } finally {
+      stub.beginRouting();
+      await admin.delete(`${USER_TOKEN}/${token.id}/`);
+    }
+  }
+
+  await resetScenario();
+
   // Legacy Tokens can have no persisted order rows. Removing the order row in
   // the disposable DB must use the documented deterministic entitlement order.
   const legacyOrder = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
@@ -750,7 +806,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   expect.soft(legacyOrder.status).toBe(200);
   expect.soft(legacyOrder.marker).toBe('served-by:group-a-primary');
   expect.soft(stub.received.map((request) => request.model)).toEqual(['group-a-primary']);
-  stub.reset();
+  await resetScenario();
 
   // GR-E2E-005. An upstream HTTP 429 within one group should move to the next
   // channel in that group regardless of RetryTimes.
@@ -774,7 +830,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   expect
     .soft(stub.received.map((item) => item.model))
     .toEqual(['group-a-primary', 'group-a-secondary']);
-  stub.reset();
+  await resetScenario();
 
   // GR-E2E-006. Exhaust the first group's HTTP-failing candidates, then serve
   // the request from the next entitled group. RetryTimes remains zero.
@@ -849,7 +905,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   const crossGroupSuccesses = crossGroupLogs.filter((row) => Number(row.type) === 2);
   expect.soft(crossGroupSuccesses).toHaveLength(1);
   expect.soft(String(crossGroupSuccesses[0]?.group_id ?? '').trim()).toBe(preferredGroup);
-  stub.reset();
+  await resetScenario();
 
   // GR-E2E-007. RetryTimes=0 stops after an explicit transport failure.
   // RetryTimes=1 permits one attempt at the next eligible channel.
@@ -863,7 +919,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   });
   expect.soft(noTransportRetry.status).toBeGreaterThanOrEqual(500);
   expect.soft(stub.received.map((item) => item.model)).toEqual(['group-a-primary']);
-  stub.reset();
+  await resetScenario();
   await setRetryTimes(admin, 1);
   const oneTransportRetry = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
     tokenName: `gr007-one-${Date.now()}`,
@@ -873,7 +929,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   expect
     .soft(stub.received.map((item) => item.model))
     .toEqual(['group-a-primary', 'group-a-secondary']);
-  stub.reset();
+  await resetScenario();
 
   // GR-E2E-008. User/token scope, local quota, client input errors, content
   // policy responses and client cancellation must not escape to another group.
@@ -890,7 +946,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   });
   expect.soft(noTokenQuota.status).toBeGreaterThanOrEqual(400);
   expect.soft(stub.received).toHaveLength(0);
-  stub.reset();
+  await resetScenario();
 
   const malformedRequest = await requestWithGroupOrder(userContext, orderBFirst, logicalModel, {
     rawBody: '{ this is not valid json',
@@ -909,7 +965,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   const contentRejection = await requestWithGroupOrder(userContext, orderBFirst, logicalModel);
   expect.soft(contentRejection.status).toBe(400);
   expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
-  stub.reset();
+  await resetScenario();
   stub.actionsByModel[upstreamModel] = [{ kind: 'success', marker: 'served-by:group-b' }];
 
   // GR-E2E-009. Several failed candidates followed by success produce a
@@ -962,7 +1018,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   for (const groupID of [firstGroup, preferredGroup]) {
     expect.soft(reservedCounters.get(groupID) ?? 0).toBe(0);
   }
-  stub.reset();
+  await resetScenario();
 
   // Start the cancellable stream after measuring the isolated request's quota delta.
   const streamToken = await createTokenWithGroupOrder(userContext, orderBFirst, logicalModel, {
@@ -977,7 +1033,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   expect.soft(clientAbort.receivedChunk).toBe(true);
   expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
   await userContext.delete(`${USER_TOKEN}/${streamToken.id}/`).catch(() => {});
-  stub.reset();
+  await resetScenario();
   stub.actionsByModel[upstreamModel] = [{ kind: 'success', marker: 'served-by:group-b' }];
 
   // GR-E2E-010. A caller-selected channel is fixed even when its upstream
@@ -996,7 +1052,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   });
   expect.soft(pinned.status).toBe(503);
   expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
-  stub.reset();
+  await resetScenario();
 
   // GR-E2E-011. If every entitled candidate reports a channel failure, the
   // relay returns a controlled error and records no successful settlement.
@@ -1084,7 +1140,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
     (rows) => rows.length > 0,
   );
   expect.soft(exhaustedLogs.filter((row) => Number(row.type) === 2)).toHaveLength(0);
-  stub.reset();
+  await resetScenario();
 
   // GR-E2E-012. Non-streaming and streaming requests may fail over before any
   // response bytes. Once the client has received a chunk, cancellation stops
@@ -1135,7 +1191,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
       'group-b-secondary',
       'group-b-stream',
     ]);
-  stub.reset();
+  await resetScenario();
 
   // GR-E2E-013. Default and explicit-on enable HTTP error failover. Explicit
   // off returns the first failure without touching the next group.
@@ -1155,7 +1211,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   });
   expect.soft(autoOn.status).toBe(200);
   expect.soft(stub.received.map((item) => item.model).length).toBeGreaterThan(1);
-  stub.reset();
+  await resetScenario();
   const autoOff = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
     automaticFailover: false,
   });
@@ -1163,7 +1219,7 @@ async function runRemainingGroupRouteScenarios(context: GroupRouteScenarioContex
   expect.soft(autoOff.status).toBe(429);
   expect.soft(stub.received.map((item) => item.model)).toEqual(['group-a-primary']);
 
-  stub.reset();
+  await resetScenario();
 
   // GR-E2E-003 runs last because it revokes one package entitlement from the
   // dedicated user and administrator fixtures in the disposable test DB.

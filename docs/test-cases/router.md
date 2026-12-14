@@ -1584,7 +1584,7 @@ end note
 
 ### 自动化实现和执行条件
 
-`products/router/tests/group-route-order.spec.ts` 包含一个持久化验收和一个串行分组中继验收。GR-E2E-014 通过管理 API 建立一次性分组和套餐权益，创建 Token 后直接读取数据库，确认 `order_index` 与指定顺序一致。GR-E2E-001 至 013 使用受控 stub 验证顺序选组、同组/跨组故障转移、传输错误边界、账务归属、显式渠道、流式取消和 Token 自动切换设置。失败场景使用 soft assertion 汇总；测试失败时仍清理 Token、套餐、分组、渠道和 stub。
+`products/router/tests/group-route-order.spec.ts` 包含一个持久化验收和一个串行分组中继验收。GR-E2E-014 通过管理 API 建立一次性分组和套餐权益，创建 Token 后直接读取数据库，确认 `order_index` 与指定顺序一致。GR-E2E-001 至 013 使用受控 stub 验证顺序选组、同组/跨组故障转移、传输错误边界、账务归属、显式渠道、流式取消和 Token 自动切换设置。每个中继场景开始前，通过管理 API 启用上一场景访问过的夹具端点，并对这些渠道发起一次固定渠道的成功请求，清除 Router 的连续失败计数。准备请求使用独立 Token，完成后清空 stub 调用记录及动作游标。场景内保留真实的健康状态变更，场景间独立验证候选顺序，避免触发累计失败暂停后影响后续断言。失败场景使用 soft assertion 汇总；测试失败时仍清理 Token、套餐、分组、渠道和 stub。
 
 ### 渠道运行时间带与自动探测
 
