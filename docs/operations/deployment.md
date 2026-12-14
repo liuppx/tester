@@ -212,6 +212,14 @@ cd <deployer-checkout>/operator/upgrade
 ./upgrade.sh
 ```
 
+GPU 测试机由宿主机的 `/etc/cron.d/yeying-tester-upgrade` 每 5 分钟检查一次制品。任务先尝试获取 `/run/lock/yeying-tester-full.lock`。测试占用锁时跳过本轮，空闲时调用 Deployer 的 `operator/upgrade/upgrade.sh`。每日全量回归由 Tester 控制服务单独调度。排查自动升级时，依次核对任务定义、实际触发时间和版本比较结果。
+
+```bash
+cat /etc/cron.d/yeying-tester-upgrade
+journalctl -u cron --since today --grep='operator/upgrade'
+tail -n 50 /opt/logs/upgrade.log
+```
+
 升级器健康检查失败时保持旧稳定链接；人工回滚后再次执行 readiness、all 和 smoke 检查，并确认控制台登录、报告读取和运行锁均恢复。
 
 开发机执行数据库集成测试前，在虚拟环境中运行 `python3 -m pip install -r scripts/postgres-requirements.txt`，将 `TESTER_TEST_POSTGRES_DSN` 指向可创建 schema 的专用测试库。测试在独立 schema 中运行并清理数据。
