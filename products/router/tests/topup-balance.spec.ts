@@ -26,7 +26,7 @@ function skipIfNoKey() {
 }
 
 // RT-API-038 (P2)
-test(localizedTitle("【令牌、充值与余额 / API】 GET /user/topup/balance/summary 返回三向余额汇总", "GET /user/topup/balance/summary returns the three-way balance summary"), async () => {
+test(localizedTitle("【令牌、充值与余额 / API】 GET /user/topup/balance/summary 返回余额来源及分组汇总", "GET /user/topup/balance/summary returns the balance breakdown and group totals"), async () => {
   skipIfNoService();
   skipIfNoKey();
   const baseURL = baseURLFor('router')!;
@@ -42,6 +42,9 @@ test(localizedTitle("【令牌、充值与余额 / API】 GET /user/topup/balanc
         redeem_balance_amount?: number;
         gift_balance_amount?: number;
         total_balance_amount?: number;
+        shared_refund_amount?: number;
+        other_balance_amount?: number;
+        groups?: Array<{ remaining_amount: number }>;
       };
     };
     expect(body.success).toBe(true);
@@ -49,13 +52,18 @@ test(localizedTitle("【令牌、充值与余额 / API】 GET /user/topup/balanc
     expect(typeof body.data?.redeem_balance_amount).toBe('number');
     expect(typeof body.data?.gift_balance_amount).toBe('number');
     expect(typeof body.data?.total_balance_amount).toBe('number');
+    expect(typeof body.data?.shared_refund_amount).toBe('number');
+    expect(typeof body.data?.other_balance_amount).toBe('number');
+    expect(Array.isArray(body.data?.groups)).toBe(true);
+    const owned = body.data!.groups!.reduce((sum, group) => sum + group.remaining_amount, 0);
+    expect(owned + body.data!.shared_refund_amount!).toBe(body.data!.total_balance_amount);
   } finally {
     await ctx.dispose();
   }
 });
 
 // RT-API-039 (P2)
-test(localizedTitle("【令牌、充值与余额 / API】 GET 余额手数和交易返回格式正确的分页列表", "GET balance lots and transactions return well-formed paginated lists"), async () => {
+test(localizedTitle("【令牌、充值与余额 / API】 GET 余额批次和流水返回分页列表", "GET balance lots and transactions return well-formed paginated lists"), async () => {
   skipIfNoService();
   skipIfNoKey();
   const baseURL = baseURLFor('router')!;

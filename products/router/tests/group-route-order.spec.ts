@@ -1655,3 +1655,68 @@ routeTest(
     expect.soft(stub.received.map((item) => item.model)).toEqual([upstreamModel]);
   },
 );
+
+routeTest(
+  localizedTitle(
+    'RT-BAL-002 余额跨组回退只扣实际命中组',
+    'RT-BAL-002 balance failover only debits the serving group',
+  ),
+  async ({ route }) => {
+    const { admin, baseURL, firstGroup, preferredGroup, logicalModel, stub } = route;
+    const wallet = await loginWithWallet(baseURL, Wallet.createRandom().privateKey);
+    const user = await apiContext(baseURL, { Authorization: `Bearer ${wallet.token}` });
+    const balance = async () => {
+      const response = await user.get('/api/v1/public/user/topup/balance/summary');
+      const { success, message, data } = await response.json();
+      expect(success, message).toBe(true);
+      return data as {
+        total_balance_amount: number;
+        groups: Array<{ group_id: string; available_amount: number }>;
+      };
+    };
+    try {
+      const credit = 10_000_000;
+      for (const group of [firstGroup, preferredGroup]) {
+        const plan = await (await admin.post('/api/v1/admin/topup/plan', {
+          data: {
+            name: `rt-bal-${Date.now()}`, group_id: group, amount: 1, amount_currency: 'CNY',
+            quota_amount: credit, quota_currency: 'YYC', enabled: true, public_visible: true,
+          },
+        })).json();
+        expect(plan.success, plan.message).toBe(true);
+        try {
+          const grant = await (await admin.post(`/api/v1/admin/user/${wallet.userId}/topup/grant`, {
+            data: { plan_id: plan.data.id },
+          })).json();
+          expect(grant.success, grant.message).toBe(true);
+        } finally {
+          const removed = await (await admin.delete(`/api/v1/admin/topup/plan/${plan.data.id}`)).json();
+          expect(removed.success, removed.message).toBe(true);
+        }
+      }
+      expect((await balance()).total_balance_amount).toBe(2 * credit);
+      for (const marker of groupAChannels) {
+        stub.actionsByModel[marker] = [
+          { kind: 'http_error', status: 503, code: 'upstream_unavailable', message: 'Unavailable' },
+        ];
+      }
+      const outcome = await requestWithGroupOrder(user, [firstGroup, preferredGroup], logicalModel);
+      expect(outcome.status).toBe(200);
+      const logs = await waitForUserLogs(user, outcome.tokenName, (rows) =>
+        rows.some((row) => Number(row.type) === 2),
+      );
+      const successes = logs.filter((row) => Number(row.type) === 2);
+      expect(successes).toHaveLength(1);
+      expect(successes[0]?.group_id?.trim()).toBe(preferredGroup);
+      expect(successes[0]?.fallback_count).toBeGreaterThan(0);
+      const debit = Number(successes[0]?.quota);
+      expect(debit).toBeGreaterThan(0);
+      const after = await balance();
+      expect(after.total_balance_amount).toBe(2 * credit - debit);
+      expect(after.groups.find((g) => g.group_id === firstGroup)?.available_amount).toBe(credit);
+      expect(after.groups.find((g) => g.group_id === preferredGroup)?.available_amount).toBe(credit - debit);
+    } finally {
+      await user.dispose();
+    }
+  },
+);

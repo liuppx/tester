@@ -35,6 +35,8 @@ test(localizedTitle("【令牌、充值与余额 / UI】 充值区分付款、�
         data: [
           {
             id: 'e2e-plan',
+            group_id: 'e2e-group',
+            group_name: 'E2E Group A',
             name: 'E2E 充值套餐',
             amount: 10,
             amount_currency: 'CNY',
@@ -46,6 +48,7 @@ test(localizedTitle("【令牌、充值与余额 / UI】 充值区分付款、�
           },
           {
             id: 'e2e-unavailable',
+            group_id: 'e2e-group',
             name: 'E2E 缺少折算汇率',
             amount: 20,
             amount_currency: 'CNY',
@@ -81,7 +84,7 @@ test(localizedTitle("【令牌、充值与余额 / UI】 充值区分付款、�
     });
   });
 
-  const order = { id: 'e2e-order', business_type: 'balance_topup', quota: 4750001 };
+  const order = { id: 'e2e-order', business_type: 'balance_topup', yyc_version: 1, quota: 2375001, display_credit_amount: 4750002 };
   await page.route('**/api/v1/public/user/topup/orders/e2e-order', route =>
     route.fulfill({ json: { success: true, data: { ...order, status: 'paid' } } }),
   );
@@ -97,6 +100,7 @@ test(localizedTitle("【令牌、充值与余额 / UI】 充值区分付款、�
   const cards = page.locator('.router-balance-topup-card');
   const card = cards.filter({ hasText: 'E2E 充值套餐' });
   await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card.locator('.router-balance-group')).toHaveText('E2E Group A');
   await expect(card.locator('.router-balance-topup-payline')).toContainText('CNY 10.00');
   await expect(card.locator('.router-balance-topup-quota')).toHaveText('5,000,000 YYC');
   const unavailable = cards.filter({ hasText: 'E2E 缺少折算汇率' });
@@ -128,6 +132,6 @@ test(localizedTitle("【令牌、充值与余额 / UI】 充值区分付款、�
   await expect(result.getByText(/支付成功|Payment successful/)).toBeVisible();
   await expect(result).not.toContainText(/已到账|Credits added/);
   await result.getByRole('button', { name: /重新同步|Re-sync/ }).click();
-  await expect(result.getByText(/已到账|Credits added/)).toContainText('4,750,001 YYC');
+  await expect(result.getByText(/已到账|Credits added/)).toContainText('4,750,002 YYC');
   await recorder.step(page, '核对实际到账的 YYC 取自已完成订单');
 });
