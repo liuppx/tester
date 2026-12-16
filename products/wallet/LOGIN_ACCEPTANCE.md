@@ -57,6 +57,8 @@ DApp 调用 `eth_requestAccounts`。只需要账户时，不得要求 SIWE 签�
 
 ## 5. 钱包身份登录授权
 
+首次邮箱验证与后续 dApp 身份登录是不同流程。Wallet 设置中的邮箱验证码验证由钱包 E2E 用例 `WL-ID-001` 覆盖，必须允许用户在切换到邮箱页面导致扩展弹窗关闭后，重新打开 Wallet 并继续同一个待验证事务。
+
 ### 请求
 
 应用通过 web3-bs 或自有后端创建一次性 identity login session，再通过 `wallet_requestPermissions` 请求固定的 `wallet_identity.scopes`。本流程不要求先执行 SIWE。
