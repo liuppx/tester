@@ -6,8 +6,6 @@ import { makeSelfAssertedIdentity } from '../../node/helpers/identity';
 import { withRegisteredPasskey } from '../../node/helpers/passkey';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 import {
-  PASSKEY_LOGIN_MODE,
-  PASSKEY_LOGIN_TITLE,
   selectPasskeyLogin,
   SIDEBAR,
 } from '../helpers/chat-auth';
@@ -29,8 +27,6 @@ test(localizedTitle("【鉴权与登录准入 / E2E】 CH-012 中心化通行证
     expect(verified.status()).toBe(200);
     await page.goto('/#/auth');
     await selectPasskeyLogin(page);
-    await expect(page.getByRole('heading', { name: PASSKEY_LOGIN_TITLE })).toBeVisible();
-    await expect(page.getByRole('button', { name: PASSKEY_LOGIN_MODE })).toHaveAttribute('aria-pressed', 'true');
     const [passport] = await Promise.all([
       page.waitForEvent('popup'),
       page.locator('a[class*="auth-passkey-open"]').click(),

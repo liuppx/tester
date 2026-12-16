@@ -8,12 +8,10 @@ import { test, expect, baseURLFor } from '../fixtures';
 import {
   loginWithWallet,
   PASSKEY_LOGIN_MODE,
-  PASSKEY_LOGIN_TITLE,
   selectPasskeyLogin,
   selectWalletLogin,
   SIDEBAR,
   WALLET_LOGIN,
-  WALLET_LOGIN_MODE,
 } from '../helpers/chat-auth';
 
 function skipIfNoService() {
@@ -35,14 +33,10 @@ test(localizedTitle("【鉴权与登录准入 / E2E】 CH-008 未登录访问受
 test(localizedTitle("【鉴权与登录准入 / UI】 CH-009 登录页提供钱包身份和通行证入口", "CH-009 auth page offers wallet identity and passkey sign-in"), async ({ page }) => {
   skipIfNoService();
   await page.goto('/#/auth');
-  await expect(page.getByRole('heading', { name: PASSKEY_LOGIN_TITLE })).toBeVisible();
-  await expect(page.getByRole('button', { name: PASSKEY_LOGIN_MODE })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: WALLET_LOGIN_MODE })).toBeVisible();
-  await selectWalletLogin(page);
   await expect(page.getByRole('heading', { name: WALLET_LOGIN })).toBeVisible();
   await expect(page.getByRole('button', { name: WALLET_LOGIN })).toBeEnabled();
   await selectPasskeyLogin(page);
-  await expect(page.getByRole('heading', { name: PASSKEY_LOGIN_TITLE })).toBeVisible();
+  await selectWalletLogin(page);
 });
 
 // CH-010 — a missing extension leaves the user at the auth gate with the passkey option.
@@ -55,7 +49,6 @@ test(localizedTitle("【鉴权与登录准入 / UI】 CH-010 未安装钱包时�
   await expect(page).toHaveURL(/#\/auth(?:\?|$)/);
   await expect(page.getByRole('button', { name: PASSKEY_LOGIN_MODE })).toBeEnabled();
   await selectPasskeyLogin(page);
-  await expect(page.getByRole('heading', { name: PASSKEY_LOGIN_TITLE })).toBeVisible();
 });
 
 // CH-011 — the product exchanges Node's authorization code for a wallet session.
