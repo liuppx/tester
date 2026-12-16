@@ -29,6 +29,23 @@
   // The filename selects the test-title language. This is a full report switch,
   // not a DOM-only translation of test names or failure evidence.
   const language = location.pathname.endsWith('/full.en.html') ? 'en' : 'zh';
+  // A missing image may still be awaiting review in the private run.
+  function showImageNotice(image) {
+    if (!(image instanceof HTMLImageElement) || !image.src.includes('/data/') || image.hidden) return;
+    image.hidden = true;
+    const notice = document.createElement('p');
+    notice.textContent = language === 'zh'
+      ? '截图受限或暂不可用。请由管理员在登录后的批次报告中查看。'
+      : 'Screenshot restricted or unavailable. An administrator can check the signed-in run report.';
+    image.after(notice);
+    for (const link of root.querySelectorAll('a[href]')) {
+      if (link.href === image.src) link.removeAttribute('href');
+    }
+  }
+  root.addEventListener('error', event => showImageNotice(event.target), true);
+  for (const image of root.querySelectorAll('img')) {
+    if (image.complete && !image.naturalWidth) showImageNotice(image);
+  }
   let scheduled = false;
 
   function translated(value) {

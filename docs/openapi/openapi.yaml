@@ -370,6 +370,7 @@ paths:
       description: |
         路径参数表示完整相对路径，可跨多个路径段。浏览器应优先使用列表返回的 /report/ 链接，
         由 Nginx 转发到本接口。响应类型由文件扩展名决定。
+        未审核的批次截图仅管理员可读取。审核后成员可查看共享副本。
       security:
         - WalletSession: []
       parameters:
@@ -382,6 +383,11 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/ReportFile'
+        '302':
+          description: 最新详情页定位到对应批次，附件相对路径随批次保持稳定。
+          headers:
+            Location:
+              schema: {type: string}
         '401':
           $ref: '#/components/responses/WalletRequired'
         '404':
@@ -441,7 +447,7 @@ paths:
       x-category: public
       operationId: getSharedReportFile
       summary: 读取分享范围内的报告文件
-      description: 只允许读取签发时指定的一个全量或单项目运行目录。
+      description: 只允许读取签发时指定的一个全量或单项目运行目录。截图需经审核，未共享的附件返回 404。
       security:
         - ReportShareCookie: []
       parameters:

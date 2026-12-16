@@ -18,7 +18,8 @@ class PostgresMigrationTests(unittest.TestCase):
         self.legacy = base / "legacy.sqlite3"
         with sqlite3.connect(self.legacy) as old:
             old.execute("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY)")
-            for index, file in enumerate(sorted((db.SCRIPTS / "migrations").glob("*.sql")), 1):
+            # The last SQLite release was v4. Report shares were added in PostgreSQL.
+            for index, file in enumerate(sorted((db.SCRIPTS / "migrations").glob("000[1-4]_*.sql")), 1):
                 old.executescript(file.read_text())
                 old.execute("INSERT INTO schema_migrations VALUES (?)", (index,))
             old.execute("INSERT INTO tester_users(did, role, status, display_name, requested_at) "
@@ -29,6 +30,7 @@ class PostgresMigrationTests(unittest.TestCase):
     def test_import_and_restart_preserve_pg_edits(self):
         db.migrate(self.config, self.legacy)
         with db.connect(self.config) as pg:
+            self.assertEqual(pg.execute("SELECT count(*) AS n FROM tester_report_shares").fetchone()["n"], 0)
             self.assertEqual(pg.execute("SELECT display_name FROM tester_users").fetchone()["display_name"], "用户")
             pg.execute("UPDATE tester_analysis_tokens SET revoked_at='revoked'")
         db.migrate(self.config, self.legacy)

@@ -202,6 +202,13 @@ def build(args):
         run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", "--no-deps",
              "--no-compile", "--target", str(staged / "scripts/pg-driver"),
              "-r", str(checkout / "scripts/postgres-requirements.txt")])
+        # Pillow has native extensions. Include the GPU host's CPython ABI
+        # even when the builder runs a newer interpreter.
+        for version in sorted({"3.10", f"{sys.version_info.major}.{sys.version_info.minor}"}):
+            run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", "--no-deps",
+                 "--no-compile", "--python-version", version,
+                 "--target", str(staged / "scripts" / f"report-driver-{version}"),
+                 "-r", str(checkout / "scripts/report-requirements.txt")])
         (staged / "release.json").write_text(json.dumps({
             "unit_id": "tester-service", "version": unit_version, "source_commit": source,
             "release_commit": ref, "platform": "linux-x86_64",

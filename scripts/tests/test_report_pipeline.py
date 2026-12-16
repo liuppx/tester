@@ -3,6 +3,7 @@
 import base64
 import csv
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -209,6 +210,87 @@ class PublicationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(target.read_bytes(), rendered)
 
+    def publish_fixture(self, attachments, private=None):
+        source = self.root / 'source/index.html'
+        source.parent.mkdir(exist_ok=True)
+        test = {'results': [{'attachments': attachments}]}
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, 'w') as output:
+            output.writestr('report.json', json.dumps({'files': [{'tests': [test]}]}))
+            output.writestr('detail.json', json.dumps({'tests': [test]}))
+        source.write_bytes(b'<html>data:application/zip;base64,' +
+                           base64.b64encode(archive.getvalue()) + b'</html>')
+        return self.run_script('publish-sanitized-report.py', env={
+            **os.environ, 'TESTER_REPORT_SOURCE': str(source),
+            'TESTER_PRIVATE_RUN': str(private or self.root / 'private' / STAMP),
+            'TESTER_REPORT_TARGET': str(self.root / 'public/runs' / STAMP / 'full.html'),
+        })
+
+    def file_attachment(self, name, content_type, suffix, data):
+        relative = 'data/' + hashlib.sha1(data).hexdigest() + '.' + suffix
+        path = self.root / 'source' / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return {'name': name, 'contentType': content_type, 'path': relative}
+
+    def test_screenshots_archived_once_reviewed_after_publication_and_context_redacted(self):
+        from PIL import Image
+        buffer = io.BytesIO()
+        Image.new('RGB', (5, 8), 'red').save(buffer, format='PNG')
+        image = self.file_attachment('screenshot', 'image/png', 'png', buffer.getvalue())
+        context = self.file_attachment('error-context', 'text/markdown', 'md',
+            b'# Error details\nBearer syntheticcredential123456789\n# Page snapshot\nprivate-tree\n# Test source\nprivate-code')
+        trace = self.file_attachment('trace', 'application/zip', 'zip', b'private-trace')
+        video = self.file_attachment('video', 'video/webm', 'webm', b'private-video')
+        result = self.publish_fixture([image, image, context, trace, video])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public = self.root / 'public/runs' / STAMP
+        private = self.root / 'private' / STAMP
+        stored = private / image['path']
+        self.assertEqual(stored.read_bytes(), buffer.getvalue())
+        self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list((private / 'data').iterdir()), [stored])
+        self.assertEqual(list((public / 'data').iterdir()), [public / context['path']])
+        self.assertEqual((public / context['path']).read_bytes(), b'# Error details\n[REDACTED]\n')
+        rendered = (public / 'full.html').read_bytes()
+        match = re.search(rb'data:application/zip;base64,([A-Za-z0-9+/=]+)', rendered)
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(match.group(1)))) as archive:
+            for name in archive.namelist():
+                raw = archive.read(name)
+                self.assertIn(image['path'].encode(), raw)
+                self.assertNotIn(trace['path'].encode(), raw)
+                self.assertNotIn(video['path'].encode(), raw)
+                self.assertIn(b'Restricted attachment', raw)
+        (public / 'summary.json').write_text('{}')
+        masked = self.root / 'masked.png'
+        Image.new('RGB', (5, 8), 'black').save(masked)
+        result = self.run_script('report_attachments.py', '--run', STAMP, '--reviewed-image',
+                                 stored.name, '--masked', masked, env={
+                                     **os.environ, 'TESTER_PRIVATE_REPORT_DIR': str(private.parent),
+                                     'TESTER_REPORT_DIR': str(self.root / 'public')})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with Image.open(public / image['path']) as reviewed:
+            self.assertEqual(reviewed.getpixel((0, 0)), (0, 0, 0))
+        self.assertEqual(stored.read_bytes(), buffer.getvalue())
+        self.assertEqual((public / 'full.html').read_bytes(), rendered)
+
+    def test_rejects_bad_evidence_without_replacing_prior_report(self):
+        target = self.root / 'public/runs' / STAMP / 'full.html'
+        target.parent.mkdir(parents=True)
+        target.write_text('previous report')
+        invalid = self.file_attachment('screenshot', 'image/png', 'png', b'not a png')
+        self.assertNotEqual(self.publish_fixture([invalid]).returncode, 0)
+        path = self.root / 'source' / invalid['path']
+        path.write_bytes(b'changed bytes')
+        self.assertIn('checksum mismatch', self.publish_fixture([invalid]).stderr)
+        path.unlink()
+        self.assertIn('Missing', self.publish_fixture([invalid]).stderr)
+        path.symlink_to(target)
+        self.assertIn('linked', self.publish_fixture([invalid]).stderr)
+        invalid['path'] = '../file.png'
+        self.assertIn('Invalid Playwright', self.publish_fixture([invalid]).stderr)
+        self.assertEqual(target.read_text(), 'previous report')
+
     def test_project_overview_escapes_titles_and_preserves_skips(self):
         self.junit.write_text(JUNIT.replace('first', '&lt;script&gt;bad&lt;/script&gt;'),
                               encoding='utf-8')
@@ -391,6 +473,34 @@ exit "${FAKE_EXIT:-1}"
             self.assertIn('project-chat', (public / 'index.html').read_text())
             self.assertIn('tester-project-menu', (public / 'full.html').read_text())
             self.assertLessEqual(summary['started_at'], summary['finished_at'])
+
+    def test_full_and_project_runs_archive_screenshots_outside_shared_directory(self):
+        from PIL import Image
+        buffer = io.BytesIO()
+        Image.new('RGB', (4, 4)).save(buffer, format='PNG')
+        screenshot = buffer.getvalue()
+        name = hashlib.sha1(screenshot).hexdigest() + '.png'
+        attachment = {'name': 'screenshot', 'path': 'data/' + name, 'contentType': 'image/png'}
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, 'w') as zipped:
+            zipped.writestr('report.json', json.dumps({'files': [{'tests': [
+                {'results': [{'attachments': [attachment]}]}]}]}))
+        encoded = base64.b64encode(archive.getvalue()).decode()
+        html = f'<html><head></head><body>data:application/zip;base64,{encoded}</body></html>'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts, public, env = self.fixture(root, html)
+            source = scripts.parent / 'reports/data' / name
+            source.parent.mkdir(parents=True)
+            source.write_bytes(screenshot)
+            for args, prefix in [([], ''), (['chat'], 'projects/chat')]:
+                result = subprocess.run(['bash', str(scripts / 'run-full-on-test-machine.sh'), *args],
+                                        env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                summary = json.loads((public / prefix / 'latest.json').read_text())
+                stored = root / 'private' / prefix / summary['run'] / 'data' / name
+                self.assertEqual(stored.read_bytes(), screenshot)
+                self.assertFalse((public / prefix / 'runs' / summary['run'] / 'data' / name).exists())
 
     def test_failed_publication_retains_previous_report(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -129,11 +129,33 @@ Serve these downloads behind the same report access rule as their overview.
 Older archived runs that predate this feature retain their original files and
 may not have an English page or per-project downloads.
 
-The publisher redacts configured sensitive values and credential shapes from
-HTML and its embedded ZIP. The Playwright configuration omits the complete
-environment object from report metadata. Public HTML titles are escaped.
-The pipeline does not publish raw trace or screenshot attachment directories.
-Failed or incomplete publication does not replace the previous overview.
+## 截图和错误上下文
+
+全量、增量、手动触发均由同一发布脚本处理。报告中心和最新详情页按批次访问附件，中文和英文报告共用附件。不要将运行时的 `reports/data` 直接映射到 Nginx，该目录会被下一轮覆盖。
+
+| 文件 | 存储与访问 |
+| --- | --- |
+| 原始 PNG、JPEG、WebP 截图 | 自动归档到 `TESTER_PRIVATE_REPORT_DIR/<批次>/data/`，单项目在批次前增加 `projects/<项目>/`。文件权限为 0600。钱包管理员通过登录后的报告查看。 |
+| 已检查的截图 | 去掉图片元数据后存放在 `TESTER_REPORT_DIR/runs/<批次>/data/`。单项目在 `runs/` 前增加 `projects/<项目>/`。授权成员和持有该批次分享权限的人均可查看。 |
+| 错误上下文 | 仅保留 Test info 和 Error details，按报告规则脱敏。省略源码和页面快照。 |
+| Trace、视频及其他未允许的外部附件 | 分享页面提示附件受限。不要把原文件复制进已发布目录。 |
+
+发布前校验原始文件的 SHA-1、类型、大小、图片尺寸和可解码性。单张截图上限为 24 MiB 和 3200 万像素。附件丢失、损坏或路径异常会阻止新报告替换上一份概览。对受限或不可用的截图，详情页显示说明。管理员也应从登录后的报告中心查看原图，分享入口始终使用同一批次的受限权限。
+
+### 在报告发布后分享已检查的截图
+
+文字脱敏无法识别像素里的助记词、私钥、登录二维码或账号。先逐张检查，必要时用实色覆盖敏感区域，另存为相同格式和尺寸的文件。切勿将原图或未审核附件目录直接复制到分享目录。
+
+在 Tester 部署目录中执行。命令读取 `TESTER_PRIVATE_REPORT_DIR` 和 `TESTER_REPORT_DIR`，默认分别为 `/data/test-results-private` 和 `/data/test-results`。替换示例中的批次、文件名和已遮挡的图片路径。
+
+```bash
+python3 scripts/report_attachments.py --project wallet \
+  --run "$RUN_ID" --reviewed-image "$IMAGE_NAME" --masked "$MASKED_IMAGE"
+```
+
+全量报告省略 `--project wallet`。确认原图可以直接分享时省略 `--masked`。命令只更新指定批次的这一张图。URL 中的文件名沿用 Playwright 原始附件标识，审核后的副本重新编码，内容哈希可能不同。刷新原分享页面即可查看，不需要重跑或重新发卡。只在对应的私有和已发布批次目录同步清理过期证据。
+
+服务包内置图片处理依赖。源码环境先运行 `python3 -m pip install -r scripts/report-requirements.txt`。
 
 Skipped cases remain skips. Their displayed reason categories are review hints,
 not proof that the environment or product is correct; unknown reasons stay visible.

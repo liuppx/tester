@@ -14,6 +14,7 @@ import re
 import secrets
 import tester_database
 import report_shares
+import report_attachments
 import subprocess
 import sys
 import tempfile
@@ -568,13 +569,47 @@ def published_report_file(relative_path: str) -> Path | None:
     if any(part in ("", ".", "..") for part in parts):
         return None
     candidate = PUBLIC.joinpath(*parts)
-    if candidate.is_symlink() or not candidate.is_file():
+    if any(PUBLIC.joinpath(*parts[:i]).is_symlink() for i in range(1, len(parts) + 1)) or not candidate.is_file():
         return None
     try:
         candidate.resolve(strict=True).relative_to(PUBLIC.resolve(strict=True))
     except (OSError, ValueError):
         return None
     return candidate
+
+
+def private_report_image(relative_path: str) -> Path | None:
+    match = re.fullmatch(r"(?:projects/([a-z0-9_-]{1,64})/)?runs/([^/]+)/data/([^/]+)", relative_path)
+    if not match or not report_attachments.IMAGE_NAME.fullmatch(match[3]):
+        return None
+    if not report_shares.RUN_PATTERN.fullmatch(match[2]):
+        return None
+    root = PRIVATE.parent
+    batch = report_attachments.private_batch(root, match[2], match[1] or "")
+    image = batch / "data" / match[3]
+    if not image.is_file() or any(p.is_symlink() for p in (image, *image.parents) if p.is_relative_to(root)):
+        return None
+    return image
+
+
+def latest_report_location(relative_path: str) -> str | None:
+    # Resolve the latest copy to its immutable run so that relative attachment
+    # URLs cannot point at files from a later run.
+    match = re.fullmatch(r"(projects/[a-z0-9_-]{1,64}/)?(full(?:\.en)?\.html)", relative_path)
+    if not match:
+        return None
+    prefix = match[1] or ""
+    latest = published_report_file(prefix + "latest.json")
+    if not latest:
+        return None
+    try:
+        stamp = json.loads(latest.read_bytes())["run"]
+        if not report_shares.RUN_PATTERN.fullmatch(stamp):
+            return None
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+    path = f"runs/{stamp}/{match[2]}"
+    return path if published_report_file(prefix + path) else None
 
 
 def cooldown_until(project: str) -> float | None:
@@ -1060,24 +1095,25 @@ class Handler(BaseHTTPRequestHandler):
             self.json_reply(200, {"reports": load_report_history(limit=200)})
             return
         if path.startswith("/api/reports/files/"):
-            if not self.current_session():
+            current = self.current_session()
+            if not current:
                 self.json_reply(401, {"error": "需要钱包身份登录"})
                 return
             relative_path = path.removeprefix("/api/reports/files/") or "index.html"
+            location = latest_report_location(relative_path)
+            if location:
+                self.send_response(302)
+                self.send_header("Location", location + (f"?{url.query}" if url.query else ""))
+                self.send_header("Cache-Control", "private, no-store")
+                self.end_headers()
+                return
             target = published_report_file(relative_path)
+            if target is None and current[2]["role"] == "admin":
+                target = private_report_image(relative_path)
             if target is None:
                 self.json_reply(404, {"error": "报告文件不存在"})
                 return
-            content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-            self.send_response(200)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(target.stat().st_size))
-            self.send_header("Cache-Control", "private, no-store")
-            self.send_header("X-Frame-Options", "DENY")
-            self.end_headers()
-            with target.open("rb") as report_file:
-                while chunk := report_file.read(64 * 1024):
-                    self.wfile.write(chunk)
+            self.send_report_file(target)
             return
         if path.startswith("/api/reports/shared/"):
             self.shared_report_get(path)
@@ -1432,8 +1468,12 @@ class Handler(BaseHTTPRequestHandler):
         if target is None:
             self.json_reply(404, {"error": "报告文件不存在"})
             return
+        self.send_report_file(target)
+
+    def send_report_file(self, target: Path) -> None:
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         self.send_response(200)
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(target.stat().st_size))
         self.send_header("Cache-Control", "private, no-store")

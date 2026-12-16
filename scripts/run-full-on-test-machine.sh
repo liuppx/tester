@@ -212,7 +212,7 @@ fi
 published_run="$public/runs/$stamp"
 mkdir -p "$published_run"
 chmod 755 "$public" "$public/runs" "$published_run"
-if ! TESTER_REPORT_TARGET="$published_run/full.html" python3 "$publisher" >> "$run_dir/test.log" 2>&1; then
+if ! TESTER_PRIVATE_RUN="$run_dir" TESTER_REPORT_TARGET="$published_run/full.html" python3 "$publisher" >> "$run_dir/test.log" 2>&1; then
     write_attempt 'not published: report sanitization failed; previous report retained' report-error
     exit 1
 fi

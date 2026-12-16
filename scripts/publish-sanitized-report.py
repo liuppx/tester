@@ -2,11 +2,13 @@
 
 import base64
 import io
+import json
 import os
 from pathlib import Path
 import re
-import tempfile
 import zipfile
+
+import report_attachments as evidence
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -67,36 +69,65 @@ def assert_clean(data: bytes, secrets: list[bytes]) -> None:
         raise RuntimeError('A key-shaped value remains in the report')
 
 
+def sanitize_metadata(name: str, raw: bytes, seen: set[str], secrets: list[bytes]) -> bytes:
+    if not name.endswith('.json'):
+        return raw
+    value = json.loads(raw)
+    tests = ([test for item in value.get('files', []) for test in item.get('tests', [])]
+             if name == 'report.json' else value.get('tests', []))
+    for test in tests:
+        for result in test.get('results', []):
+            # Keep indexes stable for steps referring to attachments.
+            for item in result.get('attachments', []):
+                mime = item.get('contentType', '')
+                path = item.get('path')
+                if mime in evidence.IMAGES and path:
+                    if path not in seen:
+                        private = Path(os.environ['TESTER_PRIVATE_RUN'])
+                        if private.resolve().is_relative_to(TARGET.parent.resolve()):
+                            raise ValueError('Private evidence must be outside the published run')
+                        data = evidence.read_attachment(SOURCE.parent, path, evidence.IMAGES[mime])
+                        evidence.decode_image(data, Path(path).suffix[1:])
+                        evidence.write_file(private / path, data)
+                        seen.add(path)
+                    item.pop('body', None)
+                elif item.get('name') == 'error-context' and mime == 'text/markdown' and path:
+                    if path not in seen:
+                        data = evidence.read_attachment(SOURCE.parent, path, ('md',))
+                        # Never forward source excerpts, page snapshots or arbitrary files.
+                        parts = re.split(rb'(?m)^# ', data)
+                        clean = b''.join(b'# ' + part for part in parts
+                                         if part.startswith((b'Test info\n', b'Error details\n')))
+                        clean = redact(clean or b'Error context withheld.', secrets)
+                        assert_clean(clean, secrets)
+                        evidence.write_file(TARGET.parent / path, clean)
+                        seen.add(path)
+                    item.pop('body', None)
+                elif not (not path and mime == 'text/plain' and item.get('name') in ('stdout', 'stderr')):
+                    item.clear()
+                    item.update(name='附件受限 / Restricted attachment', contentType='text/plain',
+                                body='此附件不在报告中共享。 This attachment is not shared.')
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()
+
+
 source = SOURCE.read_bytes()
 match = EMBEDDED_ZIP.search(source)
 if not match:
     raise SystemExit('Expected embedded Playwright report archive not found')
 secrets = configured_secrets()
-
 archive_buffer = io.BytesIO()
-clean_entries = []
+seen = set()
 with zipfile.ZipFile(io.BytesIO(base64.b64decode(match.group(1)))) as original:
     with zipfile.ZipFile(archive_buffer, 'w') as sanitized:
         for info in original.infolist():
             data = redact(original.read(info.filename), secrets)
+            data = sanitize_metadata(info.filename, data, seen, secrets)
             assert_clean(data, secrets)
-            clean_entries.append(data)
             sanitized.writestr(info, data)
 
 clean_html = redact(source[:match.start(1)], secrets)
 clean_html += base64.b64encode(archive_buffer.getvalue())
 clean_html += redact(source[match.end(1):], secrets)
 assert_clean(clean_html, secrets)
-
-TARGET.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-fd, temporary = tempfile.mkstemp(prefix='.index.', dir=TARGET.parent)
-try:
-    os.fchmod(fd, 0o644)
-    with os.fdopen(fd, 'wb') as output:
-        output.write(clean_html)
-    os.replace(temporary, TARGET)
-finally:
-    if os.path.exists(temporary):
-        os.unlink(temporary)
-
-print(f'published sanitized report: {TARGET}; embedded entries={len(clean_entries)}')
+evidence.write_file(TARGET, clean_html)
+print(f'published sanitized report: {TARGET}, attachments={len(seen)}')

@@ -259,6 +259,50 @@ class TesterControlTests(unittest.TestCase):
         self.assertIsNone(control.published_report_file("../private.html"))
         self.assertIsNone(control.published_report_file("private.html"))
 
+    def test_private_images_require_admin_and_share_reads_only_reviewed_copy(self):
+        control = self.module
+        run = "2026-12-16_16-24-34+0800"
+        name = "a" * 40 + ".png"
+        scope = "projects/wallet/runs/" + run
+        path = scope + "/data/" + name
+        original = control.PRIVATE.parent / "projects/wallet" / run / "data" / name
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"private screenshot")
+        public = control.PUBLIC / path
+        public.parent.mkdir(parents=True)
+        (public.parent.parent / "full.html").write_bytes(b"details")
+        (control.PUBLIC / "projects/wallet/latest.json").write_text(json.dumps({"run": run}))
+        self.assertEqual(control.latest_report_location("projects/wallet/full.html"), f"runs/{run}/full.html")
+        self.assertIsNone(control.private_report_image("runs/" + run + "/data/" + name))
+        self.assertIsNone(control.private_report_image(scope + "/data/../test.log"))
+        self.assertIsNone(control.private_report_image(path + ".zip"))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), control.Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}/api/reports/"
+        def get(url, status):
+            try:
+                response = urlopen(base + url, timeout=3)
+            except HTTPError as exc:
+                response = exc
+            with response:
+                self.assertEqual(response.status, status)
+                return response.read()
+        with patch.object(control.Handler, "current_session", return_value=None) as session, \
+             patch.object(control.report_shares, "lookup_report_share", return_value={"storage_path": scope}):
+            get("files/" + path, 401)
+            session.return_value = ("id", {}, {"role": "member"})
+            get("files/" + path, 404)
+            session.return_value = ("id", {}, {"role": "admin"})
+            self.assertEqual(get("files/" + path, 200), b"private screenshot")
+            get("shared/example/" + path, 404)
+            public.write_bytes(b"masked screenshot")
+            self.assertEqual(get("shared/example/" + path, 200), b"masked screenshot")
+            session.return_value = ("id", {}, {"role": "member"})
+            self.assertEqual(get("files/" + path, 200), b"masked screenshot")
+            get("shared/example/runs/" + run + "/data/" + name, 404)
+
     def test_test_only_allows_project_without_deployment_adapter(self):
         control = self.module
         control.PROJECTS["node"] = {"repo": "/tmp/node", "enabled": False}
@@ -673,7 +717,7 @@ class TesterControlTests(unittest.TestCase):
         control.migrate_auth_database()
         with control.open_auth_database() as database:
             migrations = database.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
-            self.assertEqual([row["version"] for row in migrations], [0, 1, 2, 3, 4])
+            self.assertEqual([row["version"] for row in migrations], [0, 1, 2, 3, 4, 5])
         admin_did = self.admin_did
         member_did = "did:yeying:wid_" + "b" * 32
         admin_document = {"id": admin_did, "version": 1, "revision": 1, "controllers": [], "proof": {}}
