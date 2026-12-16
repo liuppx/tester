@@ -345,6 +345,87 @@ paths:
                     items: {$ref: '#/components/schemas/Report'}
         '401':
           $ref: '#/components/responses/WalletRequired'
+  /api/v1/admin/report-screenshots:
+    get:
+      tags: [Administration]
+      x-category: admin
+      operationId: getReportScreenshot
+      summary: 查看批次截图的审核状态或像素预览
+      security: [{WalletSession: []}]
+      parameters:
+        - {in: query, name: run, required: true, schema: {$ref: '#/components/schemas/RunId'}}
+        - {in: query, name: project, schema: {$ref: '#/components/schemas/ScreenshotProject'}}
+        - {in: query, name: name, required: true, schema: {$ref: '#/components/schemas/ScreenshotName'}}
+        - in: query
+          name: view
+          schema: {type: string, enum: [status, original, shared], default: status}
+      responses:
+        '200':
+          description: status 返回 JSON，original 和 shared 返回去除元数据的 PNG 预览。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScreenshotState'}
+            image/png:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/ReviewInvalid'}
+        '401': {$ref: '#/components/responses/ReviewLogin'}
+        '403': {$ref: '#/components/responses/ReviewDenied'}
+        '404': {$ref: '#/components/responses/ReviewMissing'}
+        '500': {$ref: '#/components/responses/ReviewFailed'}
+  /api/v1/admin/report-screenshots:publish:
+    post:
+      tags: [Administration]
+      x-category: admin
+      operationId: publishReportScreenshot
+      summary: 首次分享截图或在当前副本上追加实色遮挡
+      security: [{WalletSession: [], CsrfHeader: []}]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        description: 请求体上限为 16 KiB。
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ScreenshotPublish'}
+      responses:
+        '200':
+          description: 更新后的审核状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScreenshotState'}
+        '409': {$ref: '#/components/responses/ReviewConflict'}
+        '400': {$ref: '#/components/responses/ReviewInvalid'}
+        '401': {$ref: '#/components/responses/ReviewLogin'}
+        '403': {$ref: '#/components/responses/ReviewDenied'}
+        '404': {$ref: '#/components/responses/ReviewMissing'}
+        '500': {$ref: '#/components/responses/ReviewFailed'}
+  /api/v1/admin/report-screenshots:revoke:
+    post:
+      tags: [Administration]
+      x-category: admin
+      operationId: revokeReportScreenshot
+      summary: 撤销该批次的单张截图分享并保留原图
+      security: [{WalletSession: [], CsrfHeader: []}]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        description: 请求体上限为 16 KiB。
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ScreenshotRevoke'}
+      responses:
+        '200':
+          description: 更新后的审核状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScreenshotState'}
+        '409': {$ref: '#/components/responses/ReviewConflict'}
+        '400': {$ref: '#/components/responses/ReviewInvalid'}
+        '401': {$ref: '#/components/responses/ReviewLogin'}
+        '403': {$ref: '#/components/responses/ReviewDenied'}
+        '404': {$ref: '#/components/responses/ReviewMissing'}
+        '500': {$ref: '#/components/responses/ReviewFailed'}
   /api/reports/files/:
     get:
       tags: [Console]
@@ -876,6 +957,36 @@ components:
             properties:
               did: {type: string, minLength: 1}
   responses:
+    ReviewInvalid:
+      description: 截图、参数或遮挡区域无效
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ReviewError'}
+    ReviewLogin:
+      description: 需要钱包登录
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ReviewError'}
+    ReviewDenied:
+      description: 管理员权限、同源或 CSRF 校验失败
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ReviewError'}
+    ReviewMissing:
+      description: 未找到批次或请求的图片版本
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ReviewError'}
+    ReviewConflict:
+      description: 截图已变更，重新读取并审核后再提交
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ReviewError'}
+    ReviewFailed:
+      description: 截图处理失败
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ReviewError'}
     ReportFile:
       description: 文件内容，使用 private, no-store
       content:
@@ -941,6 +1052,54 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
   schemas:
+    ReviewError:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code: {type: string, enum: [login_required, access_denied, invalid_review, screenshot_missing, revision_changed, review_failed]}
+        message: {type: string}
+        request_id: {type: string}
+    ScreenshotProject:
+      type: string
+      pattern: '^[a-z0-9_-]{0,64}$'
+      description: 全量批次省略或留空。
+    ScreenshotName:
+      type: string
+      pattern: '^[0-9a-f]{40}\.(png|jpe?g|webp)$'
+    ScreenshotState:
+      type: object
+      required: [shared, original, revision]
+      properties:
+        shared: {type: boolean, description: 有已分享的副本}
+        original: {type: boolean, description: 有私有原图}
+        revision: {type: string, description: 提交时原样传回的版本标识}
+    ScreenshotRevoke:
+      type: object
+      required: [run, name, revision]
+      properties:
+        run: {$ref: '#/components/schemas/RunId'}
+        project: {$ref: '#/components/schemas/ScreenshotProject'}
+        name: {$ref: '#/components/schemas/ScreenshotName'}
+        revision: {type: string}
+    ScreenshotPublish:
+      allOf:
+        - $ref: '#/components/schemas/ScreenshotRevoke'
+        - type: object
+          required: [regions]
+          properties:
+            regions:
+              type: array
+              maxItems: 64
+              description: 从截图左上角计算的整数像素，矩形不得越界。仅首次分享可提交空数组。
+              items:
+                type: object
+                additionalProperties: false
+                required: [x, y, width, height]
+                properties:
+                  x: {type: integer, minimum: 0}
+                  y: {type: integer, minimum: 0}
+                  width: {type: integer, minimum: 1}
+                  height: {type: integer, minimum: 1}
     Error:
       type: object
       required: [error]

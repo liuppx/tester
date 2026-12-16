@@ -50,6 +50,10 @@ IDENTITY_ISSUER_URL = os.environ.get("TESTER_IDENTITY_ISSUER_URL", "https://node
 LOGIN_TTL_SECONDS = 300
 SESSION_TTL_SECONDS = 8 * 60 * 60
 SESSION_COOKIE = "tester_session"
+SCREENSHOTS = "/api/v1/admin/report-screenshots"
+REVIEW_SCRIPT = b'\n<script type="module" src="/report-review.js"></script>\n'
+# Limit concurrent Pillow decodes of large screenshots on the test host.
+REVIEW_SLOTS = threading.BoundedSemaphore(2)
 REPORT_SHARE_COOKIE = "tester_report_share"
 LOGIN_SESSIONS: dict[str, dict] = {}
 AUTH_SESSIONS: dict[str, dict] = {}
@@ -1057,9 +1061,72 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.json_reply(201, {"id": token_id, "expires_at": expires_at, "token": token})
 
+    def screenshot_review(self, query: str, action: str = "") -> None:
+        request_id = secrets.token_hex(12)
+
+        def fail(status, code, message):
+            self.json_reply(status, {"code": code, "message": message, "request_id": request_id})
+
+        current = self.current_session()
+        if not current:
+            return fail(401, "login_required", "请先登录")
+        _, session, user = current
+        if user["role"] != "admin" or (action and (
+            not self.origin_matches() or self.headers.get("X-Tester-CSRF") != session["csrf"]
+        )):
+            return fail(403, "access_denied", "请检查管理员权限并刷新页面")
+        try:
+            if action:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 16384:
+                    raise ValueError
+                args = json.loads(self.rfile.read(length))
+                if not isinstance(args, dict) or not isinstance(args.get("revision"), str):
+                    raise ValueError
+            else:
+                values = parse_qs(query, keep_blank_values=True, max_num_fields=5)
+                if any(len(v) != 1 for v in values.values()):
+                    raise ValueError
+                args = {k: v[0] for k, v in values.items()}
+            run, project, name = args.get("run"), args.get("project", ""), args.get("name")
+            public, private = report_attachments.review_paths(PUBLIC, PRIVATE.parent, run, project, name)
+            view = args.get("view", "status")
+            if action:
+                with REVIEW_SLOTS:
+                    result = report_attachments.review(public, private, name, action,
+                                                       args["revision"], args.get("regions"))
+                print(json.dumps({"event": "screenshot_review", "request_id": request_id,
+                                  "time": now(), "actor": user["did"], "action": action,
+                                  "run": run, "project": project, "name": name,
+                                  "revision": result["revision"]}), file=sys.stderr)
+            elif view == "status":
+                result = report_attachments.review_state(public, private, name)
+            elif view in ("original", "shared"):
+                with REVIEW_SLOTS:
+                    state = report_attachments.review_state(public, private, name)
+                    if not state[view]:
+                        raise FileNotFoundError
+                    pixels, _ = report_attachments.review_pixels(public, private, name, view == "original")
+                    preview = report_attachments.encode_image(pixels, "PNG")
+                return self.reply(200, preview, "image/png", {"X-Content-Type-Options": "nosniff"})
+            else:
+                raise ValueError
+        except report_attachments.ReviewConflict:
+            return fail(409, "revision_changed", "截图已变更，请重新打开审核")
+        except FileNotFoundError:
+            return fail(404, "screenshot_missing", "批次或截图不存在")
+        except (ValueError, RecursionError):
+            return fail(400, "invalid_review", "截图或遮挡区域无效")
+        except OSError:
+            return fail(500, "review_failed", "无法处理截图")
+        self.json_reply(200, result)
+
     def do_GET(self) -> None:
         url = urlsplit(self.path)
         path = url.path
+        if path == SCREENSHOTS:
+            self.screenshot_review(url.query)
+            return
         if path.startswith("/api/v1/analysis/"):
             self.analysis_get(path, url.query)
             return
@@ -1113,7 +1180,8 @@ class Handler(BaseHTTPRequestHandler):
             if target is None:
                 self.json_reply(404, {"error": "报告文件不存在"})
                 return
-            self.send_report_file(target)
+            review = current[2]["role"] == "admin" and target.name in ("full.html", "full.en.html")
+            self.send_report_file(target, review)
             return
         if path.startswith("/api/reports/shared/"):
             self.shared_report_get(path)
@@ -1233,6 +1301,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
+        if path in (SCREENSHOTS + ":publish", SCREENSHOTS + ":revoke"):
+            self.screenshot_review("", path.split(":")[-1])
+            return
         if path not in (
             "/api/report-shares/exchange",
             "/api/auth/identity/login/session",
@@ -1470,19 +1541,28 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_report_file(target)
 
-    def send_report_file(self, target: Path) -> None:
+    def send_report_file(self, target: Path, review: bool = False) -> None:
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        self.send_response(200)
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(target.stat().st_size))
-        self.send_header("Cache-Control", "private, no-store")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.end_headers()
-        with target.open("rb") as report_file:
+        # The archive stays immutable. Only signed-in admins get the Web review module.
+        extra = REVIEW_SCRIPT if review else b""
+        try:
+            report_file = target.open("rb")
+        except FileNotFoundError:
+            self.json_reply(404, {"error": "报告文件不存在"})
+            return
+        with report_file:
+            self.send_response(200)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(os.fstat(report_file.fileno()).st_size + len(extra)))
+            self.send_header("Cache-Control", "private, no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
             while chunk := report_file.read(64 * 1024):
                 self.wfile.write(chunk)
+            if extra:
+                self.wfile.write(extra)
 
 
 def main() -> None:

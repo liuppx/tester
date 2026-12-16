@@ -11,6 +11,7 @@
 | public | Web 依赖关系图 | `/api/architecture` | 允许匿名读取 |
 | public | 飞书单次报告分享 | `/api/report-shares/exchange`、`/api/reports/shared/{share_id}/{relative_path}` | 首次通过分享 token 换取限路径 HttpOnly Cookie，此后只访问获授权的单次运行报告 |
 | public | Marketplace 的 `yeying-tester` Skill | `/api/v1/analysis/…` | 管理员签发的只读 Bearer Token |
+| admin | 报告截图审核 | `/api/v1/admin/report-screenshots`、`:publish`、`:revoke` | 管理员钱包会话。写操作校验 Origin、CSRF 和截图版本。分享凭证与分析 Token 无审核权限。 |
 | admin | Tester 管理员 | `/api/auth/users…`、`/api/auth/analysis-tokens…` | 有效钱包会话及管理员角色。POST 同时校验 Origin 与 `X-Tester-CSRF` |
 | internal | 本机 starter 和健康检查 | `/healthz` | 控制服务默认监听回环地址。项目的 HTTPS Nginx 片段只代理 `/api/` |
 
@@ -19,6 +20,12 @@
 1. Web 调用登录挑战接口，经 Web3 BS 生成 Presentation，再提交至验证接口。通过后使用 `tester_session` Cookie。登录挑战和会话保存在进程内存，服务重启后浏览器需重新登录。成员授权和分析 Token 保存在 PostgreSQL 中。
 2. Web 通过 `GET /api/auth/status` 获取角色和当前会话的 CSRF 值。成员和管理员均可提交单项目、多项目或全量测试批次。
 3. `POST /api/run` 返回 `202` 和批次 ID，表示批次入队或复用了同来源、同范围和同模式的活动/等待批次。通过 `GET /api/status` 追踪批次及项目结果，再从报告中心读取结果。报告页面和附件使用钱包会话。飞书通知中的单次分享链接仅覆盖一个已发布运行目录，默认 30 天过期，token 只保存 SHA-256 摘要，未授权的其他报告仍需钱包登录。
+
+### 批次截图审核
+
+通过 `GET /api/v1/admin/report-screenshots` 传入批次 `run`、图片文件名 `name` 和可选的 `project`。全量报告须省略项目，即使用例属于某个项目。批次时区加号在查询中编码为 `%2B`。默认返回可用版本与 `revision`，使用 `view=original` 或 `view=shared` 获取对应的 PNG 预览。
+
+发布和撤销都提交当前 `revision`。收到 `409` 时重新加载后人工复核，禁止直接用新版本号重试。发布操作只接收原始像素坐标，服务端在当前分享版或首次分享的原图上覆盖指定区域。操作流程见[报告运维手册](../operations/reports.md#在报告页审核截图)。
 
 ### Skill 分析
 
