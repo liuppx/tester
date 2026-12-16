@@ -113,6 +113,9 @@ def load_config() -> dict[str, dict]:
     configured = raw.get("projects")
     if not isinstance(configured, dict) or not configured:
         raise ValueError("No Tester projects configured")
+    supported = DEPLOYMENT_ADAPTERS
+    if LOCAL_SOURCE_MODE:
+        supported = set(json.loads((REPO / "local-test-dependencies.json").read_text())["projects"])
     projects = {}
     for configured_name, value in configured.items():
         name = PROJECT_ALIASES.get(configured_name, configured_name)
@@ -123,7 +126,7 @@ def load_config() -> dict[str, dict]:
         repo = Path(value.get("repo", ""))
         if not repo.is_absolute():
             raise ValueError(f"Project repository path must be absolute: {name}")
-        if value.get("enabled", False) and name not in DEPLOYMENT_ADAPTERS and not LOCAL_SOURCE_MODE:
+        if value.get("enabled", False) and name not in supported:
             value = {**value, "enabled": False,
                      "reason": "Tester does not have a verified source-update adapter for this project."}
         elif value.get("enabled", False) and not (repo / ".git").exists():
@@ -294,7 +297,8 @@ def git_sha(repo: str, remote: bool) -> str:
         if remote else ["git", "-C", repo, "rev-parse", "HEAD"]
     )
     result = subprocess.run(command, capture_output=True, text=True, timeout=35, check=True)
-    value = result.stdout.split()[0]
+    fields = result.stdout.split()
+    value = fields[0] if fields else ""
     if len(value) != 40 or any(char not in "0123456789abcdef" for char in value):
         raise ValueError("Invalid Git commit SHA")
     return value
@@ -433,18 +437,40 @@ def enqueue(project: str, source: str, target_sha: str | None = None,
                          mode=mode, target_sha=target_sha)
 
 
+def last_full_commits() -> dict[str, str]:
+    """A source checkout can lag the detached worktrees used for the last full run."""
+    if not LOCAL_SOURCE_MODE:
+        return {}
+    try:
+        summary = latest_summary(FULL)
+        run = summary.get("run") if isinstance(summary, dict) else None
+        if not isinstance(run, str) or not report_shares.RUN_PATTERN.fullmatch(run):
+            return {}
+        manifest = json.loads((PRIVATE.parent / run / "source-commits.json").read_text())
+        commits = manifest["source_commits"]
+        if not isinstance(commits, dict) or not isinstance(manifest["projects"], list):
+            return {}
+        return {name: sha for name, sha in commits.items()
+                if name in manifest["projects"] and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}
+
+
 def poll_main() -> None:
     if not WATCH_UPSTREAM_MAIN:
         return
     changes = {}
     seen_updates = {}
+    baseline = last_full_commits() if any(
+        config.get("enabled") and name not in STATE["seen"] for name, config in PROJECTS.items()
+    ) else {}
     for name, config in PROJECTS.items():
         if not config.get("enabled", False):
             continue
         try:
             remote_sha = git_sha(config["repo"], remote=True)
             local_sha = git_sha(config["repo"], remote=False)
-            previous = STATE["seen"].get(name)
+            previous = STATE["seen"].get(name, baseline.get(name))
             if (previous is not None and remote_sha != previous) or (
                 previous is None and remote_sha != local_sha
             ):

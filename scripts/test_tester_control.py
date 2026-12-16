@@ -346,6 +346,8 @@ class TesterControlTests(unittest.TestCase):
         self.assertEqual(set(projects), {"book", "agent"})
         self.assertTrue(projects["book"]["enabled"])
         self.assertFalse(projects["agent"]["enabled"])
+        with patch.object(control, "LOCAL_SOURCE_MODE", True):
+            self.assertFalse(control.load_config()["agent"]["enabled"])
 
     def test_test_only_runs_single_playwright_project_without_git_or_deploy(self):
         control = self.module
@@ -391,6 +393,32 @@ class TesterControlTests(unittest.TestCase):
         self.assertEqual(control.STATE["recent"][0]["result"], "passed")
         self.assertEqual(control.STATE["recent"][0]["report"],
                          "/report/runs/2026-10-17_10-00-00+0800/index.html")
+
+    def test_first_source_poll_uses_full_run_commits_and_ignores_unexecuted_dependencies(self):
+        control = self.module
+        control.LOCAL_SOURCE_MODE = True
+        control.PROJECTS["node"] = {"repo": "/tmp/node", "enabled": True}
+        stamp = "2026-12-16_03-00-00+0800"
+        run = control.PRIVATE.parent / stamp
+        run.mkdir()
+        (run / "source-commits.json").write_text(json.dumps({
+            "projects": ["router"], "source_commits": {"router": "b" * 40, "node": "d" * 40}
+        }))
+        with patch.object(control, "latest_summary", return_value={"run": stamp}), \
+             patch.object(control, "git_sha", side_effect=["b" * 40, "a" * 40, "d" * 40, "c" * 40]):
+            control.poll_main()
+        self.assertEqual(control.STATE["pending"][0]["projects"], ["node"])
+        self.assertEqual(control.STATE["seen"]["router"], "b" * 40)
+
+    def test_missing_main_does_not_kill_polling(self):
+        control = self.module
+        control.LOCAL_SOURCE_MODE = True
+        control.PROJECTS["node"] = {"repo": "/tmp/node", "enabled": True}
+        responses = [SimpleNamespace(stdout=sha) for sha in ("", "b" * 40, "a" * 40)]
+        with patch.object(control.subprocess, "run", side_effect=responses):
+            control.poll_main()
+        self.assertIn("router", control.STATE["poll_errors"])
+        self.assertEqual(control.STATE["pending"][0]["projects"], ["node"])
 
     def test_main_change_enqueues_new_commit(self):
         control = self.module
