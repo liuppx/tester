@@ -6,6 +6,7 @@
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import {
+  expectInitialLoginMode,
   loginWithWallet,
   PASSKEY_LOGIN_MODE,
   selectPasskeyLogin,
@@ -33,7 +34,8 @@ test(localizedTitle("【鉴权与登录准入 / E2E】 CH-008 未登录访问受
 test(localizedTitle("【鉴权与登录准入 / UI】 CH-009 登录页提供钱包身份和通行证入口", "CH-009 auth page offers wallet identity and passkey sign-in"), async ({ page }) => {
   skipIfNoService();
   await page.goto('/#/auth');
-  await expect(page.getByRole('heading', { name: WALLET_LOGIN })).toBeVisible();
+  await expectInitialLoginMode(page);
+  await selectWalletLogin(page);
   await expect(page.getByRole('button', { name: WALLET_LOGIN })).toBeEnabled();
   await selectPasskeyLogin(page);
   await selectWalletLogin(page);

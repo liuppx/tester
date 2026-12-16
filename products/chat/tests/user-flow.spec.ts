@@ -1,6 +1,6 @@
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
-import { WALLET_LOGIN } from '../helpers/chat-auth';
+import { expectInitialLoginMode } from '../helpers/chat-auth';
 
 function skipIfNoService() {
   test.skip(!baseURLFor('chat'), 'CHAT_BASE_URL not configured');
@@ -9,7 +9,8 @@ function skipIfNoService() {
 test(localizedTitle("【首页与导航 / UI】 对话首页正常渲染", "landing renders the chat home"), async ({ page }) => {
   skipIfNoService();
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: WALLET_LOGIN })).toBeVisible({ timeout: 20_000 });
+  await expectInitialLoginMode(page);
+  await expect(page).toHaveURL(/#\/auth(?:\?|$)/);
 });
 
 test(localizedTitle("【首页与导航 / UI】 导航中至少显示一个链接或菜单入口", "navigation surfaces at least one link or menu entry"), async ({ page }) => {
