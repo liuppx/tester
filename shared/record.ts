@@ -18,6 +18,7 @@
  * Tests that don't call `recorder.step` produce no artifacts — opt-in
  * by design.
  */
+import { screenshotStyle } from './screenshots';
 import type { Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -124,6 +125,7 @@ export class Recorder {
       }, { label });
     }
     await page.screenshot({
+      style: screenshotStyle,
       path: join(this.dir!, filename),
       fullPage: !isWalletExtensionPage,
     });

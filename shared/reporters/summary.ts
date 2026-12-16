@@ -24,6 +24,13 @@ class SummaryReporter implements Reporter {
   }
 
   onTestEnd(test: TestCase, result: TestResult): void {
+    // HTML replaces source paths with hashes. Preserve the distinction between
+    // Playwright failures and arbitrary testInfo.attach('screenshot', ...) calls.
+    for (const file of result.attachments) {
+      if (file.name === 'screenshot' && !/(?:^|[\\/])test-failed-\d+\.png$/.test(file.path ?? '')) {
+        file.name = 'private-screenshot';
+      }
+    }
     const project = test.parent.project()?.name ?? 'unknown';
     const bucket = stats[project] ?? (stats[project] = { passed: 0, failed: 0, skipped: 0, flaky: 0, timedOut: 0 });
     if (result.status === 'passed') bucket.passed += 1;

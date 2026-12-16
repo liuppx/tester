@@ -1,5 +1,6 @@
 import { defineConfig, devices, type Project } from '@playwright/test';
 import { baseURLFor, routerWebURLFor } from './shared/env';
+import { failureScreenshot } from './shared/screenshots';
 import { defaultReporters } from './shared/reporters';
 
 const HEADED = process.env.PWHEADLESS === '0';
@@ -76,7 +77,7 @@ const projects: Project[] = products.map((product: ProductName) => ({
     headless: !HEADED,
     launchOptions: { slowMo: SLOW_MO },
     trace: 'on-first-retry',
-    screenshot: 'only-on-failure',
+    screenshot: failureScreenshot,
     video: 'off',
     ...(product === 'chat' ? chatOverrides : {}),
     ...(product === 'social' ? {
@@ -91,6 +92,7 @@ const projects: Project[] = products.map((product: ProductName) => ({
 }));
 
 export default defineConfig({
+  metadata: { screenshotPolicy: 'masked-v1' },
   testDir: '.',
   // testDir is overridden per-project; this keeps the root happy when run with --list.
   testMatch: /.*\.spec\.ts$/,
@@ -107,7 +109,7 @@ export default defineConfig({
     headless: !HEADED,
     launchOptions: { slowMo: SLOW_MO },
     trace: 'on-first-retry',
-    screenshot: 'only-on-failure',
+    screenshot: failureScreenshot,
     video: 'off',
     actionTimeout: 10_000,
     navigationTimeout: 20_000,

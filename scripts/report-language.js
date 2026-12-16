@@ -29,7 +29,7 @@
   // The filename selects the test-title language. This is a full report switch,
   // not a DOM-only translation of test names or failure evidence.
   const language = location.pathname.endsWith('/full.en.html') ? 'en' : 'zh';
-  // A missing image may still be awaiting review in the private run.
+  // Restricted screenshots remain in the private run.
   function showImageNotice(image) {
     if (!(image instanceof HTMLImageElement) || !image.src.includes('/data/') || image.hidden) return;
     image.hidden = true;

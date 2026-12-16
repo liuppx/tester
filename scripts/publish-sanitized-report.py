@@ -69,7 +69,42 @@ def assert_clean(data: bytes, secrets: list[bytes]) -> None:
         raise RuntimeError('A key-shaped value remains in the report')
 
 
-def sanitize_metadata(name: str, raw: bytes, seen: set[str], secrets: list[bytes]) -> bytes:
+# These flows can reveal secrets outside known DOM fields. The tag covers
+# individual cases and describe blocks without relying on translated titles.
+PRIVATE_SPEC = re.compile(
+    r'^(?:wallet/(?:custody-|mpc-|popup-(?:import|backup|security|account-detail|send-|token-|create-tron))'
+    r'|router/(?:admin-channel|admin-token|personal-|token-|login-ui|topup)'
+    r'|warehouse/(?:access-keys|ui-s3|s3-credentials|password-change)'
+    r'|chat/(?:router-token|central-passport)|project/(?:admin\.|tokens)'
+    r'|social/(?:passport-qr|spa-login)|node/(?:passkey|notification-delivery))'
+)
+
+
+def allows_screenshot(test: dict, result: dict, item: dict) -> bool:
+    project = test.get('projectName', '')
+    location = test.get('location', {}).get('file', '')
+    prefix = f'products/{project}/tests/'
+    if (not project or not location.startswith(prefix) or not location.endswith('.spec.ts')
+            or '..' in Path(location).parts):
+        return False
+    if '@private-screenshot' in test.get('tags', []):
+        return False
+    annotations = {a.get('type') for a in [*test.get('annotations', []), *result.get('annotations', [])]}
+    if 'private-screenshot' in annotations:
+        return False
+    if item.get('name') == 'masked-screenshot':
+        # The HTML summary omits result annotations. Check the helper marker
+        # on the detailed result, which is the authority for each attachment.
+        if 'status' in result and 'custom-screenshot-mask' not in annotations:
+            return False
+    elif 'custom-screenshot-mask' in annotations or result.get('status') not in (None, 'failed', 'timedOut'):
+        return False
+    return (item.get('name') in ('screenshot', 'masked-screenshot')
+            and item.get('contentType') == 'image/png'
+            and not PRIVATE_SPEC.match(project + '/' + location.removeprefix(prefix)))
+
+
+def sanitize_metadata(name: str, raw: bytes, seen: set[str], images: dict[str, bool], secrets: list[bytes]) -> bytes:
     if not name.endswith('.json'):
         return raw
     value = json.loads(raw)
@@ -82,14 +117,13 @@ def sanitize_metadata(name: str, raw: bytes, seen: set[str], secrets: list[bytes
                 mime = item.get('contentType', '')
                 path = item.get('path')
                 if mime in evidence.IMAGES and path:
-                    if path not in seen:
-                        private = Path(os.environ['TESTER_PRIVATE_RUN'])
-                        if private.resolve().is_relative_to(TARGET.parent.resolve()):
-                            raise ValueError('Private evidence must be outside the published run')
-                        data = evidence.read_attachment(SOURCE.parent, path, evidence.IMAGES[mime])
-                        evidence.decode_image(data, Path(path).suffix[1:])
-                        evidence.write_file(private / path, data)
-                        seen.add(path)
+                    # Summary, details, retries and different cases may share one URL.
+                    # Decide once after inspecting every reference. A restriction wins.
+                    if not isinstance(path, str):
+                        raise ValueError('Invalid image path')
+                    if Path(path).suffix[1:] not in evidence.IMAGES[mime]:
+                        raise ValueError('Unexpected attachment type')
+                    images[path] = images.get(path, True) and allows_screenshot(test, result, item)
                     item.pop('body', None)
                 elif item.get('name') == 'error-context' and mime == 'text/markdown' and path:
                     if path not in seen:
@@ -117,11 +151,14 @@ if not match:
 secrets = configured_secrets()
 archive_buffer = io.BytesIO()
 seen = set()
+images = {}
 with zipfile.ZipFile(io.BytesIO(base64.b64decode(match.group(1)))) as original:
+    # Old reports were captured without the automatic masking policy.
+    policy = json.loads(original.read('report.json')).get('metadata', {}).get('screenshotPolicy')
     with zipfile.ZipFile(archive_buffer, 'w') as sanitized:
         for info in original.infolist():
             data = redact(original.read(info.filename), secrets)
-            data = sanitize_metadata(info.filename, data, seen, secrets)
+            data = sanitize_metadata(info.filename, data, seen, images, secrets)
             assert_clean(data, secrets)
             sanitized.writestr(info, data)
 
@@ -129,5 +166,17 @@ clean_html = redact(source[:match.start(1)], secrets)
 clean_html += base64.b64encode(archive_buffer.getvalue())
 clean_html += redact(source[match.end(1):], secrets)
 assert_clean(clean_html, secrets)
+if images:
+    private = Path(os.environ['TESTER_PRIVATE_RUN'])
+    if private.resolve().is_relative_to(TARGET.parent.resolve()):
+        raise ValueError('Private evidence must be outside the published run')
+    for path, allowed in images.items():
+        suffix = Path(path).suffix[1:]
+        data = evidence.read_attachment(SOURCE.parent, path, (suffix,))
+        pixels, fmt = evidence.decode_image(data, suffix)
+        evidence.write_file(private / path, data)
+        if allowed and policy == 'masked-v1':
+            evidence.publish_pixels(TARGET.parent / path, pixels, fmt)
+        seen.add(path)
 evidence.write_file(TARGET, clean_html)
 print(f'published sanitized report: {TARGET}, attachments={len(seen)}')

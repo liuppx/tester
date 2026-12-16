@@ -210,14 +210,14 @@ class PublicationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(target.read_bytes(), rendered)
 
-    def publish_fixture(self, attachments, private=None):
+    def publish_fixture(self, attachments, private=None, *, tests=None, policy=None):
         source = self.root / 'source/index.html'
         source.parent.mkdir(exist_ok=True)
-        test = {'results': [{'attachments': attachments}]}
+        tests = tests or [{'results': [{'attachments': attachments}]}]
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, 'w') as output:
-            output.writestr('report.json', json.dumps({'files': [{'tests': [test]}]}))
-            output.writestr('detail.json', json.dumps({'tests': [test]}))
+            output.writestr('report.json', json.dumps({'metadata': {'screenshotPolicy': policy}, 'files': [{'tests': tests}]}))
+            output.writestr('detail.json', json.dumps({'tests': tests}))
         source.write_bytes(b'<html>data:application/zip;base64,' +
                            base64.b64encode(archive.getvalue()) + b'</html>')
         return self.run_script('publish-sanitized-report.py', env={
@@ -232,6 +232,40 @@ class PublicationTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return {'name': name, 'contentType': content_type, 'path': relative}
+
+    def test_shares_only_protected_screenshots_and_restrictions_win_across_tests(self):
+        from PIL import Image, PngImagePlugin
+
+        def image(number, name='screenshot'):
+            buffer = io.BytesIO()
+            meta = PngImagePlugin.PngInfo()
+            meta.add_text('description', 'fixture metadata')
+            Image.new('RGB', (8, 8), (number, 20, 30)).save(buffer, format='PNG', pnginfo=meta)
+            return self.file_attachment(name, 'image/png', 'png', buffer.getvalue())
+
+        def case(*items, project='wallet', spec='dapp-warehouse', tags=None, annotations=None):
+            return {'projectName': project, 'location': {'file': f'products/{project}/tests/{spec}.spec.ts'},
+                    'tags': tags or [], 'results': [{'status': 'failed', 'attachments': items, 'annotations': annotations or []}]}
+
+        ordinary, tagged, mixed, automatic, imported, channel = [image(n) for n in range(6)]
+        custom = image(6, 'masked-screenshot')
+        arbitrary = image(7, 'upload')
+        unmarked = image(8, 'masked-screenshot')
+        tests = [case(ordinary, mixed, arbitrary, unmarked), case(tagged, mixed, tags=['@private-screenshot']),
+                 case(automatic, custom, annotations=[{'type': 'custom-screenshot-mask'}]),
+                 case(imported, spec='popup-import-privatekey'),
+                 case(channel, project='router', spec='personal-channel-ui')]
+        result = self.publish_fixture([], tests=tests, policy='masked-v1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public = self.root / 'public/runs' / STAMP
+        private = self.root / 'private' / STAMP
+        self.assertEqual(len(list((private / 'data').iterdir())), 9)
+        self.assertEqual({f.name for f in (public / 'data').iterdir()},
+                         {Path(a['path']).name for a in [ordinary, custom]})
+        for item in [ordinary, custom]:
+            with Image.open(public / item['path']) as shared:
+                self.assertNotIn('description', shared.info)
+                self.assertEqual(shared.getpixel((0, 0))[1:], (20, 30))
 
     def test_screenshots_archived_once_reviewed_after_publication_and_context_redacted(self):
         from PIL import Image
@@ -290,6 +324,21 @@ class PublicationTests(unittest.TestCase):
         invalid['path'] = '../file.png'
         self.assertIn('Invalid Playwright', self.publish_fixture([invalid]).stderr)
         self.assertEqual(target.read_text(), 'previous report')
+
+    def test_failure_hints_group_timeouts_and_failures_by_frame_without_error_payload(self):
+        root = ET.Element('testsuite')
+        for tag, message in [('error', 'TimeoutError: locator.click: Timeout'),
+                             ('failure', 'Error: expect(locator).toBeVisible() failed'),
+                             ('error', 'connect ECONNREFUSED'), ('failure', 'Error: expect(received).toBe(expected)'),
+                             ('failure', 'Unknown')]:
+            case = ET.SubElement(root, 'testcase', classname='products/chat/tests/auth.spec.ts', name='test')
+            ET.SubElement(case, tag).text = message + '\n    at products/chat/helpers/chat-auth.ts:11:2\nprivate payload'
+        ET.ElementTree(root).write(self.junit)
+        page = project_report.render(self.junit, STAMP)
+        self.assertIn('chat · 定位器与页面行为待核对 · products/chat/helpers/chat-auth.ts:11<strong>2 项', page)
+        for label in ('环境或依赖异常', '业务断言不符', '待归因'):
+            self.assertIn(label, page)
+        self.assertNotIn('private payload', page)
 
     def test_project_overview_escapes_titles_and_preserves_skips(self):
         self.junit.write_text(JUNIT.replace('first', '&lt;script&gt;bad&lt;/script&gt;'),
@@ -474,7 +523,7 @@ exit "${FAKE_EXIT:-1}"
             self.assertIn('tester-project-menu', (public / 'full.html').read_text())
             self.assertLessEqual(summary['started_at'], summary['finished_at'])
 
-    def test_full_and_project_runs_archive_screenshots_outside_shared_directory(self):
+    def test_full_and_project_runs_publish_masked_screenshots(self):
         from PIL import Image
         buffer = io.BytesIO()
         Image.new('RGB', (4, 4)).save(buffer, format='PNG')
@@ -483,8 +532,10 @@ exit "${FAKE_EXIT:-1}"
         attachment = {'name': 'screenshot', 'path': 'data/' + name, 'contentType': 'image/png'}
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, 'w') as zipped:
-            zipped.writestr('report.json', json.dumps({'files': [{'tests': [
-                {'results': [{'attachments': [attachment]}]}]}]}))
+            test = {'projectName': 'chat', 'location': {'file': 'products/chat/tests/user-flow.spec.ts'},
+                    'results': [{'attachments': [attachment]}]}
+            zipped.writestr('report.json', json.dumps({'metadata': {'screenshotPolicy': 'masked-v1'},
+                                                        'files': [{'tests': [test]}]}))
         encoded = base64.b64encode(archive.getvalue()).decode()
         html = f'<html><head></head><body>data:application/zip;base64,{encoded}</body></html>'
         with tempfile.TemporaryDirectory() as temporary:
@@ -500,7 +551,7 @@ exit "${FAKE_EXIT:-1}"
                 summary = json.loads((public / prefix / 'latest.json').read_text())
                 stored = root / 'private' / prefix / summary['run'] / 'data' / name
                 self.assertEqual(stored.read_bytes(), screenshot)
-                self.assertFalse((public / prefix / 'runs' / summary['run'] / 'data' / name).exists())
+                self.assertTrue((public / prefix / 'runs' / summary['run'] / 'data' / name).is_file())
 
     def test_failed_publication_retains_previous_report(self):
         with tempfile.TemporaryDirectory() as temporary:

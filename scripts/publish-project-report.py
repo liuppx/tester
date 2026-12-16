@@ -318,16 +318,52 @@ def skip_info(case: ET.Element) -> tuple[str, str]:
     return 'unmarked', ''
 
 
+def failure_hint(case: ET.Element) -> tuple[str, str]:
+    """Group by observable signal and first Tester frame, never by raw error text."""
+    error = next(child for child in case if child.tag in ('failure', 'error'))
+    text = re.sub(r'\x1b\[[0-9;]*m', '', error.text or error.get('message', ''))
+    frame = re.search(r'(?m)^\s*at (?:.*?\()?((?:products|shared)/[\w./-]+\.ts:\d+)', text)
+    location = frame[1] if frame else ''
+    # Ignore source excerpts after the first stack frame.
+    head = text[:frame.start() if frame else 1600]
+    if re.search(r'ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_CONNECTION_REFUSED|ENOSPC|Executable doesn.t exist', head):
+        return '环境或依赖异常', location
+    if re.search(r'strict mode violation|TimeoutError: locator\.|expect\(locator\)|waiting for getByRole', head):
+        return '定位器与页面行为待核对', location
+    if re.search(r'Error: expect\(received\)|Expected:|Expected substring:', head):
+        return '业务断言不符，待核对产品与预期', location
+    if 'TimeoutError:' in head or 'Test timeout of' in head:
+        return '等待超时，待排查', location
+    return '待归因', location
+
+
+def failure_groups(groups, secrets) -> str:
+    if not groups:
+        return ''
+    blocks = []
+    for (project, hint, frame), names in sorted(groups.items(), key=lambda entry: -len(entry[1])):
+        label = ' · '.join(filter(None, (project, hint, frame)))
+        rows = ''.join(f'<li>{public_text(name, secrets)}</li>' for name in names)
+        blocks.append(f'<details class="skip-group"><summary>{public_text(label, secrets)}'
+                      f'<strong>{len(names)} 项</strong></summary><ul class="cases">{rows}</ul></details>')
+    return ('<section class="skip-breakdown"><h2>失败排查</h2>'
+            '<p class="hint">按项目、失败现象和首个测试代码位置分组。优先检查集中的失败，根因需结合用例和产品版本确认。</p>'
+            + ''.join(blocks) + '</section>')
+
+
 def render(junit: Path, stamp: str) -> str:
     secrets = configured_secrets()
     groups: dict[str, list[CaseResult]] = defaultdict(list)
     skipped: dict[str, list[tuple[str, CaseResult]]] = defaultdict(list)
+    failures = defaultdict(list)
     for case in ET.parse(junit).getroot().iter('testcase'):
         match = PROJECT_FROM_CLASS.search(case.attrib.get('classname', ''))
         project = match.group(1) if match else 'other'
         kind, reason = skip_info(case)
         result = CaseResult(status_of(case), case.attrib.get('name', 'Unnamed test'), kind, reason)
         groups[project].append(result)
+        if result.status == 'failed':
+            failures[(project, *failure_hint(case))].append(result.name)
         if kind:
             skipped[kind].append((project, result))
 
@@ -438,7 +474,7 @@ def render(junit: Path, stamp: str) -> str:
 .log-language{display:flex;align-items:center;gap:7px;color:#5f6b7a;font-size:13px}.log-language select{padding:8px;border:1px solid #bed4e9;border-radius:8px;background:#fff;color:#17212f}
 .skip-breakdown{margin:24px 0}.skip-breakdown h2{font-size:20px;margin:0 0 8px}.skip-breakdown .hint{margin-bottom:12px}
 .skip-group{background:#fff;border:1px solid #dde4ec;border-radius:10px;margin:8px 0;overflow:hidden}
-.skip-group summary{display:flex;justify-content:space-between;gap:12px;cursor:pointer;padding:13px 18px;font-weight:600}
+.skip-group summary{overflow-wrap:anywhere;display:flex;justify-content:space-between;gap:12px;cursor:pointer;padding:13px 18px;font-weight:600}
 .skip-group p{margin:0;padding:0 18px 12px;color:#5f6b7a;font-size:13px}
 .skip-group .cases{padding:0 18px 12px}.case-project{flex:0 0 105px;color:#5f6b7a;text-transform:capitalize}
 .skip-detail{display:block;color:#69778a;font-size:12px;margin-top:3px;overflow-wrap:anywhere}
@@ -446,6 +482,7 @@ def render(junit: Path, stamp: str) -> str:
 </style></head><body><main>
 <div class="top"><div><h1>Tester 测试环境报告</h1><p class="subtitle">运行时间：$run_time（北京时间） · $project_count 个项目$version_line</p></div><div class="actions"><label class="log-language" for="log-language">项目日志语言 <select id="log-language"><option value="zh">中文</option><option value="en">English</option></select></label><a class="detail report-center-return" href="/report/">返回报告中心</a><a class="detail" href="/">手动测试</a><a class="detail" href="full.html">查看 Playwright 详细报告 →</a></div></div>
 <div class="totals"><div class="total"><span>用例总数</span><b>$total</b></div><div class="total"><span>通过</span><b>$passed</b></div><div class="total"><span>失败</span><b>$failed</b></div><div class="total"><span>跳过</span><b>$skipped</b></div></div>
+${failure_groups}
 <section class="skip-breakdown"><h2>跳过分类</h2><p class="hint">按跳过原因归类；即使代码调用了 skip，也可能是环境或测试前提不足。这些用例均不计入通过。</p>
 ${skip_groups}</section>
 <p class="hint">按项目查看结果，点击项目名称展开用例；错误步骤和附件请打开详细报告。</p>
@@ -483,6 +520,7 @@ ${projects}
         passed=totals['passed'],
         failed=totals['failed'],
         skipped=totals['skipped'],
+        failure_groups=failure_groups(failures, secrets),
         skip_groups='\n'.join(skip_blocks),
         projects='\n'.join(blocks),
     )

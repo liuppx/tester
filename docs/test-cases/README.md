@@ -20,6 +20,30 @@
 
 不要在本 README 或产品文档手工维护“当前通过率”。实时 pass/fail/skip 来自某次报告，应与运行模式、Tester 版本、产品 commit 和报告链接一起查看。用例文档中的“已实现”表示存在自动化映射，不代表最近一次运行通过，也不代表当前 GPU 环境具备所需依赖。
 
+## 截图与敏感场景
+
+普通用例使用项目根配置的 Playwright 失败截图。使用独立测试数据，在仓库内维护测试代码和规则，真实凭证只从受保护的运行配置读取。不要在用例标题、日志、断言消息或附件中输出凭证。
+
+1. 自动截图会隐藏密码输入框、钱包地址等已知控件。可在产品页面用 `data-tester-private` 标记需要隐藏的元素。隐藏只在截图期间生效。
+2. 若页面有额外敏感字段，在用例开始前关闭自动截图，再用 `attachMaskedScreenshot` 指定必须遮挡的元素。元素未出现时保留错误，不降级为未遮挡截图。普通 `testInfo.attach` 图片只供私有归档。
+3. 无法可靠定位敏感内容时，在测试或测试组上设置 `{ tag: '@private-screenshot' }`。已有的高风险场景由 `scripts/publish-sanitized-report.py` 中的 `PRIVATE_SPEC` 兜底。重命名用例文件时同时核对策略。
+4. 涉及有效登录二维码、真实密钥、助记词等不应留存的内容时，使用 `test.use({ screenshot: 'off', trace: 'off', video: 'off' })` 并避免手动采集，改用不含敏感值的阶段和业务结果断言。
+
+示例中仅采集带有自定义遮挡的截图。将定位器替换为产品实际提供的字段。
+
+```ts
+import { attachMaskedScreenshot } from '../../../shared/screenshots';
+
+test.use({ screenshot: 'off', trace: 'off', video: 'off' });
+test('订单详情展示归属', async ({ page }, info) => {
+  await page.goto('/orders/current');
+  await attachMaskedScreenshot(page, info, [page.getByTestId('customer-email')]);
+  await expect(page.getByTestId('owner')).toHaveText('测试用户');
+});
+```
+
+新增规则时用合成数据验证一次失败路径，分别检查管理员报告和分享报告，确认预期遮挡、普通页面证据与受限附件的可见性。详见[报告运维手册](../operations/reports.md#自动分享规则)。
+
 ## 脑图解析格式
 
 控制服务从产品 Markdown 读取二级标题作为功能模块，读取以下格式的三级标题作为用例节点：
