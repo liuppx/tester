@@ -24,7 +24,7 @@ import { test, expect, baseURLFor } from '../fixtures';
 
 import { loadWalletContext, teardownWalletContext } from '../helpers/extension';
 import { stubPublicEndpoints } from '../helpers/network';
-import { switchToEthereumNetwork, waitForApproval } from '../helpers/popup';
+import { switchToEthereumNetwork, approveAccountRequest } from '../helpers/popup';
 
 const TEST_PASSWORD = 'E2E-password-2026';
 const TEST_WALLET_NAME = 'E2E Wallet';
@@ -124,31 +124,8 @@ test(localizedTitle("【dApp 连接与 Provider / DAPP】 WL-DAPP-008 仓库可�
       { timeout: 20_000 },
     );
 
-    // Trigger eth_requestAccounts in the page. We do this directly so the
-    // test doesn't depend on warehouse's UI being in a particular state
-    // — what we're proving is that approval flow works end-to-end.
-    await dapp.evaluate(() => {
-      void (globalThis as any).ethereum
-        .request({ method: 'eth_requestAccounts' })
-        .then((accounts: unknown[]) => sessionStorage.setItem('__walletAccounts', JSON.stringify(accounts)))
-        .catch((error: unknown) => sessionStorage.setItem('__walletAccountsError', String(error)));
-    });
-
-    // The wallet opens an approval window — capture it and approve.
-    const approval = await waitForApproval(ctx.context, ctx.extensionId, { requestType: 'connect' });
-    // The approval HTML lives in approval.html; the connect view has its
-    // own confirm button. Selector name comes from the wallet repo's
-    // approval view (#approveConnect is the canonical id).
-    await approval.locator('#approveConnect').click({ timeout: 10_000 });
-
-    await expect.poll(async () =>
-      dapp.evaluate(() => sessionStorage.getItem('__walletAccounts')),
-    ).not.toBeNull();
-    const accounts = await dapp.evaluate(() =>
-      JSON.parse(sessionStorage.getItem('__walletAccounts') || '[]'),
-    );
-    expect(accounts).toHaveLength(1);
-    expect(accounts[0]).toMatch(/^0x[\da-fA-F]{40}$/);
+    const accounts = await approveAccountRequest(dapp, ctx.extensionId);
+    expect(accounts).toEqual([expect.stringMatching(/^0x[\da-fA-F]{40}$/)]);
   } finally {
     await teardownWalletContext(ctx);
   }

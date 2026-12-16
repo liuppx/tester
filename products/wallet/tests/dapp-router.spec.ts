@@ -23,7 +23,7 @@ import { test, expect, routerWebURLFor } from '../fixtures';
 
 import { loadWalletContext, teardownWalletContext } from '../helpers/extension';
 import { stubPublicEndpoints } from '../helpers/network';
-import { createAndUnlockWallet, waitForApproval } from '../helpers/popup';
+import { createAndUnlockWallet, approveAccountRequest } from '../helpers/popup';
 
 function skipIfNoRouterSPA() {
   test.skip(!routerWebURLFor(), 'ROUTER_WEB_URL or ROUTER_BASE_URL not configured');
@@ -98,27 +98,8 @@ test(localizedTitle("【dApp 连接与 Provider / DAPP】 WL-DAPP-008 路由器�
       { timeout: 20_000 },
     );
 
-    // Fire eth_requestAccounts directly — the test doesn't depend on
-    // the router SPA's click flow being in a particular state, just on
-    // the wallet's approval flow.
-    const accountsPromise = dapp.evaluate(async () => {
-      try {
-        const accs = await (globalThis as any).ethereum.request({ method: 'eth_requestAccounts' });
-        return { ok: true, accounts: accs };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-    });
-
-    const approval = await waitForApproval(ctx.context, ctx.extensionId, { requestType: 'connect' });
-    await approval.locator('#approveConnect').click({ timeout: 10_000 });
-
-    const result = await accountsPromise;
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.accounts).toHaveLength(1);
-      expect(result.accounts[0]).toMatch(/^0x[\da-fA-F]{40}$/);
-    }
+    const accounts = await approveAccountRequest(dapp, ctx.extensionId);
+    expect(accounts).toEqual([expect.stringMatching(/^0x[\da-fA-F]{40}$/)]);
   } finally {
     await teardownWalletContext(ctx);
   }

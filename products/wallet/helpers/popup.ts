@@ -16,6 +16,7 @@
  * which is the source of truth for popup flows.
  */
 import type { BrowserContext, Page } from '@playwright/test';
+import type { Eip1193Provider } from 'ethers';
 
 import { getExtensionId } from './extension';
 
@@ -385,4 +386,24 @@ export async function waitForApproval(
     timeout,
   });
   return approvalPage;
+}
+
+/** Listen before requesting accounts so a fast approval window cannot be missed. */
+export async function approveAccountRequest(dapp: Page, extensionId: string): Promise<unknown> {
+  const [, accounts] = await Promise.all([
+    waitForApproval(dapp.context(), extensionId, { requestType: 'connect' }).then(async approval => {
+      await approval.locator('#approveConnect').click({ timeout: 10_000 });
+    }),
+    dapp.evaluate(async () => {
+      try {
+        const { ethereum } = globalThis as typeof globalThis & { ethereum: Eip1193Provider };
+        return await ethereum.request({ method: 'eth_requestAccounts' });
+      } catch (error) {
+        // Only expose the EIP-1193 code in reports, never arbitrary provider data.
+        const code = (error as { code?: unknown } | null)?.code;
+        throw new Error(`eth_requestAccounts rejected (code: ${Number.isInteger(code) ? code : 'unknown'})`);
+      }
+    }),
+  ]);
+  return accounts;
 }
