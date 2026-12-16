@@ -346,7 +346,8 @@ def start_node_fixture(
         owner = credentials["owner"]
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", owner):
             raise RuntimeError("Node database owner is not a safe PostgreSQL role name")
-        config = fixture / "config.js"
+        # The runtime can be nested under Tester's ES module package.
+        config = fixture / "config.cjs"
         overrides = {
             "database": {"database": database},
             "secrets": {"file": str(fixture / "secrets.enc.json"), "passwordFile": str(fixture / "password")},
@@ -865,7 +866,7 @@ def start_social_short_ttl_issuer(repo: Path, runtime: Path, logs: Path, env: di
                                    stderr=subprocess.STDOUT, start_new_session=True)
     started.append({"name": "social-short-ttl", "pid": process.pid, "cwd": str(runtime), "command": command})
     url = f"http://127.0.0.1:{port}"
-    wait_port(url)
+    wait_port(url, process=process, log_path=logs / "social-short-ttl.log")
     return url
 
 
@@ -888,7 +889,7 @@ def start_chat_access_code_instance(primary: Path, source_root: Path, runtime: P
         gated = subprocess.Popen(gated_command, cwd=variant, env=env,
                                  stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
     started.append({"name": "chat-access-code", "pid": gated.pid, "cwd": str(variant), "command": gated_command})
-    wait_port(gated_url)
+    wait_port(gated_url, process=gated, log_path=logs / "chat-access-code.log")
     # Next dev compiles the config route on first request. Finish this during
     # source preflight, before Playwright's API request timeout starts.
     with urlopen(gated_url + "/api/config", timeout=90) as response:
@@ -1064,13 +1065,17 @@ def build_node_web(web: Path, sha: str, env: dict[str, str]) -> None:
     stamp.write_text(build_key, encoding="utf-8")
 
 
-def wait_port(url: str, timeout: float | None = None) -> None:
+def wait_port(url: str, timeout: float | None = None, *, process: subprocess.Popen | None = None,
+              log_path: Path | None = None) -> None:
     parsed = urlparse(url)
     if parsed.hostname not in LOOPBACK_HOSTS or not parsed.port:
         return
     wait_seconds = timeout or int(os.environ.get("TESTER_LOCAL_SERVICE_START_TIMEOUT", "300"))
     deadline = time.time() + wait_seconds
     while time.time() < deadline:
+        # A launcher may exit successfully after starting a background service.
+        if process is not None and (code := process.poll()) not in (None, 0):
+            raise RuntimeError(f"service on port {parsed.port} failed with exit code {code}; see {log_path}")
         if tcp_ready(parsed.hostname, parsed.port):
             return
         time.sleep(1)
@@ -1092,7 +1097,7 @@ def start_router_peer(cwd: Path, runtime: Path, logs: Path, config: Path, env: d
                                 start_new_session=True)
     started.append({"name": "router-peer", "pid": peer.pid, "cwd": str(cwd), "command": command})
     url = f"http://127.0.0.1:{port}"
-    wait_port(url)
+    wait_port(url, process=peer, log_path=logs / "router-peer.log")
     verify_router_listener(url)
     return url
 
@@ -1383,7 +1388,7 @@ def start(args: argparse.Namespace) -> int:
                         cwd, args.runtime, logs, process_env, started,
                     )
             elif url_key:
-                wait_port(overrides[url_key])
+                wait_port(overrides[url_key], process=process, log_path=log_path)
             if name == "project-api":
                 with (logs / "project-seed.log").open("a", encoding="utf-8") as stream:
                     # The provisioner writes the initial password to its output.
@@ -1445,7 +1450,7 @@ def start(args: argparse.Namespace) -> int:
                 started.append({"name": "router-restricted", "pid": restricted.pid, "cwd": str(cwd),
                                 "command": restricted_command})
                 restricted_url = f"http://127.0.0.1:{restricted_port}"
-                wait_port(restricted_url)
+                wait_port(restricted_url, process=restricted, log_path=logs / "router-restricted.log")
                 verify_router_listener(restricted_url)
                 router_test_env["ROUTER_RESTRICTED_BASE_URL"] = restricted_url
             if name == "node-api" and should_update_node_identity_redirect(projects):

@@ -435,6 +435,43 @@ class LocalSourceModeTests(unittest.TestCase):
             self.assertIn("'CRUD', 0, 0", sql)
             self.assertIn("ON CONFLICT (username) DO NOTHING", sql)
 
+    def test_node_fixture_loads_inside_tester_es_module_directory(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "package.json").write_text('{"type":"module"}')
+            repo = root / "node"
+            repo.mkdir()
+            (repo / "package.json").write_text('{"type":"commonjs"}')
+            (repo / "config.js").write_text("module.exports = { database: { database: 'original' } };")
+            vault = subprocess.CompletedProcess([], 0, '{"owner":"tester","admin":"fixture"}', "")
+            with mock.patch.object(manager.subprocess, "run", return_value=vault), \
+                 mock.patch.object(manager, "node_test_database"):
+                config, _ = manager.start_node_fixture(repo, repo, root, "isolated")
+            result = subprocess.check_output([
+                "node", "-e", "console.log(require(process.argv[1]).database.database)", str(config),
+            ], text=True)
+            self.assertEqual(result.strip(), "isolated")
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+
+    def test_port_wait_detects_failed_launcher_without_waiting_for_timeout(self):
+        manager = load_manager()
+        process = mock.Mock()
+        process.poll.return_value = 1
+        with mock.patch.object(manager, "tcp_ready", return_value=False), \
+             mock.patch.object(manager.time, "sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "exit code 1.*node-api.log"):
+                manager.wait_port("http://127.0.0.1:18100", process=process, log_path=Path("node-api.log"))
+            sleep.assert_not_called()
+
+    def test_port_wait_accepts_successful_background_launcher(self):
+        manager = load_manager()
+        process = mock.Mock()
+        process.poll.return_value = 0
+        with mock.patch.object(manager, "tcp_ready", side_effect=[False, True]), \
+             mock.patch.object(manager.time, "sleep"):
+            manager.wait_port("http://127.0.0.1:18100", process=process, log_path=Path("node-api.log"))
+
     def test_node_local_config_rewrites_identity_origins_with_isolated_ports(self):
         manager = load_manager()
         with tempfile.TemporaryDirectory() as folder:
