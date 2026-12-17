@@ -314,6 +314,24 @@ class LocalSourceModeTests(unittest.TestCase):
             with mock.patch.object(manager.subprocess, "run") as run:
                 manager.ensure_npm_dependencies("node", repo, repo, Path(folder) / "runtime", {}, Path(folder) / "logs")
             self.assertEqual(run.call_args.kwargs["env"]["NPM_CONFIG_LEGACY_PEER_DEPS"], "true")
+            self.assertIn("--fetch-retries=5", run.call_args.args[0])
+            self.assertIn("--fetch-retry-maxtimeout=30000", run.call_args.args[0])
+
+    def test_npm_dependency_install_retries_transient_download_failure(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "chat"
+            repo.mkdir()
+            (repo / "package.json").write_text('{"name":"chat-test"}\n')
+            failures = [subprocess.CalledProcessError(1, ["npm"]), None]
+            with mock.patch.object(manager.subprocess, "run", side_effect=failures) as run, \
+                 mock.patch.object(manager.time, "sleep") as sleep:
+                manager.ensure_npm_dependencies("chat", repo, repo, Path(folder) / "runtime", {}, Path(folder) / "logs")
+            self.assertEqual(run.call_count, 2)
+            sleep.assert_called_once_with(1)
+            log = (Path(folder) / "logs" / "npm-chat-chat.log").read_text()
+            self.assertIn("attempt 1/3", log)
+            self.assertIn("retrying in 1s", log)
 
     def test_go_build_disables_worktree_vcs_stamp_only(self):
         source = (ROOT / "scripts/local-source-services.py").read_text()

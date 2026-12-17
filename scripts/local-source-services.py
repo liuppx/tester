@@ -1005,6 +1005,17 @@ def ensure_npm_dependencies(project: str, repo: Path, package_dir: Path, runtime
     if marker.exists() and node_modules.is_dir():
         return
     command = ["npm", "ci", "--no-audit", "--no-fund"] if lock.is_file() else ["npm", "install", "--no-audit", "--no-fund", "--package-lock=false"]
+    # A source-mode batch must not fail because a single package mirror or a
+    # GitHub release asset resets its connection. npm's default retry policy is
+    # short for large tarballs such as Chat's realtime client. Keep the exact
+    # dependency tree and retry the complete install so a partially populated
+    # node_modules directory cannot be mistaken for a valid build.
+    command.extend([
+        "--fetch-retries=5",
+        "--fetch-retry-factor=2",
+        "--fetch-retry-mintimeout=1000",
+        "--fetch-retry-maxtimeout=30000",
+    ])
     process_env = dict(env)
     process_env.setdefault("NPM_CONFIG_REGISTRY", "https://registry.npmmirror.com")
     if not lock.is_file():
@@ -1014,8 +1025,26 @@ def ensure_npm_dependencies(project: str, repo: Path, package_dir: Path, runtime
         process_env.setdefault("NPM_CONFIG_LEGACY_PEER_DEPS", "true")
     log_path = logs / f"npm-{project}-{package_dir.name}.log"
     logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        attempts = int(process_env.get("TESTER_NPM_INSTALL_ATTEMPTS", "3"))
+    except ValueError as exc:
+        raise RuntimeError("TESTER_NPM_INSTALL_ATTEMPTS must be a positive integer") from exc
+    if attempts < 1:
+        raise RuntimeError("TESTER_NPM_INSTALL_ATTEMPTS must be a positive integer")
     with log_path.open("w", encoding="utf-8") as stream:
-        subprocess.run(command, cwd=package_dir, env=process_env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        for attempt in range(1, attempts + 1):
+            stream.write(f"npm dependency install attempt {attempt}/{attempts}: {' '.join(command)}\n")
+            stream.flush()
+            try:
+                subprocess.run(command, cwd=package_dir, env=process_env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+                break
+            except subprocess.CalledProcessError:
+                if attempt >= attempts:
+                    raise
+                delay = min(30, 2 ** (attempt - 1))
+                stream.write(f"npm dependency install failed, retrying in {delay}s\n")
+                stream.flush()
+                time.sleep(delay)
     marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     marker.write_text(json.dumps({"project": project, "lock_sha256": lock_hash}) + "\n", encoding="utf-8")
 
