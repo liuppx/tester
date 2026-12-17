@@ -26,7 +26,7 @@ import sys
 import tempfile
 import time
 from urllib.parse import unquote, urlparse, urlunparse
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from local_test_readiness import DEFAULT_CONFIG, LOOPBACK_HOSTS, configured_source_remote, read_env, select_projects
@@ -142,6 +142,27 @@ def router_fixture_env(config: Path, database: str, url: str) -> dict[str, str]:
     }
     return {f"ROUTER_{suite}_E2E_{key}": value for suite in ("RESPONSES", "GROUP_ROUTE")
             for key, value in fixture.items()}
+
+
+def grant_project_test_role(cwd: Path, env: dict[str, str], project_url: str, fixture: dict[str, str]) -> None:
+    """Register an ordinary member in the disposable instance, then grant that member the role."""
+    target = urlparse(project_url)
+    if target.scheme != "http" or target.hostname not in LOOPBACK_HOSTS or not target.port:
+        raise RuntimeError("Project fixtures require a loopback Project URL")
+    body = json.dumps({
+        "type": "reg", "email": fixture["PROJECT_TEST_MEMBER_EMAIL"], "password": fixture["PROJECT_TEST_MEMBER_PASSWORD"],
+    }).encode()
+    request = Request(project_url.rstrip("/") + "/api/users/login", data=body,
+                      headers={"Content-Type": "application/json"})
+    with urlopen(request, timeout=30) as response:
+        registered = json.load(response)
+    if registered.get("ret") != 1 or not registered.get("data", {}).get("userid"):
+        raise RuntimeError("Could not register the Project test member")
+    userid = int(registered["data"]["userid"])
+    subprocess.run(
+        ["./cmd", "ensure-admin", f"--userid={userid}"], cwd=cwd, env=env, check=True,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+    )
 
 
 def local_router_identity_callback_url(router_url: str) -> str:
@@ -1335,8 +1356,8 @@ def start(args: argparse.Namespace) -> int:
                 process_env.update(create_project_test_database(database, service_ports["mysql"]))
                 local_databases.append({"engine": "mysql", "name": database})
                 project_test_env = {
-                    "PROJECT_ADMIN_EMAIL": "tester-admin@e2e.local",
-                    "PROJECT_ADMIN_PASSWORD": "Aa1!" + secrets.token_hex(12),
+                    "PROJECT_TEST_MEMBER_EMAIL": "tester-member@e2e.local",
+                    "PROJECT_TEST_MEMBER_PASSWORD": "Aa1!" + secrets.token_hex(12),
                 }
             if name == "node-web":
                 build_node_web(cwd, shas["node"], process_env)
@@ -1391,21 +1412,12 @@ def start(args: argparse.Namespace) -> int:
                 wait_port(overrides[url_key], process=process, log_path=log_path)
             if name == "project-api":
                 with (logs / "project-seed.log").open("a", encoding="utf-8") as stream:
-                    # The provisioner writes the initial password to its output.
-                    # Retain migration and seed diagnostics without recording it.
                     subprocess.run(
                         ["php", "artisan", "db:seed", "--class=SettingsTableSeeder", "--force"],
                         cwd=cwd, env=process_env, stdout=stream, stderr=subprocess.STDOUT,
                         check=True, timeout=60,
                     )
-                admin = subprocess.run(
-                    ["php", "artisan", "dootask:ensure-admin", "--email=" + project_test_env["PROJECT_ADMIN_EMAIL"],
-                     "--password=" + project_test_env["PROJECT_ADMIN_PASSWORD"]],
-                    cwd=cwd, env=process_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    timeout=60, check=False,
-                )
-                if admin.returncode:
-                    raise RuntimeError("Could not provision the Project test administrator")
+                grant_project_test_role(cwd, process_env, overrides["PROJECT_BASE_URL"], project_test_env)
             if name == "warehouse-api" and warehouse_fixture and database_names.get("warehouse"):
                 seed_warehouse_fixture_user(
                     source_root / "warehouse" / "config.yaml",

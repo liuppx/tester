@@ -11,13 +11,9 @@
  * subsequent requests via the `token` request header (DooTask also accepts
  * `dootask-token`).
  *
- * Because the shared admin account (PROJECT_ADMIN_EMAIL) is captcha-locked
- * (DooTask sets a *forever* `code::<email>` cache flag after any failed login,
- * cleared only by a successful login with a valid captcha — which we cannot
- * OCR), the reliable way to obtain a fully authenticated session is to
- * register a throwaway account: registration is open (`reg=open`) and email
- * verification is off, so `type=reg` signs a usable token immediately and the
- * account is NOT captcha-locked.
+ * Register a throwaway member account to obtain a usable test session without
+ * relying on a shared or elevated account. Registration is open and email
+ * verification is disabled in isolated source-mode test deployments.
  *
  * Env vars consumed (indirectly, via callers):
  *   - PROJECT_BASE_URL   base URL of the live service (e.g. http://localhost:2222)
@@ -51,11 +47,8 @@ async function jsonOf<T = any>(res: { json(): Promise<any> }): Promise<Envelope<
 }
 
 /**
- * DooTask writes new dialog memberships into a single shared table
- * (pre_web_socket_dialog_users); concurrent workers routinely trip a MySQL
- * deadlock there. A deadlocked statement is rolled back, so retrying an
- * idempotent call (membership sync, exit, join, task move, …) is safe.
- * Retries only while the envelope reports a deadlock/serialization failure.
+ * Register a throwaway member account to obtain an isolated session without
+ * relying on a privileged operator account or prior login state.
  */
 export async function withDeadlockRetry<T extends Envelope>(fn: () => Promise<T>): Promise<T> {
   let body = await fn();

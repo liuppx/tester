@@ -25,6 +25,27 @@ def load_manager():
 
 
 class LocalSourceModeTests(unittest.TestCase):
+    def test_project_grants_the_registered_member_without_a_password_argument(self):
+        manager = load_manager()
+        fixture = {"PROJECT_TEST_MEMBER_EMAIL": "fixture@example.test", "PROJECT_TEST_MEMBER_PASSWORD": "fixture-value"}
+        with mock.patch.object(manager, "urlopen") as opened, mock.patch.object(manager.subprocess, "run") as run:
+            opened.return_value.__enter__.return_value.read.return_value = b'{"ret":1,"data":{"userid":42}}'
+            manager.grant_project_test_role(ROOT, {}, "http://127.0.0.1:2222", fixture)
+            self.assertEqual(json.loads(opened.call_args.args[0].data)["type"], "reg")
+            self.assertEqual(run.call_args.args[0], ["./cmd", "ensure-admin", "--userid=42"])
+
+    def test_project_fails_closed_if_registration_fails_or_target_is_not_local(self):
+        manager = load_manager()
+        fixture = {"PROJECT_TEST_MEMBER_EMAIL": "fixture@example.test", "PROJECT_TEST_MEMBER_PASSWORD": "fixture-value"}
+        with mock.patch.object(manager, "urlopen") as opened, mock.patch.object(manager.subprocess, "run") as run:
+            with self.assertRaises(RuntimeError):
+                manager.grant_project_test_role(ROOT, {}, "https://project.example.org", fixture)
+            opened.assert_not_called()
+            opened.return_value.__enter__.return_value.read.return_value = b'{"ret":0}'
+            with self.assertRaises(RuntimeError):
+                manager.grant_project_test_role(ROOT, {}, "http://127.0.0.1:2222", fixture)
+            run.assert_not_called()
+
     def test_full_run_selection_uses_validated_configured_projects(self):
         from local_test_readiness import select_projects
 

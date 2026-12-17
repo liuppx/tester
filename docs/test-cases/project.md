@@ -25,11 +25,11 @@
 | 十二、工作汇报 | 4 | 4 | 0 |
 | 十三、个人设置与账号安全 | 7 | 7 | 0 |
 | 十四、自动化访问令牌 | 7 | 7 | 0 |
-| 十五、团队/会员管理(管理员) | 6 | 6 | 0 |
+| 十五、团队/会员管理(管理员) | 9 | 9 | 0 |
 | 十六、搜索 | 4 | 4 | 0 |
 | 十七、系统、健康与错误异常 | 6 | 6 | 0 |
 | 十八、Agent 协作与自动化配置 | 5 | 5 | 0 |
-| **合计** | **149** | **149** | **0** |
+| **合计** | **152** | **152** | **0** |
 
 ---
 
@@ -135,7 +135,7 @@
 - 优先级:P1
 - 类型:API
 - 状态:✅ 已实现 — products/project/tests/admin.spec.ts
-- 前置条件:源码模式隔离实例及临时管理员。分别配置 `reg=close` 与 `reg=invite`
+- 前置条件:源码模式隔离实例及获授权的测试成员。分别配置 `reg=close` 与 `reg=invite`
 - 步骤:
   1. `reg=close` 时提交注册
   2. `reg=invite` 时提交空/错误 `invite`
@@ -919,7 +919,7 @@
 - 优先级:P2
 - 类型:API
 - 状态:✅ 已实现 — products/project/tests/admin.spec.ts
-- 前置条件:源码模式隔离实例及临时管理员。部门负责人对下属部门项目开放只读视角
+- 前置条件:源码模式隔离实例及获授权的测试成员。部门负责人对下属部门项目开放只读视角
 - 步骤:
   1. 以部门负责人 `api/project/one`/`column/lists` 读取
 - 预期结果:可只读查看,写操作仍被 `userProject` 拦截
@@ -1264,7 +1264,7 @@
 ### PJ-123 令牌审计记录
 - 优先级:P2
 - 类型:API
-- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次的临时管理员
+- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次中获授权的测试成员
 - 前置条件:管理员已登录，且加入了测试项目
 - 步骤:
   1. 创建一个限定测试项目的令牌
@@ -1296,8 +1296,8 @@
 ### PJ-126 管理员获取会员列表
 - 优先级:P1
 - 类型:API
-- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次的临时管理员
-- 前置条件:以管理员登录
+- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次中获授权的测试成员
+- 前置条件:已获授权的成员登录后切换到管理员模式
 - 步骤:
   1. `GET api/users/lists`
 - 预期结果:`ret=1`,返回会员分页列表
@@ -1305,8 +1305,8 @@
 ### PJ-127 管理员创建用户
 - 优先级:P1
 - 类型:API
-- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次的临时管理员
-- 前置条件:以管理员登录
+- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次中获授权的测试成员
+- 前置条件:已获授权的成员登录后切换到管理员模式
 - 步骤:
   1. `POST api/users/createuser` 提交新用户信息
   2. `api/users/lists` 确认
@@ -1315,8 +1315,8 @@
 ### PJ-128 管理员批量导入预览/导入
 - 优先级:P1
 - 类型:API
-- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次的临时管理员
-- 前置条件:以管理员登录
+- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次中获授权的测试成员
+- 前置条件:已获授权的成员登录后切换到管理员模式
 - 步骤:
   1. `POST api/users/import/preview` 上传表格预览
   2. `POST api/users/import` 确认导入
@@ -1325,8 +1325,8 @@
 ### PJ-129 部门列表增删改
 - 优先级:P2
 - 类型:API
-- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次的临时管理员
-- 前置条件:以管理员登录
+- 状态:✅ 已实现 — `products/project/tests/admin.spec.ts`，使用源码批次中获授权的测试成员
+- 前置条件:已获授权的成员登录后切换到管理员模式
 - 步骤:
   1. `api/users/department/add` 新建部门
   2. `api/users/department/list` 查看
@@ -1351,6 +1351,19 @@
 - 步骤:
   1. `GET api/users/search?keys[key]=<关键词>`
 - 预期结果:`ret=1`,返回匹配会员列表
+
+### PJ-302-001 成员角色和登录会话隔离
+- 优先级 P0，API，✅ 已实现于 `products/project/tests/admin.spec.ts`
+- 在隔离实例创建普通成员，验证不能切换。授权后在两个登录会话中分别切换，检查用户 ID、个人资料、管理接口和切回后的权限。
+- 撤销角色后两个会话均不能管理。再次授权不会恢复之前的管理员模式。
+
+### PJ-302-002 管理员交接保护
+- 优先级 P0，API，✅ 已实现于 `products/project/tests/admin.spec.ts`
+- 验证本人撤权、将管理员设为临时成员或离职、向临时成员授予管理员均被拒绝。
+
+### PJ-302-003 头像菜单切换
+- 优先级 P0，UI，✅ 已实现于 `products/project/tests/admin.spec.ts`
+- 登录已获授权的成员，确认默认普通模式。从头像菜单切换后核对管理员标识和系统设置，切回后确认管理入口消失。
 
 ---
 

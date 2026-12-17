@@ -3,9 +3,8 @@
  *
  * Covers PJ-005, PJ-006, PJ-012, PJ-013, PJ-112, PJ-130, PJ-136.
  *
- * Auth strategy: the shared admin account (PROJECT_ADMIN_EMAIL) is
- * captcha-locked on this deployment, so every case here uses a freshly
- * registered throwaway account (registration is open + email verification off),
+ * Auth strategy: every case uses a freshly registered throwaway member
+ * account (registration is open + email verification off),
  * which yields a usable token immediately and is NOT captcha-locked.
  *
  * Env vars consumed:

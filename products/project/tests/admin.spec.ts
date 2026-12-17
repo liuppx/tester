@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { request } from '@playwright/test';
+import { uiLogin } from '../helpers/session';
 import { localizedTitle } from '../../../shared/title';
 import { test as base, expect, baseURLFor, envFor } from '../fixtures';
 import { apiGet, apiPost, createProject, loginPassword } from '../helpers/api';
@@ -7,14 +8,22 @@ import { apiGet, apiPost, createProject, loginPassword } from '../helpers/api';
 const baseURL = baseURLFor('project');
 const test = base.extend<{ admin: { url: string; email: string; token: string; userid: number } }>({
   admin: async ({}, use) => {
-    const { PROJECT_ADMIN_EMAIL: email, PROJECT_ADMIN_PASSWORD: password } = envFor('project');
+    const { PROJECT_TEST_MEMBER_EMAIL: email, PROJECT_TEST_MEMBER_PASSWORD: password } = envFor('project');
     base.skip(!baseURL, 'PROJECT_BASE_URL not configured');
     base.skip(process.env.TESTER_LOCAL_SOURCE_MODE !== '1', 'Admin cases require an isolated source-mode Project instance');
     if (!email || !password) throw new Error('Project administrator fixture is missing');
     const user = await loginPassword(baseURL!, email, password);
     expect(user.ret, 'Temporary Project admin can sign in with email and password').toBe(1);
     expect(typeof user.data?.token === 'string', 'Login returns a session token').toBe(true);
-    await use({ url: baseURL!, email, token: user.data.token, userid: Number(user.data.userid) });
+    expect(user.data.can_switch_admin).toBe(true);
+    expect(user.data.admin_mode).toBe(false);
+    const activated = await apiPost(baseURL!, '/api/adminmode/switch', { mode: 'admin' }, user.data.token);
+    expect(activated.ret, activated.msg).toBe(1);
+    try {
+      await use({ url: baseURL!, email, token: user.data.token, userid: Number(user.data.userid) });
+    } finally {
+      await apiGet(baseURL!, '/api/users/logout', user.data.token);
+    }
   },
 });
 
@@ -207,4 +216,90 @@ test(localizedTitle('【项目成员与权限 / API】 PJ-089 部门只读视角
     const removed = await apiGet(admin.url, '/api/users/department/del?id=' + department.id, admin.token);
     expect(removed.ret, removed.msg).toBe(1);
   }
+});
+
+test(localizedTitle('PJ-302-001 成员角色和登录会话隔离', 'PJ-302-001 admin role and session isolation'), async ({ admin }) => {
+  const account = member();
+  const created = await apiPost(admin.url, '/api/users/createuser', { ...account, changepass: 0 }, admin.token);
+  expect(created.ret, created.msg).toBe(1);
+  const userid = created.data.userid;
+  const role = (type: string) => apiPost(admin.url, '/api/users/operation', { userid, type }, admin.token);
+  const switchMode = (token: string, mode: string) => apiPost(admin.url, '/api/adminmode/switch', { mode }, token);
+  const check = async (token: string, eligible: boolean, active: boolean) => {
+    const info = await apiGet(admin.url, '/api/users/info', token);
+    expect(info.ret, info.msg).toBe(1);
+    expect(info.data.userid).toBe(userid);
+    expect(info.data.can_switch_admin).toBe(eligible);
+    expect(info.data.admin_mode).toBe(active);
+    expect(info.data.identity.includes('admin')).toBe(active);
+    const list = await listMembers({ url: admin.url, token }, account.email);
+    expect(list.ret, list.msg).toBe(active ? 1 : 0);
+  };
+  const login = async () => {
+    const result = await loginPassword(admin.url, account.email, account.password);
+    expect(result.ret, result.msg).toBe(1);
+    expect(result.data.admin_mode).toBe(false);
+    return result.data.token as string;
+  };
+  const a = await login();
+  await check(a, false, false);
+  expect((await switchMode(a, 'admin')).ret).toBe(0);
+  expect((await role('setadmin')).ret).toBe(1);
+  try {
+    const b = await login();
+    await check(a, true, false);
+    expect((await switchMode(a, 'invalid')).ret).toBe(0);
+    expect((await switchMode(a, 'admin')).ret).toBe(1);
+    await check(a, true, true);
+    await check(b, true, false);
+    expect((await switchMode(a, 'user')).ret).toBe(1);
+    await check(a, true, false);
+    for (const token of [a, b]) expect((await switchMode(token, 'admin')).ret).toBe(1);
+    expect((await role('clearadmin')).ret).toBe(1);
+    for (const token of [a, b]) await check(token, false, false);
+    expect((await role('setadmin')).ret).toBe(1);
+    for (const token of [a, b]) await check(token, true, false);
+  } finally {
+    await role('clearadmin');
+  }
+});
+
+test(localizedTitle('PJ-302-002 管理员交接保护', 'PJ-302-002 admin handover safeguards'), async ({ admin }) => {
+  const operation = (userid: number, type: string) => apiPost(admin.url, '/api/users/operation', { userid, type }, admin.token);
+  expect((await operation(admin.userid, 'clearadmin')).ret).toBe(0);
+  const memberResult = await apiPost(admin.url, '/api/users/createuser', member(), admin.token);
+  expect(memberResult.ret, memberResult.msg).toBe(1);
+  const id = memberResult.data.userid;
+  expect((await operation(id, 'settemp')).ret).toBe(1);
+  expect((await operation(id, 'setadmin')).ret).toBe(0);
+  expect((await operation(id, 'cleartemp')).ret).toBe(1);
+  expect((await operation(id, 'setadmin')).ret).toBe(1);
+  try {
+    expect((await operation(id, 'settemp')).ret).toBe(0);
+    const result = await apiPost(admin.url, '/api/users/operation', {
+      userid: id, type: 'setdisable', disable_time: '2026-12-17 12:00:00',
+    }, admin.token);
+    expect(result.ret).toBe(0);
+    expect(result.msg).toContain('取消该成员的管理员角色');
+  } finally {
+    await operation(id, 'clearadmin');
+  }
+});
+
+test(localizedTitle('PJ-302-003 头像菜单切换', 'PJ-302-003 switch modes from the profile menu'), async ({ admin, page }) => {
+  await uiLogin(page, admin.email, envFor('project').PROJECT_TEST_MEMBER_PASSWORD!);
+  const profile = page.locator('.manage-box-title');
+  const badge = profile.locator('.admin-mode-label');
+  const settings = page.locator('.main-menu').getByText('系统设置', { exact: true });
+  await profile.click();
+  await expect(settings).toHaveCount(0);
+  await page.getByText('切换到管理员模式', { exact: true }).click();
+  await expect(badge).toHaveText('管理员模式');
+  await profile.click();
+  await expect(settings).toBeVisible();
+  await page.getByText('切换到用户模式', { exact: true }).click();
+  await expect(badge).toHaveCount(0);
+  await profile.click();
+  await expect(page.getByText('切换到管理员模式', { exact: true })).toBeVisible();
+  await expect(settings).toHaveCount(0);
 });

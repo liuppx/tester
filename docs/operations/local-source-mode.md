@@ -71,7 +71,7 @@ Marketplace 源码批次运行该版本的 `npm run build`，在回环端口提�
 
 Social 源码批次用本轮 Web 地址设置身份服务的 `web3.auth.expectedDomain`，并将同一个域名交给 SIWE 用例签名。RTC 用例使用启动器分配的 RTC 地址。上传用例使用本机 MinIO（默认端口 9000）。在 Social 源码目录的私有 `config/platform/application-dev.yml` 中配置专用测试桶和仅限该桶的读写凭证，并让测试浏览器能够通过配置中的 `minio.domain` 下载测试对象。启动器把该配置复制到受管理的运行目录。
 
-Project 源码批次使用 Deployer 的本地 `mysql` 容器。启动器创建 `tester_project_e2e_<随机后缀>` 数据库、仅能访问该数据库的 MySQL 账号，以及独立的 Redis 和缓存前缀。Project 通过标准启动脚本执行 Laravel migration。启动完成后加载测试所需的应用默认配置，并通过 `dootask:ensure-admin` 生成临时管理员。用例通过正常登录接口取得会话，测试退出后销毁批次数据库和 MySQL 账号。
+Project 源码批次使用 Deployer 的本地 `mysql` 容器。启动器创建 `tester_project_e2e_<随机后缀>` 数据库、仅能访问该数据库的 MySQL 账号，以及独立的 Redis 和缓存前缀。Project 通过标准启动脚本执行 Laravel migration。启动完成后加载测试所需的应用默认配置，调用注册接口创建普通测试成员，再通过 `./cmd ensure-admin --userid=成员ID` 指定该成员。用例登录后验证默认用户模式，并按需切换当前会话到管理员模式，测试退出后销毁批次数据库和 MySQL 账号。
 
 Project 的 Vite 构建生成 `public/manifest.json`，供 Laravel 加载界面资源。
 
