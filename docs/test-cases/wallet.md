@@ -600,11 +600,11 @@
 - 优先级:P1
 - 类型:DAPP
 - 状态:✅ 已实现 — products/wallet/tests/dapp-send-tx.spec.ts
-- 前置条件:已连接;对 RPC 打桩或使用测试链。
+- 前置条件:每次运行启动独立 Ganache EVM 链，导入仅用于测试的公开助记词并连接本地 RPC；dApp 页面是本地受控客户端 harness，不拦截 Wallet Provider 请求或 RPC 交易广播。
 - 步骤:
   1. dApp 调 `eth_sendTransaction(tx)`。
   2. 审批窗(`type=transaction`)`#transactionRequest` 展示 `#txTo` / `#txValue` / `#txGasLimit` / `#txGasPrice` / `#txData`,点 `#approveTx`。
-- 预期结果:批准后返回交易哈希并广播;`#rejectTx` 返回 4001 且不广播。
+- 预期结果:批准后真实交易经 Wallet 签名并广播到本地 EVM；dApp 收到的哈希与独立 JSON-RPC 读取的交易一致，回执成功且收款余额增加。当前用例只证明批准分支。拒绝交易的独立验证尚未实现。
 
 ### WL-DAPP-015 已连接站点管理:查看与撤销授权
 
