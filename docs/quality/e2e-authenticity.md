@@ -17,6 +17,7 @@
 | `UI regression`   | 真实产品界面配合受控响应，检查单一 UI 状态或恢复行为 | 不可以，需有关联的真实服务集成用例 |
 | `API integration` | 真实服务 API 和真实持久化/中间件                     | 仅证明 API 边界                    |
 | `unit/contract`   | mock、stub、fake 或 fixture 用于隔离逻辑与错误路径   | 不可以                             |
+| `source/data validation` | 检查仓库文件、清单、schema、链接或构建产物       | 不可以                             |
 
 运行报告和测试文档要披露 mock、stub、fake、route interception、虚拟认证器、测试 SMTP 或固定数据的使用位置及目的。用例名称含有 E2E 时，不能只测试 mocked service 的返回值。
 
