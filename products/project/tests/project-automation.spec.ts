@@ -3,6 +3,8 @@ import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import { apiGet, apiPost, firstColumnId, registerUser, withDeadlockRetry } from '../helpers/api';
 import { uiLogin } from '../helpers/session';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { request as playwrightRequest } from '@playwright/test';
 
 const baseURL = baseURLFor('project');
 
@@ -24,6 +26,42 @@ async function removeProject(token: string, projectId: number | undefined): Prom
   if (!projectId) return;
   const removed = await withDeadlockRetry(() => apiGet(baseURL!, `/api/project/remove?project_id=${projectId}`, token));
   expect(removed.ret, removed.msg).toBe(1);
+}
+
+function signedAgentHeaders(method: string, path: string, body: string, accessKey: string, secretKey: string) {
+  const timestamp = new Date().toISOString();
+  const nonce = randomBytes(16).toString('hex');
+  const canonical = [
+    method.toUpperCase(),
+    path,
+    '',
+    createHash('sha256').update(body).digest('hex'),
+    timestamp,
+    nonce,
+  ].join('\n');
+  const signingKey = createHash('sha256').update(secretKey).digest('hex');
+  const signature = createHmac('sha256', signingKey).update(canonical).digest('hex');
+  return {
+    'Content-Type': 'application/json',
+    'X-YY-AK': accessKey,
+    'X-YY-Timestamp': timestamp,
+    'X-YY-Nonce': nonce,
+    'X-YY-Signature': signature,
+  };
+}
+
+async function signedAgentPost<T>(path: string, payload: Record<string, unknown>, accessKey: string, secretKey: string, extraHeaders: Record<string, string> = {}) {
+  const body = JSON.stringify(payload);
+  const context = await playwrightRequest.newContext({ baseURL: baseURL! });
+  try {
+    const response = await context.post(path, {
+      data: body,
+      headers: { ...signedAgentHeaders('POST', path, body, accessKey, secretKey), ...extraHeaders },
+    });
+    return await response.json() as { ret: number; msg: string; data: T };
+  } finally {
+    await context.dispose();
+  }
 }
 
 test.describe(localizedTitle('Agent 协作与配置版本', 'Agent collaboration and configuration versions'), () => {
@@ -250,6 +288,83 @@ test.describe(localizedTitle('Agent 协作与配置版本', 'Agent collaboration
       expect(detail.data.versions.map((v: { id: number }) => Number(v.id))).toEqual([...actionable].reverse());
     } finally {
       await removeProject(owner.token, projectId);
+    }
+  });
+
+  test(localizedTitle('PJ-AUTO-006 Agent 领取可恢复且权限受限', 'PJ-AUTO-006 agent claims recover idempotently and stay within scope'), async () => {
+    const owner = await registerUser(baseURL!);
+    let projectId: number | undefined;
+    let agentTokenId: number | undefined;
+    try {
+      const created = await apiPost(baseURL!, '/api/project/automation/create', { configuration: configuration() }, owner.token);
+      expect(created.ret, created.msg).toBe(1);
+      projectId = Number(created.data.id);
+      const columnId = await firstColumnId(baseURL!, owner.token, projectId);
+      const task = await apiPost(baseURL!, '/api/project/task/add', {
+        project_id: projectId, column_id: columnId, name: '可恢复的 Agent 执行', owner: [owner.userid],
+      }, owner.token);
+      expect(task.ret, task.msg).toBe(1);
+      const taskId = Number(task.data.id);
+      const context = await apiGet(baseURL!, `/api/project/execution/one?task_id=${taskId}`, owner.token);
+      expect(context.ret, context.msg).toBe(1);
+      const requested = await apiPost(baseURL!, '/api/project/execution/request', {
+        task_id: taskId, revision: Number(context.data.automation.revision),
+      }, owner.token);
+      expect(requested.ret, requested.msg).toBe(1);
+
+      const token = await apiPost(baseURL!, '/api/token/create', {
+        name: `agent-e2e-${Date.now() % 100000}`, project_ids: [projectId], scopes: ['agent_execution'],
+      }, owner.token);
+      expect(token.ret, token.msg).toBe(1);
+      agentTokenId = Number(token.data.id);
+      const claimPayload = {
+        task_id: taskId,
+        run_id: Number(requested.data.id),
+        claim_id: `tester-${randomBytes(12).toString('hex')}`,
+        identity: { client: 'tester-e2e', model: 'test-model', session_id: `session-${Date.now()}` },
+      };
+      const claimed = await signedAgentPost<{ run: { id: number; status: string }; run_secret: string }>(
+        '/api/project/execution/claim', claimPayload, token.data.access_key, token.data.secret_key,
+      );
+      expect(claimed.ret, claimed.msg).toBe(1);
+      expect(claimed.data.run.status).toBe('running');
+      expect(claimed.data.run_secret).toMatch(/^[a-f0-9]{64}$/);
+
+      // Reusing the persisted claim ID models a client retry after losing the first response.
+      const recovered = await signedAgentPost<{ run: { id: number; status: string }; run_secret: string }>(
+        '/api/project/execution/claim', claimPayload, token.data.access_key, token.data.secret_key,
+      );
+      expect(recovered.ret, recovered.msg).toBe(1);
+      expect(recovered.data.run.id).toBe(claimed.data.run.id);
+      expect(recovered.data.run_secret).toBe(claimed.data.run_secret);
+
+      const reportPayload = {
+        task_id: taskId, run_id: Number(requested.data.id), status: 'succeeded',
+        summary: 'Tester 确认 Agent 运行可恢复', event_key: `tester-report-${randomBytes(12).toString('hex')}`,
+      };
+      const reported = await signedAgentPost<{ status: string }>(
+        '/api/project/execution/report', reportPayload, token.data.access_key, token.data.secret_key,
+        { 'X-YY-Run-Secret': claimed.data.run_secret },
+      );
+      expect(reported.ret, reported.msg).toBe(1);
+      expect(reported.data.status).toBe('succeeded');
+
+      const forbidden = await signedAgentPost('/api/project/task/update', { task_id: taskId, name: '禁止修改' },
+        token.data.access_key, token.data.secret_key);
+      expect(forbidden.ret).toBe(0);
+      expect(forbidden.msg).toContain('访问令牌无权调用此接口');
+      const persisted = await apiGet(baseURL!, `/api/project/execution/one?task_id=${taskId}`, owner.token);
+      expect(persisted.ret, persisted.msg).toBe(1);
+      expect(persisted.data.runs[0].status).toBe('succeeded');
+    } finally {
+      try {
+        const removedToken = agentTokenId
+          ? await apiPost(baseURL!, '/api/token/delete', { id: agentTokenId }, owner.token)
+          : { ret: 1, msg: '未创建临时令牌' };
+        expect(removedToken.ret, removedToken.msg).toBe(1);
+      } finally {
+        await removeProject(owner.token, projectId);
+      }
     }
   });
 });
