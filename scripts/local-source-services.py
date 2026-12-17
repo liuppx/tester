@@ -1018,6 +1018,36 @@ def ensure_npm_dependencies(project: str, repo: Path, package_dir: Path, runtime
     ])
     process_env = dict(env)
     process_env.setdefault("NPM_CONFIG_REGISTRY", "https://registry.npmmirror.com")
+    # npm registry mirrors do not proxy dependencies declared as direct HTTPS
+    # tarball URLs. Reuse an explicitly supplied Tester proxy first, then the
+    # same global Git proxy used by the source checkout. This keeps GitHub
+    # release assets reachable without applying proxy settings to product
+    # runtime processes.
+    npm_proxy = (
+        process_env.get("TESTER_NPM_PROXY", "").strip()
+        or process_env.get("HTTPS_PROXY", "").strip()
+        or process_env.get("https_proxy", "").strip()
+        or process_env.get("HTTP_PROXY", "").strip()
+        or process_env.get("http_proxy", "").strip()
+        or process_env.get("ALL_PROXY", "").strip()
+        or process_env.get("all_proxy", "").strip()
+    )
+    if not npm_proxy:
+        for git_proxy_key in ("https.proxy", "http.proxy"):
+            proxy_result = subprocess.run(
+                ["git", "config", "--global", "--get", git_proxy_key],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            candidate = proxy_result.stdout.strip()
+            if proxy_result.returncode == 0 and candidate:
+                npm_proxy = candidate
+                break
+    if npm_proxy:
+        process_env["HTTPS_PROXY"] = npm_proxy
+        process_env["HTTP_PROXY"] = npm_proxy
+        process_env["ALL_PROXY"] = npm_proxy
     if not lock.is_file():
         # Some older source manifests expose peer graphs that npm 10 cannot
         # resolve strictly; use npm's documented compatibility mode only when

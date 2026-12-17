@@ -54,6 +54,18 @@ Book 源码批次会为 `reader/` 安装依赖，并校验 VitePress 生成的�
 
 ## 前置条件
 
+### npm 与 GitHub 依赖下载
+
+普通 npm 包使用 `https://registry.npmmirror.com`。某些源码依赖直接引用 GitHub Release tarball，npm registry 镜像不会覆盖这类 URL。启动器为 npm 安装自动读取 `TESTER_NPM_PROXY`，没有显式值时复用当前用户的 Git 全局 `https.proxy` 或 `http.proxy`，并以 `HTTPS_PROXY`、`HTTP_PROXY` 和 `ALL_PROXY` 传给 npm。这样 SSH 的 `ProxyCommand` 本身不会被误认为 npm 代理，但同一代理配置可以被安全复用。
+
+可以在受保护的 Tester 环境配置中显式指定：
+
+```text
+TESTER_NPM_PROXY=socks5h://127.0.0.1:1080
+```
+
+启动器默认对每次 npm 下载启用重试，并在完整安装失败后最多重新执行 3 次。每次尝试和最终错误保存在本批次私有目录的 `npm-*.log` 中。若代理不可用，应修复网络或代理配置，不能把直接 GitHub 依赖改成未经验证的固定 fixture。
+
 - `/root/code` 下的产品仓库是可 fetch 的 Git checkout。默认需要社区 `main` remote 可访问（优先 `upstream`，没有时使用 `origin`）。为单个仓库设置 `TESTER_SOURCE_REMOTE_<REPOSITORY>` 时，指定的 remote 需要在该仓库中存在且可访问；批次设置 `TESTER_SOURCE_REMOTE` 时，remote 需要在所有依赖仓库中存在且可访问。
 - PostgreSQL、Redis、MySQL、Mailpit 等项目依赖 middleware 已按依赖图启动，账号、数据库和 migration 完成。
 - `/opt/deploy/tester/.env.local` 等私有配置有效且权限受限。

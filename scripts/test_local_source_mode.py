@@ -323,15 +323,40 @@ class LocalSourceModeTests(unittest.TestCase):
             repo = Path(folder) / "chat"
             repo.mkdir()
             (repo / "package.json").write_text('{"name":"chat-test"}\n')
-            failures = [subprocess.CalledProcessError(1, ["npm"]), None]
-            with mock.patch.object(manager.subprocess, "run", side_effect=failures) as run, \
+            npm_results = iter([subprocess.CalledProcessError(1, ["npm"]), None])
+            def run_command(command, **kwargs):
+                if command[:2] == ["git", "config"]:
+                    return subprocess.CompletedProcess(command, 1, "", "")
+                result = next(npm_results)
+                if isinstance(result, BaseException):
+                    raise result
+                return subprocess.CompletedProcess(command, 0)
+
+            with mock.patch.object(manager.subprocess, "run", side_effect=run_command) as run, \
                  mock.patch.object(manager.time, "sleep") as sleep:
                 manager.ensure_npm_dependencies("chat", repo, repo, Path(folder) / "runtime", {}, Path(folder) / "logs")
-            self.assertEqual(run.call_count, 2)
+            npm_calls = [call for call in run.call_args_list if call.args[0][0] == "npm"]
+            self.assertEqual(len(npm_calls), 2)
             sleep.assert_called_once_with(1)
             log = (Path(folder) / "logs" / "npm-chat-chat.log").read_text()
             self.assertIn("attempt 1/3", log)
             self.assertIn("retrying in 1s", log)
+
+    def test_npm_dependency_install_reuses_explicit_proxy_for_direct_tarballs(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "chat"
+            repo.mkdir()
+            (repo / "package.json").write_text('{"name":"chat-test"}\n')
+            with mock.patch.object(manager.subprocess, "run") as run:
+                manager.ensure_npm_dependencies(
+                    "chat", repo, repo, Path(folder) / "runtime",
+                    {"TESTER_NPM_PROXY": "socks5h://127.0.0.1:1080"},
+                    Path(folder) / "logs",
+                )
+            self.assertEqual(run.call_args.kwargs["env"]["HTTPS_PROXY"], "socks5h://127.0.0.1:1080")
+            self.assertEqual(run.call_args.kwargs["env"]["HTTP_PROXY"], "socks5h://127.0.0.1:1080")
+            self.assertEqual(run.call_args.kwargs["env"]["ALL_PROXY"], "socks5h://127.0.0.1:1080")
 
     def test_go_build_disables_worktree_vcs_stamp_only(self):
         source = (ROOT / "scripts/local-source-services.py").read_text()
