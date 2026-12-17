@@ -23,14 +23,14 @@ import { test, expect } from '../fixtures';
 
 import { loadWalletContext, teardownWalletContext } from '../helpers/extension';
 import { stubPublicEndpoints } from '../helpers/network';
-import { createAndUnlockWallet, sendSw } from '../helpers/popup';
+import { createAndUnlockWallet, sendSw, TEST_PASSWORD } from '../helpers/popup';
 import { CUSTODY_ENDPOINT, stubCustody } from '../helpers/custody';
 
 interface CustodyOpResult {
   success: boolean;
   error?: string;
   settings?: { enabled: boolean };
-  result?: unknown;
+  result?: { record: { updatedAt: string } };
   status?: unknown;
 }
 interface SettingsResult {
@@ -98,10 +98,13 @@ test(localizedTitle("【云端密钥托管与恢复 / API】 CUST-070 正常关�
   try {
     await stubPublicEndpoints(ctx.context);
     const popup = await createAndUnlockWallet(ctx.context, ctx.extensionId);
-    const stub = await stubCustody(ctx.context, { status: { passkeyBound: true, recordCount: 1 } });
+    const stub = await stubCustody(ctx.context, { status: { passkeyBound: true } });
 
-    // Flip the toggle on directly through the SW (the UI path is CUST-002).
-    await sendSw(popup, 'CUSTODY_UPDATE_SETTINGS', { updates: { enabled: true } });
+    const enabled = await sendSw<CustodyOpResult>(popup, 'CUSTODY_ENABLE', {
+      password: TEST_PASSWORD, endpoint: CUSTODY_ENDPOINT,
+    });
+    expect(enabled.success, enabled.error).toBe(true);
+    expect(enabled.result?.record.updatedAt).toBeTruthy();
     expect((await settings(popup)).enabled).toBe(true);
 
     const res = await sendSw<CustodyOpResult>(popup, 'CUSTODY_DISABLE', { endpoint: CUSTODY_ENDPOINT });
@@ -109,6 +112,7 @@ test(localizedTitle("【云端密钥托管与恢复 / API】 CUST-070 正常关�
     expect((await settings(popup)).enabled).toBe(false);
     const deletes = stub.requests.filter((r) => r.method === 'DELETE' && /\/secrets\/[^/]+$/.test(r.path));
     expect(deletes, 'exactly one DELETE /secrets/{walletId}').toHaveLength(1);
+    expect(JSON.parse(deletes[0]!.postData || '{}').expectedUpdatedAt).toBe(enabled.result!.record.updatedAt);
     await recorder.step(popup, 'CUST-070 关闭托管成功');
   } finally {
     await teardownWalletContext(ctx);
@@ -121,17 +125,22 @@ test(localizedTitle("【云端密钥托管与恢复 / API】 CUST-071 删除失�
     await stubPublicEndpoints(ctx.context);
     const popup = await createAndUnlockWallet(ctx.context, ctx.extensionId);
     const stub = await stubCustody(ctx.context, {
-      status: { passkeyBound: true, recordCount: 1 },
+      status: { passkeyBound: true },
       deleteStatus: 500,
     });
 
-    await sendSw(popup, 'CUSTODY_UPDATE_SETTINGS', { updates: { enabled: true } });
+    const enabled = await sendSw<CustodyOpResult>(popup, 'CUSTODY_ENABLE', {
+      password: TEST_PASSWORD, endpoint: CUSTODY_ENDPOINT,
+    });
+    expect(enabled.success, enabled.error).toBe(true);
+    expect(enabled.result?.record.updatedAt).toBeTruthy();
 
     const res = await sendSw<CustodyOpResult>(popup, 'CUSTODY_DISABLE', { endpoint: CUSTODY_ENDPOINT });
     expect(res?.success, `disable should fail when DELETE errors: ${res?.error}`).toBe(false);
     expect((await settings(popup)).enabled, 'enabled must remain true when the server delete fails').toBe(true);
     const deletes = stub.requests.filter((r) => r.method === 'DELETE' && /\/secrets\/[^/]+$/.test(r.path));
     expect(deletes, 'the failing DELETE was issued').toHaveLength(1);
+    expect(JSON.parse(deletes[0]!.postData || '{}').expectedUpdatedAt).toBe(enabled.result!.record.updatedAt);
     await recorder.step(popup, 'CUST-071 关闭失败保留开启');
   } finally {
     await teardownWalletContext(ctx);

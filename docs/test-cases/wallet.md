@@ -3,13 +3,13 @@
 > 测试人员视角整理的**应有** E2E 用例清单,作为实现依据。
 > 状态说明:✅ 已实现(链接到 spec) / ⬜ 待实现 / 🐞 已实现但被真实产品缺陷阻塞(`test.fixme`,产品修复后即恢复真跑)。
 > 形态:浏览器扩展(popup + service worker + dApp provider)。基于 MV3,名称「夜莺钱包 / YeYing Wallet」,rdns `io.github.yeying`。
-> 最后更新:2026-12-16
+> 最后更新:2026-12-17
 
 ## 覆盖总览
 
 | 模块                     | 用例数 | 已实现 | 待实现 |
 | ------------------------ | ------ | ------ | ------ |
-| 一、钱包创建与初始化     | 5      | 5      | 0      |
+| 一、钱包创建与初始化     | 6      | 6      | 0      |
 | 二、钱包导入             | 6      | 6      | 0      |
 | 三、账户管理             | 5      | 5      | 0      |
 | 四、网络管理             | 5      | 5      | 0      |
@@ -18,12 +18,12 @@
 | 七、消息签名与授权       | 5      | 5      | 0      |
 | 八、dApp 连接与 Provider | 13     | 13     | 0      |
 | 九、错误、异常与安全边界 | 4      | 4      | 0      |
-| 十、云端密钥托管与恢复   | 12     | 12     | 0      |
-| 十一、钱包身份邮箱验证   | 1      | 1      | 0      |
+| 十、云端密钥托管与恢复   | 15     | 15     | 0      |
+| 十一、身份验证与通行密钥 | 4      | 4      | 0      |
 | 十二、MPC 多方签名       | 10     | 10     | 0      |
-| **合计**                 | **81** | **81** | **0**  |
+| **合计**                 | **88** | **88** | **0**  |
 
-> 规格与基线:Wallet 登录交互验收见 `products/wallet/LOGIN_ACCEPTANCE.md`，云端密钥托管验收见 `products/wallet/CUSTODY_ACCEPTANCE.md`（源自 Wallet 仓库的验收标准，CUST-001..072）。本节 11 条 CUST-001..071 用例覆盖离线配置、启停、密文和恢复校验；新增 CUST-073 通过 stub Node 授权与托管服务覆盖新设备 PKCE 恢复 UI、原 DID 恢复及身份登录签名。该用例验证 Wallet 客户端全链路，不替代真实 Node/Passkey 联调；CUST-010/020..023、CUST-031/032 实际服务联调、UCAN 权限边界 CUST-060..062 和远端删除 CUST-072 仍待真实 Node/托管服务环境。
+> Wallet 登录交互验收见 `products/wallet/LOGIN_ACCEPTANCE.md`，云端密钥托管验收见 `products/wallet/CUSTODY_ACCEPTANCE.md`。15 条托管用例覆盖配置、启停、密文完整性、恢复原 DID、跨设备写入冲突与改密保护。Node 授权和托管接口使用测试替身。真实 Node、通行密钥、UCAN 权限校验和远端持久化仍需单独联调。
 
 > 编号说明:`WL-UI-*` 为 popup 内交互;`WL-DAPP-*` 为经 `window.ethereum` / 审批窗的 dApp 交互;`WL-E2E-*` 为跨真实链/网络的端到端流程。
 > 通用前置(除特别说明外均适用):已通过 `WALLET_EXTENSION_PATH` 指向钱包源码目录;用 `loadWalletContext()` 启动带扩展的持久化 Chromium;`stubPublicEndpoints` 屏蔽 YeYing 公共端点以保证用例可离线运行。
@@ -89,6 +89,19 @@
   1. 提交空密码,或(若有确认框)两次输入不一致。
   2. 观察提示。
 - 预期结果:不进入 `#walletPage`,给出明确错误提示(toast 或字段校验),密码未被设置。
+
+### WL-UI-036 钱包存储读取失败时可安全重试并解锁原账户
+
+- 优先级:P0
+- 类型:UI 回归
+- 状态:✅ 已实现于 [popup-storage-retry.spec.ts](../../products/wallet/tests/popup-storage-retry.spec.ts)
+- 前置条件:独立 Chromium 配置，加载 Wallet 源码并拦截外部网络。
+- 步骤:
+  1. 创建钱包并记录账户标识和地址，锁定钱包并关闭弹窗。
+  2. 让扩展后台下一次读取 `wallets` 失败，重新打开弹窗。
+  3. 检查错误提示和可用操作，点击“重新读取”，再输入正确密码解锁。
+- 预期结果:读取失败时显示请勿卸载插件的提示，隐藏欢迎页、导入页和密码框。重试后进入解锁页，解锁后的账户标识和地址与原账户一致。
+- 故障只注入一次。测试结束关闭临时浏览器并清理配置。该用例模拟读取失败，不模拟浏览器实际删除数据库。
 
 ---
 
@@ -696,7 +709,7 @@
 
 ## 十、云端密钥托管与恢复
 
-> 详细验收步骤见 `products/wallet/CUSTODY_ACCEPTANCE.md`。CUST-001..071 的 11 条用例通过 `helpers/custody.ts:stubCustody` 经 `context.route` 拦截托管服务，托管密文由扩展自己的 `encryptObject` 生成；恢复读取完整性通过 `sendSw` 驱动 service worker。CUST-073 额外覆盖导出加密托管、Node 恢复授权/PKCE、记录选择、解密恢复原 DID，再由真实注入 Provider 完成身份登录并本地验证 DID 文档和 Presentation 的 Ed25519 签名。Node 与托管服务均为可验证请求体和 PKCE 的 stub，不需要外部密钥或真实 Passkey。
+> 详细验收步骤见 `products/wallet/CUSTODY_ACCEPTANCE.md`。托管请求由 `helpers/custody.ts` 的 `stubCustody` 拦截，扩展负责真实加密、解密及本地存储。CUST-073 还验证 PKCE、原 DID 和身份登录签名。CUST-074 至 CUST-076 使用每例独立的内存记录表和临时浏览器配置，结束时清理配置并丢弃记录。全程无需真实账户或通行密钥。
 
 ### CUST-001 默认配置
 
@@ -808,22 +821,60 @@
 ### CUST-070 正常关闭托管
 
 - 优先级:P0
-- 类型:API(SW)
-- 状态:✅ 已实现 — products/wallet/tests/custody-enable-disable.spec.ts:95
-- 前置条件:钱包已解锁;先 `CUSTODY_UPDATE_SETTINGS { enabled:true }`;stub `DELETE /custody/secrets/{walletId}` 返回 200。
+- 类型:API（扩展后台）
+- 状态:✅ 已实现于 [custody-enable-disable.spec.ts](../../products/wallet/tests/custody-enable-disable.spec.ts)
+- 前置条件:钱包已解锁，模拟服务支持版本校验并报告已绑定通行密钥。
 - 步骤:
-  1. `sendSw('CUSTODY_DISABLE', { endpoint })`。
-- 预期结果:`success:true`;`settings.enabled` 翻转为 false;恰好发生 1 次 `DELETE /custody/secrets/{walletId}`。
+  1. 通过 `CUSTODY_ENABLE` 上传加密快照，记录服务端返回的 `updatedAt`。
+  2. 通过 `CUSTODY_DISABLE` 关闭托管，检查 DELETE 请求和本地开关。
+- 预期结果:只发出一次删除请求，JSON 请求体的 `expectedUpdatedAt` 与上传结果一致。服务确认删除后本地开关关闭。
 
 ### CUST-071 删除失败保留开启
 
 - 优先级:P1
-- 类型:API(SW)
-- 状态:✅ 已实现 — products/wallet/tests/custody-enable-disable.spec.ts:117
-- 前置条件:同 CUST-070,但 stub `DELETE` 返回 500。
+- 类型:API（扩展后台）
+- 状态:✅ 已实现于 [custody-enable-disable.spec.ts](../../products/wallet/tests/custody-enable-disable.spec.ts)
+- 前置条件:同 CUST-070，模拟服务对 DELETE 返回 HTTP 500。
 - 步骤:
-  1. 先置 `enabled:true`,再 `CUSTODY_DISABLE`。
-- 预期结果:`success:false`;`settings.enabled` **保持 true**(远端删除失败不得伪装为已关闭);失败的 `DELETE` 请求确已发出。
+  1. 通过 `CUSTODY_ENABLE` 成功上传，取得云端版本。
+  2. 关闭托管，检查删除请求、操作结果和本地开关。
+- 预期结果:只发出一次携带原版本的删除请求，操作返回失败，本地开关保持开启。
+
+### CUST-074 两台设备恢复后拒绝过期更新和删除
+
+- 优先级:P0
+- 类型:E2E（真实扩展、两份浏览器配置和模拟托管服务）
+- 状态:✅ 已实现于 [custody-version.spec.ts](../../products/wallet/tests/custody-version.spec.ts)
+- 前置条件: A 和 B 使用独立的 Chromium 配置，仅共享本例的模拟托管服务。
+- 步骤:
+  1. A 创建钱包并开启托管。B 从空库恢复，确认 B 只发出 GET，未自动开启托管。
+  2. A 新增 HD 子账户并创建身份，锁定再解锁。检查自动上传的版本和账户、身份数量。
+  3. B 查询最新状态后尝试上传和删除，重新打开弹窗进入托管详情。
+  4. A 锁定并关闭弹窗。B 再次恢复最新记录，主动开启托管并核对云端记录。
+  5. 回到 A 重开弹窗，解锁并核对原钱包、地址、账户数量及选中的身份。再新增一个子账户，锁定并解锁以触发自动同步。
+- 预期结果:B 首次恢复产生独立的本地钱包 ID。A 的更新使用首次上传的版本。B 的过期写入和删除均被拒绝，远端记录不变，重开详情可见先导出再恢复的提示。B 再次恢复并确认同步后仍只有原云端记录，包含两个账户和一份身份。回到 A 时显示解锁页，原钱包和身份仍可用。A 使用旧版本自动上传时显示冲突，本机保留三个账户，云端保留 B 同步的两个账户。
+
+### CUST-075 缺少本机版本或服务尚未升级时禁止写入
+
+- 优先级:P0
+- 类型:API（扩展后台）
+- 状态:✅ 已实现于 [custody-version.spec.ts](../../products/wallet/tests/custody-version.spec.ts)
+- 前置条件:本机没有已确认版本，模拟服务已有同地址、不同钱包 ID 的记录。
+- 步骤:
+  1. 依次尝试开启和关闭托管，检查提示。
+  2. 将服务能力切换为 `versionedWrites=false`，再次尝试开启。
+- 预期结果:前两次操作提示缺少备份版本，最后一次提示等待服务升级。服务只收到读取请求，本地开关保持关闭。
+
+### CUST-076 改密后须手动确认更新备份
+
+- 优先级:P0
+- 类型:API（扩展后台）
+- 状态:✅ 已实现于 [custody-version.spec.ts](../../products/wallet/tests/custody-version.spec.ts)
+- 前置条件:已创建钱包，模拟服务支持版本校验并报告已绑定通行密钥。
+- 步骤:
+  1. 成功开启托管后修改本机密码，用新密码重新解锁。
+  2. 检查详情提示、上传次数和远端版本，再用新密码手动同步。
+- 预期结果:重新解锁后显示“立即同步”提示，远端版本保持不变，只有首次开启的上传请求。确认同步成功后版本更新，提示消失。
 
 ## 十一、钱包身份验证与通行密钥
 

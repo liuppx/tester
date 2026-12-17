@@ -116,7 +116,10 @@ metadata.walletName
 metadata.walletType
 metadata.accountCount
 metadata.exportedAt
+expectedUpdatedAt (仅更新已有记录时发送)
 ```
+
+首次创建时省略 `expectedUpdatedAt`。服务端使用 `subjectType`、`subjectId`、`walletId` 定位记录。覆盖或删除时必须发送本机上次成功上传或恢复时取得的 `updatedAt`。状态查询不能刷新这一版本。缺少或使用过期版本操作已有记录时，Node 返回 HTTP 409 和 `CUSTODY_RECORD_CONFLICT`。带旧版本的更新也不能重建已删除记录。该机制保护当前记录，不提供历史版本回滚。
 
 服务端可以看到钱包 ID、账户 ID、地址和非敏感元数据，但不能从 `ciphertext` 得到助记词、私钥或钱包密码。`privateKey` 即使属于 HD 账户，也只存在于 Wallet 本地解密前后的临时载荷中，不得出现在请求明文、日志或服务端可读字段中。
 
@@ -168,7 +171,7 @@ metadata.exportedAt
 3. 打开云端密钥托管开关。
 4. 在密码窗口输入当前钱包密码。
 5. Wallet 校验或生成目标为托管服务的 UCAN，能力必须为 `custody/write`。
-6. Wallet 获取托管服务状态，确认 `passkeyBound=true`。
+6. Wallet 获取托管服务状态，确认 `passkeyBound=true` 和 `versionedWrites=true`。
 7. Wallet 读取当前钱包全部账户，在本地构造 `secret` 并加密。
 8. Wallet 调用 `POST /api/v1/public/custody/secrets`。
 9. 服务端成功返回后，Wallet 保存 `custodyEnabled=true`、服务地址、最近同步时间和远端状态。
@@ -215,14 +218,14 @@ metadata.exportedAt
 ### CUST-021 新增 HD 子账户
 
 1. 在设备 A 新增一个 HD 子账户。
-2. 执行“立即同步”。
+2. 在本机已成功开启托管的前提下，锁定再解锁，等待自动同步。另一次测试使用“立即同步”。
 3. 从托管服务读取并解密记录。
 
 预期：远端仍使用同一 `walletId`，密文包含原账户和新增账户；服务端不生成第二个独立钱包记录。
 
 ### CUST-022 删除或导入账户
 
-1. 删除一个本地账户，执行同步。
+1. 删除最后一个 HD 子账户，锁定再解锁，确认保留原记录。核对资料后执行“立即同步”。
 2. 再导入一个账户，执行同步。
 3. 读取远端密文并比较账户集合。
 
@@ -231,7 +234,7 @@ metadata.exportedAt
 ### CUST-023 修改钱包密码
 
 1. 在已开启托管的钱包中将密码从旧密码改为新密码。
-2. 使用新密码点击“立即同步”。
+2. 使用新密码重新解锁，确认原备份未改变，再点击“立即同步”。
 3. 尝试使用旧密码解密改密前的托管密文。
 
 预期：
@@ -444,7 +447,7 @@ scopes = ["identity.basic", "custody.recovery"]
 DELETE /api/v1/public/custody/secrets/{walletId}
 ```
 
-4. 删除成功后更新本地状态。
+4. 核对 DELETE 的 JSON 请求体包含本机保存的 `expectedUpdatedAt`，删除成功后更新本地状态。
 
 预期：远端记录删除，本地显示未开启，最近状态清除；本地钱包、身份和账户不被删除。
 
@@ -461,6 +464,34 @@ DELETE /api/v1/public/custody/secrets/{walletId}
 2. 检查远端记录。
 
 预期：本地删除不静默删除远端托管记录；远端删除必须通过关闭托管或明确的删除操作完成。
+
+### CUST-074 双设备恢复和版本冲突
+
+1. 使用两个隔离的 Chromium 配置。A 首次开启托管，B 从该记录恢复。检查 B 只发出读取请求，未开启自动上传。
+2. A 创建子账户和身份，重新解锁，确认原记录版本递增，包含两个账户和一份身份。
+3. B 检查服务状态后尝试覆盖和删除。两个请求仍须使用原版本，均应被拒。重开详情仍应提示先导出本机钱包。
+4. 锁定 A 并关闭弹窗。B 再次恢复后确认同步。云端仍只有同一条记录，账户和身份完整。
+5. 重开 A，确认进入解锁页且可解锁原钱包，两个账户和选中的身份仍在。新增第三个账户再锁定和解锁。自动上传应提示冲突，A 保留三个账户，云端保留 B 的两个账户。
+
+### CUST-075 旧设备与旧服务
+
+1. 预置同地址、不同钱包 ID 的云端记录，本机不提供保存的版本。
+2. 尝试开启和关闭托管，再让服务报告 `versionedWrites=false` 并重试开启。
+3. 确认只有读取请求，分别提示缺少版本或等待升级。发布时先升级 Node，再升级 Wallet。
+
+### CUST-076 改密后确认同步
+
+1. 开启托管并记录版本。修改本机密码，锁定后用新密码解锁。
+2. 确认仍只有首次上传的请求，版本不变，并显示“立即同步”提示。
+3. 用新密码手动同步，确认版本递增，提示消失。解密验证另见 CUST-023。
+
+从 Tester 仓库根目录运行以下离线回归。测试只使用临时浏览器配置和内存托管记录，真实服务的并发写入和删除需要单独验证。
+
+```sh
+WALLET_EXTENSION_PATH="$PWD/../wallet" PWHEADLESS=1 \
+  ./node_modules/.bin/playwright test --config=products/wallet/playwright.config.ts \
+  --retries=0 custody- popup-storage-retry.spec.ts popup-create.spec.ts popup-lock-unlock.spec.ts
+```
 
 ## 13. 故障矩阵
 
@@ -556,7 +587,8 @@ Wallet --> User : 钱包恢复成功
 6. `CUST-050` 至 `CUST-053`，确认密文、版本和地址完整性。
 7. `CUST-060` 至 `CUST-062`，确认 UCAN audience、能力和有效期。
 8. `CUST-070` 至 `CUST-072`，确认远端删除和本地钱包边界。
-9. 检查抓包、日志、浏览器存储和错误报告，确认没有秘密泄漏。
+9. `CUST-073` 至 `CUST-076`，核对原 DID、双设备版本冲突、旧设备和改密后的手动同步。
+10. 检查抓包、日志、浏览器存储和错误报告，确认没有秘密泄漏。
 
 自动化测试至少覆盖：
 

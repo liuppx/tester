@@ -41,6 +41,7 @@ export const DERIVATION_PATH_1 = "m/44'/60'/0'/0/1";
 export const CUSTODY_SECRET_PASSWORD = 'Custody-Secret-2026';
 
 export interface CustodyRecord {
+  updatedAt?: string;
   walletId: string;
   address?: string;
   ciphertext: string;
@@ -55,6 +56,8 @@ export interface CapturedRequest {
 }
 
 export interface CustodyStubOptions {
+  /** Shared only between temporary profiles in one multi-device case. */
+  cloud?: Map<string, CustodyRecord>;
   /** GET /custody/recovery/secrets → { records, identityDid }. */
   recoveryRecords?: CustodyRecord[];
   identityDid?: string;
@@ -98,6 +101,16 @@ export async function stubCustody(
   opts: CustodyStubOptions = {},
 ): Promise<CustodyStub> {
   const requests: CapturedRequest[] = [];
+  const cloud = opts.cloud ?? new Map<string, CustodyRecord>();
+  const records = () => Array.from(cloud.values(), ({ walletId, address, updatedAt, metadata }) =>
+    ({ walletId, address, updatedAt, metadata }));
+  const statusView = () => ({
+    versionedWrites: true, passkeyBound: false, recordCount: cloud.size, records: records(), ...opts.status,
+  });
+  const conflict = {
+    status: 409, contentType: 'application/json',
+    body: JSON.stringify({ code: 409, message: 'CUSTODY_RECORD_CONFLICT', data: null }),
+  };
   let authorizationRequest: { redirectUri: string; state: string; requestId: string } | null = null;
 
   await context.route(`${CUSTODY_ENDPOINT}/**`, async (route) => {
@@ -179,12 +192,12 @@ export async function stubCustody(
 
     if (method === 'GET' && path === `${CUSTODY_API}/recovery/secrets`) {
       return route.fulfill(
-        json({ records: opts.recoveryRecords ?? [], identityDid: opts.identityDid ?? '' }),
+        json({ records: opts.recoveryRecords ?? records(), identityDid: opts.identityDid ?? '' }),
       );
     }
     if (method === 'GET' && recSecretMatch) {
       const walletId = decodeURIComponent(recSecretMatch[1]!);
-      const rec = opts.recoverySecrets?.[walletId];
+      const rec = opts.recoverySecrets?.[walletId] ?? cloud.get(walletId);
       if (!rec)
         return route.fulfill({
           status: 404,
@@ -194,16 +207,16 @@ export async function stubCustody(
       return route.fulfill(json(rec));
     }
     if (method === 'GET' && path === `${CUSTODY_API}/status`) {
-      return route.fulfill(json(opts.status ?? { passkeyBound: false, recordCount: 0 }));
+      return route.fulfill(json(statusView()));
     }
     if (method === 'GET' && path === `${CUSTODY_API}/secrets`) {
       return route.fulfill(
-        json({ records: opts.authorizedRecords ?? [], identityDid: opts.identityDid ?? '' }),
+        json({ records: opts.authorizedRecords ?? records(), identityDid: opts.identityDid ?? '' }),
       );
     }
     if (method === 'GET' && secretMatch) {
       const walletId = decodeURIComponent(secretMatch[1]!);
-      const rec = opts.authorizedSecrets?.[walletId];
+      const rec = opts.authorizedSecrets?.[walletId] ?? cloud.get(walletId);
       if (!rec)
         return route.fulfill({
           status: 404,
@@ -214,7 +227,14 @@ export async function stubCustody(
     }
     if (method === 'DELETE' && secretMatch) {
       const status = opts.deleteStatus ?? 200;
-      if (status >= 200 && status < 300) return route.fulfill(json({ deleted: true }));
+      const id = decodeURIComponent(secretMatch[1]!);
+      const current = cloud.get(id);
+      const expected = JSON.parse(postData || '{}').expectedUpdatedAt;
+      if (current && (!expected || expected !== current.updatedAt)) return route.fulfill(conflict);
+      if (status >= 200 && status < 300) {
+        cloud.delete(id);
+        return route.fulfill(json({ deleted: true, status: statusView() }));
+      }
       return route.fulfill({
         status,
         contentType: 'application/json',
@@ -223,8 +243,16 @@ export async function stubCustody(
     }
     if (method === 'POST' && path === `${CUSTODY_API}/secrets`) {
       const status = opts.upsertStatus ?? 200;
-      if (status >= 200 && status < 300)
-        return route.fulfill(json({ walletId: 'server-assigned' }));
+      if (status >= 200 && status < 300) {
+        const { expectedUpdatedAt, ...payload } = JSON.parse(postData || '{}');
+        const current = cloud.get(payload.walletId);
+        if (current ? !expectedUpdatedAt || expectedUpdatedAt !== current.updatedAt : expectedUpdatedAt)
+          return route.fulfill(conflict);
+        const updatedAt = new Date(Math.max(Date.now(), Date.parse(current?.updatedAt || '') + 1 || 0)).toISOString();
+        cloud.set(payload.walletId, { ...payload, updatedAt });
+        const record = records().find(item => item.walletId === payload.walletId);
+        return route.fulfill(json({ record, status: statusView() }));
+      }
       return route.fulfill({
         status,
         contentType: 'application/json',
