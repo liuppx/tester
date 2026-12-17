@@ -830,15 +830,29 @@
 ### WL-ID-001 邮箱验证码在关闭弹窗后可继续验证
 
 - 优先级:P1
-- 类型:E2E(UI + Node stub + 测试邮箱)
+- 类型:UI regression（真实钱包弹窗 + Node/邮箱 fixture）
 - 状态:✅ 已实现 — products/wallet/tests/identity-email-verification-resume.spec.ts
-- 前置条件:使用全新扩展配置创建并解锁 HD 钱包；身份 Node API 和测试邮箱由隔离 fixture 提供固定验证码；通过 Chrome `action.openPopup()` 打开真实工具栏弹窗。
+- 前置条件:使用全新扩展配置创建并解锁 HD 钱包；Node API 和邮箱页面由隔离 fixture 提供固定验证码；通过 Chrome `action.openPopup()` 打开真实工具栏弹窗。本用例只验证弹窗关闭后的钱包状态恢复，不证明 Node 邮件链路。
 - 步骤:
   1. 打开设置中的钱包身份验证，填写用户名、测试邮箱和身份服务地址并提交。
   2. 完成钱包密码确认和账户关联，等待 Node fixture 创建邮箱验证码事务。
   3. 打开隔离测试邮箱页面，确认 Chrome 自动关闭真实工具栏弹窗，并读取验证码；关闭测试邮箱后重新打开 Wallet 工具栏弹窗。
   4. 检查钱包显示“继续验证”，继续原验证事务并提交邮箱验证码。
-- 预期结果:真实工具栏弹窗随标签页切换关闭；重开后 Wallet 恢复待验证状态并沿用同一 `verificationId`；Node 仅收到一次验证码申请和一次验证码确认；验证完成后钱包身份状态变为已验证。测试不访问 Gmail 或真实 Node。
+- 预期结果:真实工具栏弹窗随标签页切换关闭；重开后 Wallet 恢复待验证状态并沿用同一 `verificationId`；fixture 仅收到一次验证码申请和一次验证码确认；验证完成后钱包身份状态变为已验证。真实服务链路由 WL-ID-002 覆盖。
+
+### WL-ID-002 通过 Node SMTP 和 Mailpit 查收验证码后继续验证
+
+- 优先级:P1
+- 类型:E2E local（真实钱包 UI + 本地 Node + SMTP + Mailpit）
+- 状态:🧪 新增 — products/wallet/tests/identity-email-verification-local.spec.ts；仅本地源码模式运行
+- 前置条件:使用本地源码启动器运行；`TEST_ENV=local`；钱包扩展指向当前 Wallet 源码；本地 Node API 使用隔离数据库并配置 SMTP 指向 loopback Mailpit；Node API 和 Mailpit 地址均为 loopback；Node 邮件发送已启用。
+- 步骤:
+  1. 创建全新钱包，在身份设置中输入唯一 `example.test` 邮箱、唯一用户名和本地 Node 地址。
+  2. 通过真实钱包弹窗完成账户关联和邮箱验证请求，等待本次请求的邮件进入 Mailpit。
+  3. 切换到本轮 Mailpit 邮件详情页，读取真实 SMTP 邮件中的验证码，并确认 Chrome 关闭钱包工具栏弹窗。
+  4. 重新打开钱包工具栏弹窗，确认仍显示原邮箱和“继续验证”，提交刚收到的验证码。
+  5. 检查钱包显示已验证，并清理本轮扩展配置和隔离 Node 数据。
+- 预期结果:Node 实际处理身份和验证码请求；Node 经 SMTP 投递邮件到 Mailpit；切换邮箱页面后钱包恢复原验证事务；Node 接受邮件中的验证码，Wallet 显示验证成功。用例不得访问公共 Node 或真实邮箱。Node/Mailpit 未就绪时记为环境阻塞。
 
 ## 十二、MPC 多方签名
 

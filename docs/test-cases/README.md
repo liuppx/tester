@@ -84,3 +84,8 @@ test('订单详情展示归属', async ({ page }, info) => {
 6. 新增服务或跨产品调用时，同步维护 `local-test-dependencies.json`、`docs/project-dependency-map.json` 和[依赖关系文档](../integrations/project-dependency-map.md)。
 
 运行环境和服务当前状态见[测试环境核查](../operations/test-environment.md)，产品依赖见[依赖关系](../integrations/project-dependency-map.md)。这两者不能由用例目录中的历史说明替代。
+# 用例真实度分类
+
+所有用例须遵循 [E2E 真实用户路径标准](../quality/e2e-authenticity.md)，并在条目中明确证据分类。只有真实产品 UI、核心产品服务和真实依赖链路共同参与的 `E2E local` 或 `E2E test`，才计入完整端到端覆盖。使用 fixture 替代核心服务的测试应标记为 `UI regression`、`API integration` 或 `unit/contract`，并链接对应的真实链路用例。
+
+存量用例正在按项目和业务旅程分批复核。每个 mock 的用途和边界必须在项目文档中说明。不能仅根据 Playwright 的测试数量推断真实 E2E 覆盖率。
