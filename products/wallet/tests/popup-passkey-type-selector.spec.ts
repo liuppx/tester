@@ -6,10 +6,10 @@ import { byId, openPopup } from '../helpers/popup';
 
 test(
   localizedTitle(
-    '【钱包身份 / UI】 WL-UI-152 通行密钥列表可进入添加页并选择使用方式',
-    'WL-UI-152: open passkey registration from the list and choose an authenticator',
+    '【钱包身份 / UI】 WL-UI-152 通行密钥列表可进入简化的添加页',
+    'WL-UI-152: open simplified passkey registration from the list',
   ),
-  async () => {
+  async ({}, testInfo) => {
     const ctx = await loadWalletContext();
     try {
       await stubPublicEndpoints(ctx.context);
@@ -30,32 +30,33 @@ test(
       await expect(form).toBeVisible();
 
       const name = form.locator('#walletIdentityPasskeyDeviceNameInput');
-      const select = form.locator('#walletIdentityPasskeyTypeSelect');
-      const trigger = form.locator('.custom-select-trigger');
-      const options = form.locator('.custom-select-option');
       await expect(name).toHaveAttribute('type', 'text');
+      await expect(form.locator('label[for="walletIdentityPasskeyDeviceNameInput"]')).toHaveText('通行密钥名称（选填）');
+      await expect(form.locator('select')).toHaveCount(0);
+      await expect(form).toContainText('同一个钱包身份可以添加多个通行密钥');
+      await expect(form).toContainText('请只在你信任的设备或密码管理器中创建');
       await name.fill('Test phone');
-      await expect(select).toHaveValue('platform');
-      await expect(trigger).toHaveText('本机设备认证器');
-      await trigger.click();
-      await expect(options).toHaveCount(2);
-      await expect(options.first()).toHaveAttribute('data-value', 'platform');
-      await expect(options.last()).toHaveAttribute('data-value', 'cross-platform');
-      await expect(options.last()).toHaveText('手机扫码 / 安全密钥');
-      await options.last().click();
-      await expect(trigger).toHaveText('手机扫码 / 安全密钥');
-      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-      await expect(select).toHaveValue('cross-platform');
-      await expect(name).toHaveValue('Test phone');
       await expect(form.locator('#registerWalletIdentityPasskeyBtn')).toBeEnabled();
+
+      // At the actual 380 x 600 popup size, text scrolls independently of the CTA.
+      const hints = form.locator('.identity-passkey-type-hint');
+      await hints.last().scrollIntoViewIfNeeded();
+      const hintBounds = await hints.last().boundingBox();
+      const submitBounds = await form.locator('#registerWalletIdentityPasskeyBtn').boundingBox();
+      expect(hintBounds).not.toBeNull();
+      expect(submitBounds).not.toBeNull();
+      expect(hintBounds!.y + hintBounds!.height).toBeLessThanOrEqual(submitBounds!.y);
+      expect(submitBounds!.y + submitBounds!.height).toBeLessThanOrEqual(600);
+      expect(await form.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await testInfo.attach('passkey-add-380x600', {
+        body: await popup.screenshot(), contentType: 'image/png',
+      });
 
       await form.locator('.back-btn').click();
       await expect(list).toBeVisible();
       await expect(form).toBeHidden();
       await add.click();
       await expect(name).toHaveValue('');
-      await expect(select).toHaveValue('platform');
-      await expect(trigger).toHaveText('本机设备认证器');
     } finally {
       await teardownWalletContext(ctx);
     }
