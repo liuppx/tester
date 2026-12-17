@@ -28,6 +28,7 @@
 | `openapi/` | HTTP API 使用说明和机器可读契约 |
 | `operations/` | 配置、部署、报告、测试环境和执行手册 |
 | `test-cases/` | 各项目测试范围与测试编号索引 |
+| `reports/` | 专项回归的版本、范围与结果，例如 [Project 人工审核](reports/project-automation-2026-12-17.md) |
 
 ## 权威来源与状态
 

@@ -5,17 +5,14 @@ import { baseURLFor } from '../../shared/env';
  * Per-product Playwright project overrides.
  *
  * Root `playwright.config.ts` already declares a project named "project" with the
- * right testDir and baseURL. This file is what gets loaded when you run
- * `npm test -- --config=products/project/playwright.config.ts` or when you target
- * just this product through `--project=project`.
- *
- * It only differs from the root by setting an explicit `metadata.product` tag
- * that specs can read.
+ * right testDir and baseURL when you use `--project=project`. Use this
+ * standalone config with `--config=products/project/playwright.config.ts`
+ * to run Project without the root config's cross-product setup.
  */
 const HEADED = process.env.PWHEADLESS === '0';
 
 export default defineConfig({
-  testDir: __dirname + '/tests',
+  testDir: './tests',
   testMatch: /.*\.spec\.ts$/,
   outputDir: 'results/project',
   timeout: 30_000,
