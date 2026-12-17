@@ -5,6 +5,14 @@
 > 端点:管理 UI 5181(Vite/static artifact) + API 3011(Go)· 默认钱包入口使用钱包身份登录
 > 最后更新:2026-12-11
 
+
+### 真实度与服务边界
+
+- 钱包身份登录模块使用真实 Node、SMTP/Mailpit、Wallet 扩展和 Router 后端，验证 Node 签发凭证、钱包生成身份 VP、Router 验证及用户持久化。这是完整身份登录链路。
+- `workspace-switch.spec.ts`、`session-recovery.spec.ts`、`model-center.spec.ts`、`topup.spec.ts`、`token-pricing.spec.ts`、`personal-channel-ui.spec.ts`、`log-time-filter.spec.ts` 等页面状态用例使用 API route fixture 构造状态，作为 UI regression 统计。它们不证明 Router 后端写入和持久化结果。
+- 令牌、充值、工作区权限和渠道配置的发布证据须由真实 Router API/数据库用例补足。涉及资金或第三方支付的流程应使用隔离测试通道和可验证回调，不能用前端伪造的成功响应声称履约成功。
+- `identity-login.spec.ts` 中被替代的 dApp 网页只承担受控客户端 harness；身份签发、钱包授权和 Router 验证仍经过真实服务。
+
 ## 覆盖总览
 
 | 模块                                    | 用例数  | 已实现  | 待实现 |

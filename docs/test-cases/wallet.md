@@ -598,7 +598,7 @@
 ### WL-DAPP-014 `eth_sendTransaction` 从 dApp 触发交易审批窗
 
 - 优先级:P1
-- 类型:DAPP
+- 类型:E2E local
 - 状态:✅ 已实现 — products/wallet/tests/dapp-send-tx.spec.ts
 - 前置条件:每次运行启动独立 Ganache EVM 链，导入仅用于测试的公开助记词并连接本地 RPC；dApp 页面是本地受控客户端 harness，不拦截 Wallet Provider 请求或 RPC 交易广播。
 - 步骤:
