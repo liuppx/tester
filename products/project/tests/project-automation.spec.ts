@@ -317,14 +317,17 @@ test.describe(localizedTitle('Agent 协作与配置版本', 'Agent collaboration
       }, owner.token);
       expect(token.ret, token.msg).toBe(1);
       agentTokenId = Number(token.data.id);
-      const claimPayload = {
+      let runId = Number(requested.data.id);
+      let claimId = 'tester-' + randomBytes(12).toString('hex');
+      const identity = { client: 'tester-e2e', model: 'test-model', session_id: `session-${randomBytes(12).toString('hex')}` };
+      const claimPayload = () => ({
         task_id: taskId,
-        run_id: Number(requested.data.id),
-        claim_id: `tester-${randomBytes(12).toString('hex')}`,
-        identity: { client: 'tester-e2e', model: 'test-model', session_id: `session-${Date.now()}` },
-      };
+        run_id: runId,
+        claim_id: claimId,
+        identity,
+      });
       const claimed = await signedAgentPost<{ run: { id: number; status: string }; run_secret: string }>(
-        '/api/project/execution/claim', claimPayload, token.data.access_key, token.data.secret_key,
+        '/api/project/execution/claim', claimPayload(), token.data.access_key, token.data.secret_key,
       );
       expect(claimed.ret, claimed.msg).toBe(1);
       expect(claimed.data.run.status).toBe('running');
@@ -332,19 +335,57 @@ test.describe(localizedTitle('Agent 协作与配置版本', 'Agent collaboration
 
       // Reusing the persisted claim ID models a client retry after losing the first response.
       const recovered = await signedAgentPost<{ run: { id: number; status: string }; run_secret: string }>(
-        '/api/project/execution/claim', claimPayload, token.data.access_key, token.data.secret_key,
+        '/api/project/execution/claim', claimPayload(), token.data.access_key, token.data.secret_key,
       );
       expect(recovered.ret, recovered.msg).toBe(1);
       expect(recovered.data.run.id).toBe(claimed.data.run.id);
       expect(recovered.data.run_secret).toBe(claimed.data.run_secret);
 
+      const report = (status: string, summary: string, secret: string) => signedAgentPost<{ status: string }>(
+        '/api/project/execution/report',
+        { task_id: taskId, run_id: runId, status, summary, event_key: 'tester-report-' + randomBytes(12).toString('hex') },
+        token.data.access_key, token.data.secret_key, { 'X-YY-Run-Secret': secret },
+      );
+      const waiting = await report('waiting', '等待外部依赖', claimed.data.run_secret);
+      expect(waiting.ret, waiting.msg).toBe(1);
+      let persisted = await apiGet(baseURL!, '/api/project/execution/one?task_id=' + taskId, owner.token);
+      expect(persisted.data.automation.waiting_reason).toBe('等待外部依赖');
+      expect(persisted.data.automation.next_review_at).toBeTruthy();
+
+      const resumed = await report('running', '外部依赖已就绪', claimed.data.run_secret);
+      expect(resumed.ret, resumed.msg).toBe(1);
+      persisted = await apiGet(baseURL!, '/api/project/execution/one?task_id=' + taskId, owner.token);
+      expect(persisted.data.automation.waiting_reason).toBeNull();
+      expect(persisted.data.automation.next_review_at).toBeNull();
+
+      const failed = await report('failed', '本次尝试遇到临时问题', claimed.data.run_secret);
+      expect(failed.ret, failed.msg).toBe(1);
+      persisted = await apiGet(baseURL!, '/api/project/execution/one?task_id=' + taskId, owner.token);
+      expect(persisted.data.automation.waiting_reason).toBe('本次尝试遇到临时问题');
+      expect(persisted.data.automation.next_review_at).toBeTruthy();
+      const retry = await apiPost(baseURL!, '/api/project/execution/request', {
+        task_id: taskId, revision: Number(persisted.data.automation.revision),
+      }, owner.token);
+      expect(retry.ret, retry.msg).toBe(1);
+      runId = Number(retry.data.id);
+      claimId = 'tester-retry-' + randomBytes(12).toString('hex');
+      persisted = await apiGet(baseURL!, '/api/project/execution/one?task_id=' + taskId, owner.token);
+      expect(persisted.data.automation.waiting_reason).toBeNull();
+      expect(persisted.data.automation.next_review_at).toBeNull();
+
+      const retried = await signedAgentPost<{ run: { id: number; status: string }; run_secret: string }>(
+        '/api/project/execution/claim', claimPayload(), token.data.access_key, token.data.secret_key,
+      );
+      expect(retried.ret, retried.msg).toBe(1);
+      expect(retried.data.run.id).toBe(runId);
+
       const reportPayload = {
-        task_id: taskId, run_id: Number(requested.data.id), status: 'succeeded',
-        summary: 'Tester 确认 Agent 运行可恢复', event_key: `tester-report-${randomBytes(12).toString('hex')}`,
+        task_id: taskId, run_id: runId, status: 'succeeded',
+        summary: 'Tester 确认 Agent 运行可恢复', event_key: 'tester-report-' + randomBytes(12).toString('hex'),
       };
       const reported = await signedAgentPost<{ status: string }>(
         '/api/project/execution/report', reportPayload, token.data.access_key, token.data.secret_key,
-        { 'X-YY-Run-Secret': claimed.data.run_secret },
+        { 'X-YY-Run-Secret': retried.data.run_secret },
       );
       expect(reported.ret, reported.msg).toBe(1);
       expect(reported.data.status).toBe('succeeded');
@@ -353,15 +394,72 @@ test.describe(localizedTitle('Agent 协作与配置版本', 'Agent collaboration
         token.data.access_key, token.data.secret_key);
       expect(forbidden.ret).toBe(0);
       expect(forbidden.msg).toContain('访问令牌无权调用此接口');
-      const persisted = await apiGet(baseURL!, `/api/project/execution/one?task_id=${taskId}`, owner.token);
+      persisted = await apiGet(baseURL!, '/api/project/execution/one?task_id=' + taskId, owner.token);
       expect(persisted.ret, persisted.msg).toBe(1);
-      expect(persisted.data.runs[0].status).toBe('succeeded');
+      expect(persisted.data.runs.find((run: { id: number }) => Number(run.id) === runId).status).toBe('succeeded');
     } finally {
       try {
         const removedToken = agentTokenId
           ? await apiPost(baseURL!, '/api/token/delete', { id: agentTokenId }, owner.token)
           : { ret: 1, msg: '未创建临时令牌' };
         expect(removedToken.ret, removedToken.msg).toBe(1);
+      } finally {
+        await removeProject(owner.token, projectId);
+      }
+    }
+  });
+
+  test(localizedTitle('PJ-AUTO-007 工作台分类在分页前筛选', 'PJ-AUTO-007 workbench filters before pagination'), async () => {
+    const owner = await registerUser(baseURL!);
+    let projectId: number | undefined;
+    let agentTokenId: number | undefined;
+    try {
+      const created = await apiPost(baseURL!, '/api/project/automation/create', { configuration: configuration() }, owner.token);
+      expect(created.ret, created.msg).toBe(1);
+      projectId = Number(created.data.id);
+      const columnId = await firstColumnId(baseURL!, owner.token, projectId);
+      const runningTask = await apiPost(baseURL!, '/api/project/task/add', {
+        project_id: projectId, column_id: columnId, name: '分页外的执行中任务', owner: [owner.userid],
+      }, owner.token);
+      expect(runningTask.ret, runningTask.msg).toBe(1);
+      const taskId = Number(runningTask.data.id);
+      const context = await apiGet(baseURL!, `/api/project/execution/one?task_id=${taskId}`, owner.token);
+      const requested = await apiPost(baseURL!, '/api/project/execution/request', {
+        task_id: taskId, revision: Number(context.data.automation.revision),
+      }, owner.token);
+      expect(requested.ret, requested.msg).toBe(1);
+      const token = await apiPost(baseURL!, '/api/token/create', {
+        name: `agent-page-${Date.now() % 100000}`, project_ids: [projectId], scopes: ['agent_execution'],
+      }, owner.token);
+      expect(token.ret, token.msg).toBe(1);
+      agentTokenId = Number(token.data.id);
+      const claim = await signedAgentPost<{ run: { status: string } }>(
+        '/api/project/execution/claim', {
+          task_id: taskId, run_id: Number(requested.data.id), claim_id: `tester-page-${randomBytes(12).toString('hex')}`,
+          identity: { client: 'tester-e2e', model: 'test-model', session_id: `session-${randomBytes(12).toString('hex')}` },
+        }, token.data.access_key, token.data.secret_key,
+      );
+      expect(claim.ret, claim.msg).toBe(1);
+      expect(claim.data.run.status).toBe('running');
+
+      // Create enough newer records to push the running task beyond the first unfiltered page.
+      for (let index = 0; index < 50; index += 1) {
+        const task = await apiPost(baseURL!, '/api/project/task/add', {
+          project_id: projectId, column_id: columnId, name: `分页中的普通任务 ${index + 1}`, owner: [owner.userid],
+        }, owner.token);
+        expect(task.ret, task.msg).toBe(1);
+      }
+      const filtered = await apiGet(baseURL!, `/api/project/execution/workbench?page=1&filter=running`, owner.token);
+      expect(filtered.ret, filtered.msg).toBe(1);
+      expect(filtered.data.filter).toBe('running');
+      expect(filtered.data.total).toBe(1);
+      expect(filtered.data.items.map((item: { task: { id: number } }) => Number(item.task.id))).toEqual([taskId]);
+    } finally {
+      try {
+        if (agentTokenId) {
+          const removedToken = await apiPost(baseURL!, '/api/token/delete', { id: agentTokenId }, owner.token);
+          if (removedToken.ret !== 1) throw new Error(removedToken.msg);
+        }
       } finally {
         await removeProject(owner.token, projectId);
       }
