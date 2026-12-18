@@ -9,18 +9,21 @@
     <link rel="stylesheet" href="/assets/navigation.css" />
   </head>
   <body>
-    <header>
+    <header class="tester-topbar">
+      <a class="tester-nav-brand" href="/" aria-label="Tester 质量控制台"><span class="brand-mark" aria-hidden="true">T</span><span>Tester</span></a>
+      <nav aria-label="主导航">
+        <a class="tester-nav-link" href="/">质量控制台</a>
+        <a class="tester-nav-link" href="/report/">报告中心</a>
+        <a class="tester-nav-link" href="/cases" aria-current="page">用例脑图</a>
+        <a class="tester-nav-link" href="/architecture">依赖关系</a>
+        <a class="tester-nav-link account-link" href="/user" id="account-link">用户中心</a>
+      </nav>
+    </header>
+    <section class="tester-page-intro">
       <div>
         <h1>测试用例脑图</h1>
         <p>从项目用例文档实时整理。点击模块展开用例，再选一条查看详细条件和步骤。</p>
       </div>
-      <nav class="site-nav" aria-label="Tester 导航">
-        <a href="/">质量控制台</a>
-        <a href="/report/">报告中心</a>
-        <a href="/cases" aria-current="page">用例脑图</a>
-        <a href="/architecture">依赖关系</a>
-        <a href="/user" id="account-link" class="account-link">用户中心</a>
-      </nav>
       <div class="tools">
         <label for="project">项目</label>
         <select id="project"></select>
@@ -28,7 +31,7 @@
         <button id="zoom-out" type="button" aria-label="缩小脑图">−</button>
         <button id="zoom-in" type="button" aria-label="放大脑图">+</button>
       </div>
-    </header>
+    </section>
 <main><div class="summary" id="summary"></div><div class="layout"><section class="map-shell"><div class="map-toolbar"><span>项目 → 功能模块 → 测试用例</span><span class="legend"><span><i class="dot"></i>已实现</span><span><i class="dot todo"></i>待实现 / 待确认</span></span></div><div class="viewport" id="viewport"><svg id="map" viewBox="0 0 1200 600" role="img" aria-label="测试用例层级脑图"></svg></div></section><aside class="detail" id="detail"><div class="empty">选择一个用例查看详细信息。</div></aside></div></main>
     <script type="module" src="/assets/session.js"></script>
     <script type="module" src="/assets/navigation.js"></script>

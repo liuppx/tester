@@ -1,108 +1,102 @@
+/* Shared Tester header. Page styles provide the content surface, while this
+   file keeps the identity, navigation, active state, and responsive behavior
+   identical across every entry point. */
 .tester-topbar {
   position: sticky;
   top: 0;
   z-index: 40;
+  display: flex;
+  min-height: 72px;
+  align-items: center;
+  gap: 24px;
   isolation: isolate;
+  flex-wrap: nowrap;
+  padding: 14px 0;
+  border: 0;
+  background: transparent;
+  color: #f0f5f4;
 }
-
 .tester-topbar::before {
   position: absolute;
   z-index: -1;
   inset: 0 calc((100vw - 100%) / -2);
-  border-bottom: 1px solid var(--line, #d7e1ed);
-  background: var(--canvas, var(--bg, #fff));
+  border-bottom: 1px solid #334957;
+  background: #101d29;
   content: '';
 }
-
+body > .tester-topbar {
+  padding-right: max(24px, calc((100vw - 1240px) / 2));
+  padding-left: max(24px, calc((100vw - 1240px) / 2));
+}
+.tester-nav-brand {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  color: #f0f5f4;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+.tester-nav-brand:hover { color: #f0f5f4; text-decoration: none; }
+.tester-nav-brand .brand-mark {
+  display: grid;
+  width: 31px;
+  height: 31px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 6px;
+  background: #78e0b6;
+  color: #122a2b;
+  font-weight: 900;
+}
 .tester-nav {
   display: flex;
   min-width: 0;
+  flex: 1 1 auto;
   align-items: center;
+  justify-content: flex-end;
   gap: 5px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   white-space: nowrap;
 }
-
-.tester-nav-brand {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 9px;
-  margin-right: 11px;
-  color: var(--ink, #182a40);
-  font-size: 15px;
-  font-weight: 750;
-  text-decoration: none;
-}
-
-.tester-nav-brand:hover {
-  color: var(--ink, #182a40);
-  text-decoration: none;
-}
-
-.tester-nav-brand .brand-mark {
-  display: grid;
-  width: 29px;
-  height: 29px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 6px;
-  background: var(--mint, #21877f);
-  color: #122a2b;
-  font-weight: 900;
-}
-
 .tester-nav-link {
   display: inline-flex;
   min-height: 36px;
   flex: 0 0 auto;
   align-items: center;
   padding: 6px 10px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  color: var(--muted, #64758a);
+  color: #a5b7bf;
   font-size: 13px;
   text-decoration: none;
 }
-
-.tester-nav-link:hover {
-  background: color-mix(in srgb, var(--ink, #182a40) 7%, transparent);
-  color: var(--ink, #182a40);
-  text-decoration: none;
-}
-
-.tester-nav-link[aria-current='page'] {
-  background: color-mix(in srgb, var(--mint, #21877f) 14%, transparent);
-  color: var(--mint, #176b64);
-  font-weight: 700;
-}
-
-.tester-nav .account-link {
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
+.tester-nav-link:hover { border-color: #334957; background: #172735; color: #f0f5f4; text-decoration: none; }
+.tester-nav-link[aria-current='page'] { border-color: #416975; background: #203b48; color: #78e0b6; font-weight: 700; }
+.tester-nav .account-link { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.tester-topbar .tester-nav { gap: 5px; }
+.tester-topbar .tester-nav-link { color: #a5b7bf; font-size: 13px; }
+.tester-topbar .tester-nav-link:hover { color: #f0f5f4; }
+.tester-topbar .tester-nav-link[aria-current='page'] { color: #78e0b6; }
+.tester-page-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 31px 0 22px; }
+.tester-page-intro h1 { margin: 0 0 7px; }
+.tester-page-intro p { margin: 0; color: #a5b7bf; }
 @media (max-width: 760px) {
-  .tester-topbar {
-    align-items: flex-start;
-    gap: 10px;
-  }
-
-  .tester-nav {
-    width: 100%;
-    padding: 2px 0 5px;
-  }
-
-  .tester-nav-brand {
-    margin-right: 4px;
-  }
+  .tester-topbar { align-items: flex-start; gap: 10px; }
+  .tester-nav { justify-content: flex-end; padding: 2px 0 5px; }
+  .tester-topbar .tester-nav { gap: 5px; }
+  .tester-nav-brand { margin-top: 2px; }
+  .tester-page-intro { align-items: flex-start; flex-direction: column; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .tester-nav-link {
-    scroll-behavior: auto;
-    transition: none;
-  }
+@media (max-width: 540px) {
+  .tester-topbar, body > .tester-topbar { min-height: 0; align-items: flex-start; flex-direction: column; padding-top: 12px; padding-bottom: 10px; }
+  .tester-nav { width: 100%; justify-content: flex-start; gap: 4px; }
+  .tester-topbar .tester-nav { gap: 4px; }
+  .tester-nav-link { min-height: 32px; padding: 5px 8px; font-size: 12px; }
+  .tester-page-intro { padding-top: 25px; }
 }
+@media (prefers-reduced-motion: reduce) { .tester-nav-link { scroll-behavior: auto; transition: none; } }

@@ -7,9 +7,23 @@
     <meta name="theme-color" content="#101d29" />
     <title>打开测试报告 · Tester</title>
     <link rel="stylesheet" href="/assets/report.css" />
+    <link rel="stylesheet" href="/assets/navigation.css" />
   </head>
   <body>
     <main class="report-page">
+      <header class="tester-topbar">
+        <a class="tester-nav-brand" href="/" aria-label="Tester 质量控制台">
+          <span class="brand-mark" aria-hidden="true">T</span>
+          <span>Tester</span>
+        </a>
+        <nav aria-label="主导航">
+          <a class="tester-nav-link" href="/">质量控制台</a>
+          <a class="tester-nav-link" href="/report/">报告中心</a>
+          <a class="tester-nav-link" href="/cases">用例脑图</a>
+          <a class="tester-nav-link" href="/architecture">依赖关系</a>
+          <a class="tester-nav-link account-link" href="/user" id="account-link">用户中心</a>
+        </nav>
+      </header>
       <section class="page-intro">
         <div>
           <h1>正在验证报告访问权限</h1>
@@ -50,5 +64,7 @@
       }
       exchangeShare();
     </script>
+    <script type="module" src="/assets/session.js"></script>
+    <script type="module" src="/assets/navigation.js"></script>
   </body>
 </html>
