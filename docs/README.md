@@ -9,6 +9,7 @@
 | 了解 Tester 的对象、角色和运行模式 | [核心概念](architecture/核心概念.md) → [系统架构](architecture/系统架构.md) → [数据结构](architecture/数据结构.md) |
 | 查看每个产品计划覆盖哪些场景 | [测试用例目录](test-cases/README.md)；自动化实现位于 `products/<project>/tests/` |
 | 理解批次触发、并发控制和恢复 | [测试批次](business/batches.md) |
+| 设计 PR 合并前的 E2E 必需检查 | [PR 合并前质量门禁方案](business/pr-merge-gate.md) |
 | 查看历史测试证据和基线 | [E2E 基线](business/e2e-baseline.md) |
 | 配置身份登录、成员和分析令牌 | [钱包身份与访问控制](identity/wallet-access.md) |
 | 了解产品和服务依赖 | [依赖关系](integrations/project-dependency-map.md)；机器可读数据见 [`project-dependency-map.json`](project-dependency-map.json) |
@@ -28,7 +29,7 @@
 | `openapi/` | HTTP API 使用说明和机器可读契约 |
 | `operations/` | 配置、部署、报告、测试环境和执行手册 |
 | `test-cases/` | 各项目测试范围与测试编号索引 |
-| `reports/` | 专项回归的版本、范围与结果，例如 [Project 人工审核](reports/project-automation-2026-12-17.md) |
+| `reports/` | 专项回归与运行故障的日期、范围和证据，例如 [Project 人工审核](reports/project-automation-2026-12-17.md) 与 [2026-12-19 全量批次未生成报告](reports/full-run-incident-2026-12-19.md) |
 
 ## 权威来源与状态
 
