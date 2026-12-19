@@ -14,6 +14,7 @@
 | 配置身份登录、成员和分析令牌 | [钱包身份与访问控制](identity/wallet-access.md) |
 | 了解产品和服务依赖 | [依赖关系](integrations/project-dependency-map.md)；机器可读数据见 [`project-dependency-map.json`](project-dependency-map.json) |
 | 接入 Tester HTTP API | [API 说明](openapi/README.md) 与 [OpenAPI 契约](openapi/openapi.yaml) |
+| 通过 Skill 排查失败、审查覆盖并准备修复 PR | [Skill 维护流程](operations/skill-maintenance.md) |
 | 本地运行、配置、部署、排障 | [操作手册索引](operations/README.md) |
 | 评审 Social 跨设备登录试点 | [试点方案](integrations/social-passport-proposal.md)；实际执行步骤见[运行手册](operations/social-passport.md) |
 | 了解 Tester Web 的产品目标 | [Web 产品简述](business/web-product-brief.md) |

@@ -28,11 +28,14 @@
 | 用例目录、依赖和当前配置键状态 | `GET /api/v1/analysis/projects/{project}` |
 | 已保留的批次列表 | `GET /api/v1/analysis/projects/{project}/runs` |
 | 运行配置、用例结果和尝试记录 | `GET /api/v1/analysis/projects/{project}/runs/{scope}/{run}` |
+| 已发布的脱敏失败断言和堆栈 | `GET /api/v1/analysis/projects/{project}/runs/{scope}/{run}/failures` |
 | 当前页批次的稳定性分析 | `GET /api/v1/analysis/projects/{project}/stability` |
 
 列表按运行时间倒序，`limit` 默认为 20，允许 1 至 50。将 `next_cursor` 作为下一页 `before` 参数，并保留原筛选条件。URL 编码时将游标里的时区加号编码为 `%2B`。从列表复制 `scope` 和 `run` 查询详情。控制服务发起的项目运行配置还包含共同的 `batch_id`、批次项目和触发来源，可关联同一手动多选或 main 更新批次下的项目报告。全量批次的 `scope` 为 `__full__`，只有证据能将项目归属到该批次时才会入列。
 
-`playwright` 证据含尝试状态、耗时和可用失败位置。历史 `junit` 只提供可识别用例的最终结果，`summary` 和 `metadata` 只提供各自保留的汇总或批次元数据。无法取得的信息使用 `null` 或缺省字段，项目预检被阻塞的批次可能没有任何用例结果。配置读取只披露键名和是否非空，依赖清单反映声明的关系。报告链接使用钱包会话，分析 Token 的权限止于上述五个读取接口。
+`playwright` 证据含尝试状态、耗时和可用失败位置。历史 `junit` 只提供可识别用例的最终结果，`summary` 和 `metadata` 只提供各自保留的汇总或批次元数据。无法取得的信息使用 `null` 或缺省字段，项目预检被阻塞的批次可能没有任何用例结果。配置读取只披露键名和是否非空，依赖清单反映声明的关系。报告链接使用钱包会话，分析 Token 仅能读取上述分析接口。
+
+`failures` 仅读取报告发布阶段已经脱敏的项目 CSV 导出，最多读取 2 MiB 和 100 条记录，标题、摘要和堆栈各最多 8000 字符。`available=false` 表示该批次没有可读取的导出，不能据此推断无失败。`truncated=true` 表示证据被限长，分析必须披露这一限制。接口不会回退读取私有 `test.log`、原始 JUnit 或浏览器附件。维护任务的部署与边界见[Skill 维护流程](../operations/skill-maintenance.md)。
 
 `stability` 按运行模式和证据类型分组，每次只统计返回的批次页。跨页汇总时应按可比较条件合并计数，从总分子和总分母计算比例。P95 应基于原始样本重新计算。
 

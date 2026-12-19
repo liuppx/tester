@@ -190,7 +190,6 @@ class ServiceContractTests(unittest.TestCase):
                 return subprocess.check_output(["git", "-c", "user.name=Fixture",
                     "-c", "user.email=fixture@example.invalid", "-C", str(cwd), *args],
                     text=True, stderr=subprocess.DEVNULL).strip()
-            origin.mkdir(); git("init", "--bare", cwd=origin)
             repo.mkdir(); git("init", "-b", "main")
             (repo / "scripts").mkdir()
             for name in ("tag.sh", "tag-release.py"):
@@ -199,8 +198,13 @@ class ServiceContractTests(unittest.TestCase):
             git("config", "user.name", "Fixture")
             git("config", "user.email", "fixture@example.invalid")
             git("add", "."); git("commit", "-m", "fixture")
-            git("remote", "add", "origin", str(origin)); git("push", "-u", "origin", "main")
+            # A local bare clone contains the object database and ref without
+            # starting Apple Git's file:// receive-pack helper.
+            subprocess.run(["git", "clone", "--bare", str(repo), str(origin)], check=True,
+                           capture_output=True)
+            git("remote", "add", "origin", str(origin))
             baseline = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", baseline)
             subprocess.run(["bash", "scripts/tag.sh", "--bump", "minor", "--unit-version", "tester-service=7.8.9"],
                            cwd=repo, check=True, capture_output=True)
             self.assertEqual(git("rev-parse", "HEAD"), baseline)

@@ -1,6 +1,7 @@
 """Isolated checks for the Tester control queue and protected POST endpoint."""
 
 import importlib.util
+import csv
 import json
 import os
 from pathlib import Path
@@ -718,6 +719,21 @@ class TesterControlTests(unittest.TestCase):
         self.assertEqual(detail["config"]["trigger"], "main")
         self.assertEqual(len(detail["cases"][0]["attempts"]), 2)
         self.assertNotIn("raw_error", json.dumps(detail))
+        failures_route = project + "/runs/router/" + quote(newest, safe="") + "/failures"
+        self.assertFalse(request(failures_route, bearer)["available"])
+        exports = control.PUBLIC / "projects/router/runs" / newest / "errors"
+        exports.mkdir(parents=True)
+        with (exports / "router.csv").open("w", newline="", encoding="utf-8-sig") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["项目", "失败用例", "测试文件", "错误摘要", "错误堆栈"])
+            writer.writerow(["router", "RT-API-001 health", "products/router/tests/auth.spec.ts", "expected ready", "received unavailable"])
+        failures = request(failures_route, bearer)
+        self.assertTrue(failures["available"])
+        self.assertEqual(failures["items"][0]["case_ids"], ["RT-API-001"])
+        self.assertEqual(failures["items"][0]["message"], "expected ready")
+        assert_status(401, failures_route)
+        assert_status(400, project + "/runs/wallet/" + quote(newest, safe="") + "/failures", bearer)
+        assert_status(404, project + "/runs/router/2026-11-01_00-00-00%2B0800/failures", bearer)
         row = request(project + "/stability", bearer)["groups"][0]["cases"][0]
         self.assertEqual(row["flaky_rate"], 0.5)
         self.assertTrue(row["mixed_final_outcomes"])

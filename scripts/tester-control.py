@@ -1001,13 +1001,13 @@ class Handler(BaseHTTPRequestHandler):
         history = analysis.RunHistory(PRIVATE.parent, PUBLIC, name, REPO)
         try:
             params = parse_qs(query, keep_blank_values=True, max_num_fields=12)
-            if len(parts) == 5 and parts[2] == "runs":
-                scope, encoded_run = parts[3:]
+            if len(parts) in (5, 6) and parts[2] == "runs" and (len(parts) == 5 or parts[5] == "failures"):
+                scope, encoded_run = parts[3:5]
                 run = unquote(encoded_run)
                 if scope not in (name, FULL) or not analysis.RUN_ID.fullmatch(run):
                     raise ValueError()
                 datetime.strptime(run, analysis.STAMP_FORMAT)
-                record = history.detail(scope, run)
+                record = history.failures(scope, run) if len(parts) == 6 else history.detail(scope, run)
                 if record is None:
                     self.json_reply(404, {"error": "Run not found for this project"})
                     return

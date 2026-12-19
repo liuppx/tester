@@ -1,8 +1,10 @@
 """Read-only analysis of Tester case catalogs and private runner evidence."""
 
 from collections import Counter, defaultdict
+import csv
 from datetime import datetime
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -26,6 +28,51 @@ ADDITIONAL_CONFIG_KEYS = {
     "project": {"APP_DEV_PORT"},
 }
 MAX_REPORT_BYTES = 16 * 1024 * 1024
+MAX_FAILURE_EXPORT_BYTES = 2 * 1024 * 1024
+MAX_FAILURE_RECORDS = 100
+MAX_FAILURE_TEXT = 8000
+
+
+def published_failures(public, project):
+    """Read only the already-sanitized, project-specific published CSV export."""
+    directory = public / "errors"
+    path = directory / f"{project}.csv"
+    unavailable = {"available": False, "source": "published-sanitized-csv", "items": [], "truncated": False}
+    if public.is_symlink() or directory.is_symlink() or path.is_symlink():
+        return unavailable
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_FAILURE_EXPORT_BYTES:
+            return unavailable
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_FAILURE_EXPORT_BYTES + 1)
+        if len(raw) > MAX_FAILURE_EXPORT_BYTES:
+            return unavailable
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+        if reader.fieldnames != ["项目", "失败用例", "测试文件", "错误摘要", "错误堆栈"]:
+            return unavailable
+        items = []
+        truncated = False
+        for row in reader:
+            if row.get("项目") != project:
+                continue
+            file = row.get("测试文件", "")
+            match = SPEC.fullmatch(file)
+            if not match or match[1] != project or ".." in Path(file).parts:
+                continue
+            if len(items) >= MAX_FAILURE_RECORDS:
+                truncated = True
+                break
+            title = row.get("失败用例") or ""
+            message, stack = row.get("错误摘要") or "", row.get("错误堆栈") or ""
+            truncated = truncated or any(len(value) > MAX_FAILURE_TEXT for value in (title, message, stack))
+            items.append({
+                "case_ids": sorted(set(CASE_ID.findall(title))),
+                "title": title[:MAX_FAILURE_TEXT], "file": file,
+                "message": message[:MAX_FAILURE_TEXT], "stack": stack[:MAX_FAILURE_TEXT],
+            })
+        return {"available": True, "source": "published-sanitized-csv", "items": items, "truncated": truncated}
+    except (OSError, UnicodeError, csv.Error, ValueError, TypeError):
+        return unavailable
 
 
 def token_digest(token):
@@ -178,6 +225,13 @@ class RunHistory:
         if scope == FULL:
             return self.private, self.public / "runs"
         return self.private / "projects" / scope, self.public / "projects" / scope / "runs"
+
+    def failures(self, scope, run):
+        if self.detail(scope, run) is None:
+            return None
+        _, public = self.directories(scope)
+        return {"project": self.project, "scope": scope, "run": run,
+                **published_failures(public / run, self.project)}
 
     def detail(self, scope, run, full_evidence=None):
         private, public = self.directories(scope)
