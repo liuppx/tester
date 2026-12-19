@@ -47,7 +47,7 @@ DEFAULT_PORTS = {
     "KNOWLEDGE_API_URL": 8000, "KNOWLEDGE_BASE_URL": 5113,
     "ORCHESTRATOR_API_URL": 3900, "ORCHESTRATOR_BASE_URL": 5174,
 }
-MIDDLEWARE_NAMES = {"postgresql", "redis", "mysql", "mailpit", "minio"}
+MIDDLEWARE_NAMES = {"postgresql", "redis", "mysql", "mailpit"}
 SOCIAL_BACKEND_SERVICES = {"social-platform", "social-server", "social-rtc", "social-identity"}
 BUILD_CACHE_SCHEMA = "1"
 
@@ -445,6 +445,72 @@ def seed_warehouse_fixture_user(source_config: Path, database: str, username: st
     )
     if result.returncode:
         raise RuntimeError("could not seed the disposable Warehouse E2E user")
+
+
+def create_warehouse_s3_credential(base_url: str, username: str, password: str,
+                                   root_path: str) -> tuple[str, str]:
+    """Issue a disposable, path-scoped S3 credential through local Warehouse."""
+    parsed = urlparse(base_url)
+    if (parsed.scheme != "http" or parsed.hostname not in LOOPBACK_HOSTS or not parsed.port
+            or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or parsed.path not in ("", "/")):
+        raise RuntimeError("Social attachment storage must use the local Warehouse API")
+    if not username or not password or root_path != "/services/social/attachments":
+        raise RuntimeError("invalid local Social Warehouse credential fixture")
+
+    def post(path: str, payload: dict, token: str | None = None) -> dict:
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        request = Request(base_url.rstrip("/") + path,
+                          data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        try:
+            with urlopen(request, timeout=20) as response:
+                value = json.load(response)
+        except (OSError, ValueError) as error:
+            raise RuntimeError("could not provision the local Social Warehouse credential") from error
+        if not isinstance(value, dict):
+            raise RuntimeError("Warehouse returned an invalid Social credential response")
+        return value
+
+    login = post("/api/v1/public/auth/password/login", {"username": username, "password": password})
+    token = login.get("data", {}).get("token") if isinstance(login.get("data"), dict) else None
+    if not isinstance(token, str) or not token:
+        raise RuntimeError("could not authenticate the isolated Social Warehouse fixture user")
+    credential = post("/api/v1/public/s3/credentials/create", {
+        "name": "tester-social-e2e",
+        "rootPath": root_path,
+        "permissions": ["read", "create", "update", "delete"],
+    }, token)
+    access_key = credential.get("accessKeyId")
+    secret_key = credential.get("secret")
+    if not isinstance(access_key, str) or not re.fullmatch(r"AK[A-Za-z0-9_-]{6,}", access_key):
+        raise RuntimeError("Warehouse returned an invalid Social S3 access key")
+    if not isinstance(secret_key, str) or len(secret_key) < 32:
+        raise RuntimeError("Warehouse returned an invalid Social S3 secret")
+    return access_key, secret_key
+
+
+def social_warehouse_environment(s3_endpoint: str, public_api_url: str,
+                                 access_key: str, secret_key: str) -> dict[str, str]:
+    """Build Social's local Warehouse S3 settings from batch-local endpoints."""
+    for label, value in (("S3 endpoint", s3_endpoint), ("Social public API URL", public_api_url)):
+        parsed = urlparse(value)
+        if (parsed.scheme != "http" or parsed.hostname not in LOOPBACK_HOSTS or not parsed.port
+                or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path not in ("", "/")):
+            raise RuntimeError(f"Social {label} must use a local loopback URL")
+    if not access_key or not secret_key:
+        raise RuntimeError("Social Warehouse S3 credentials are missing")
+    return {
+        "SOCIAL_WAREHOUSE_ENDPOINT": s3_endpoint,
+        "SOCIAL_WAREHOUSE_REGION": "us-east-1",
+        "SOCIAL_WAREHOUSE_BUCKET": "services",
+        "SOCIAL_WAREHOUSE_PREFIX": "social/attachments",
+        "SOCIAL_WAREHOUSE_ACCESS_KEY": access_key,
+        "SOCIAL_WAREHOUSE_SECRET_KEY": secret_key,
+        "SOCIAL_PUBLIC_API_URL": public_api_url,
+    }
 
 
 def router_identity_application_insert_sql(app_id: str, callback_url: str) -> str:
@@ -1278,11 +1344,12 @@ def start(args: argparse.Namespace) -> int:
     overrides["TEST_ENV"] = "local"
     warehouse_fixture = None
     warehouse_test_env = {}
-    if "warehouse" in projects:
+    if "warehouse-api" in services:
         warehouse_fixture = ("tester-warehouse-e2e", secrets.token_urlsafe(24), "0x" + secrets.token_hex(20))
         warehouse_test_env = {
             "WAREHOUSE_USER": warehouse_fixture[0], "WAREHOUSE_PASS": warehouse_fixture[1], "WAREHOUSE_AUTH_TOKEN": "",
         }
+    social_storage_env = {}
     if "book" in sources:
         overrides["BOOK_REPO_PATH"] = str(sources["book"])
     if "marketplace" in sources:
@@ -1295,7 +1362,7 @@ def start(args: argparse.Namespace) -> int:
     logs.mkdir(parents=True, exist_ok=True, mode=0o700)
     stamps = args.runtime / "build-stamps"
     order = {name: index for index, name in enumerate((
-        "postgresql", "redis", "mysql", "mailpit", "minio",
+        "postgresql", "redis", "mysql", "mailpit",
         "node-api", "node-web", "router-api", "router-worker", "router-web",
         "warehouse-api", "warehouse-webdav", "warehouse-admin", "warehouse-web",
         "chat-web", "social-platform", "social-server", "social-rtc", "social-identity", "social-web",
@@ -1405,6 +1472,8 @@ def start(args: argparse.Namespace) -> int:
                     f" -Didentity.nodeBaseUrl={overrides['NODE_API_URL']}"
                     f" -Didentity.appId={app_id} -Didentity.callbackUrl={callback}"
                 )
+                if "social" in projects:
+                    process_env.update(social_storage_env)
             if name == "project-api":
                 app_id = str(uuid4())
                 project_url = overrides["PROJECT_BASE_URL"]
@@ -1469,6 +1538,8 @@ def start(args: argparse.Namespace) -> int:
                     )
             elif url_key:
                 wait_port(overrides[url_key], process=process, log_path=log_path)
+            if name == "warehouse-api" and "social" in projects:
+                wait_port(overrides["WAREHOUSE_ADMIN_URL"], process=process, log_path=log_path)
             if name == "project-api":
                 with (logs / "project-seed.log").open("a", encoding="utf-8") as stream:
                     subprocess.run(
@@ -1485,6 +1556,15 @@ def start(args: argparse.Namespace) -> int:
                     warehouse_fixture[1],
                     warehouse_fixture[2],
                 )
+                if "social" in projects:
+                    access_key, secret_key = create_warehouse_s3_credential(
+                        overrides["WAREHOUSE_WEBDAV_URL"], warehouse_fixture[0],
+                        warehouse_fixture[1], "/services/social/attachments",
+                    )
+                    social_storage_env = social_warehouse_environment(
+                        overrides["WAREHOUSE_ADMIN_URL"], overrides["SOCIAL_BASE_URL"],
+                        access_key, secret_key,
+                    )
             if name == "router-api":
                 verify_router_listener(overrides[url_key])
             if name == "router-worker":
@@ -1563,7 +1643,7 @@ def start(args: argparse.Namespace) -> int:
     }
     args.manifest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    exports = {**overrides, **node_test_env, **router_test_env, **warehouse_test_env, **project_test_env, **chat_test_env,
+    exports = {**overrides, **node_test_env, **router_test_env, **warehouse_test_env, **social_storage_env, **project_test_env, **chat_test_env,
                "TESTER_LOCAL_SOURCE_MANIFEST": str(args.manifest)}
     args.env_output.write_text("".join(f"export {key}={shlex.quote(value)}\n" for key, value in exports.items()), encoding="utf-8")
     args.env_output.chmod(0o600)

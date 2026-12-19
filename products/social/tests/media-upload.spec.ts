@@ -2,8 +2,8 @@
  * social — image + file upload API (platform, 8888).
  *
  * The upload endpoints are on the AuthInterceptor allow-list (`/​*​/upload`), so
- * they need no accessToken. Backed by MinIO in this environment. Shapes are
- * live-verified.
+ * they need no accessToken. Local-source mode backs these requests with the
+ * product's Warehouse S3 integration. Shapes are live-verified.
  *
  * Contract (live):
  *  - POST /image/upload  multipart `file` (+ isPermanent, thumbSize)

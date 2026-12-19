@@ -1,6 +1,8 @@
 import argparse
+import contextlib
 import json
 import importlib.util
+import io
 import os
 from pathlib import Path
 import re
@@ -25,6 +27,68 @@ def load_manager():
 
 
 class LocalSourceModeTests(unittest.TestCase):
+    def test_social_source_stack_uses_warehouse_s3_instead_of_minio(self):
+        config = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))
+        social = config["projects"]["social"]
+        self.assertIn("warehouse", social["repositories"])
+        self.assertIn("warehouse-api", social["services"])
+        self.assertNotIn("minio", social["services"])
+        self.assertNotIn("minio", config["services"])
+
+    def test_social_warehouse_credential_is_scoped_and_uses_local_endpoints(self):
+        manager = load_manager()
+        responses = [
+            io.BytesIO(b'{"data":{"token":"fixture-session"}}'),
+            io.BytesIO(b'{"accessKeyId":"AK1234567890","secret":"' + b's' * 43 + b'"}'),
+        ]
+        with mock.patch.object(manager, "urlopen", side_effect=[
+            contextlib.nullcontext(responses[0]), contextlib.nullcontext(responses[1]),
+        ]) as opened:
+            access_key, secret_key = manager.create_warehouse_s3_credential(
+                "http://127.0.0.1:6065", "tester-social", "ephemeral-password",
+                "/services/social/attachments",
+            )
+
+        self.assertEqual(access_key, "AK1234567890")
+        self.assertEqual(secret_key, "s" * 43)
+        self.assertEqual(opened.call_count, 2)
+        login_request, credential_request = (call.args[0] for call in opened.call_args_list)
+        self.assertTrue(login_request.full_url.endswith("/api/v1/public/auth/password/login"))
+        self.assertEqual(json.loads(login_request.data), {
+            "username": "tester-social", "password": "ephemeral-password",
+        })
+        self.assertEqual(credential_request.get_header("Authorization"), "Bearer fixture-session")
+        self.assertEqual(json.loads(credential_request.data)["rootPath"], "/services/social/attachments")
+
+    def test_social_warehouse_credential_rejects_remote_or_unscoped_configuration(self):
+        manager = load_manager()
+        with mock.patch.object(manager, "urlopen") as opened:
+            with self.assertRaises(RuntimeError):
+                manager.create_warehouse_s3_credential(
+                    "https://warehouse.example.org", "tester-social", "fixture",
+                    "/services/social/attachments",
+                )
+            with self.assertRaises(RuntimeError):
+                manager.create_warehouse_s3_credential(
+                    "http://127.0.0.1:6065", "tester-social", "fixture", "/services",
+                )
+        opened.assert_not_called()
+
+    def test_social_warehouse_environment_uses_the_product_public_api_setting(self):
+        manager = load_manager()
+        env = manager.social_warehouse_environment(
+            "http://127.0.0.1:6066", "http://127.0.0.1:18888", "AKfixture", "fixture-secret",
+        )
+        self.assertEqual(env["SOCIAL_WAREHOUSE_ENDPOINT"], "http://127.0.0.1:6066")
+        self.assertEqual(env["SOCIAL_WAREHOUSE_BUCKET"], "services")
+        self.assertEqual(env["SOCIAL_WAREHOUSE_PREFIX"], "social/attachments")
+        self.assertEqual(env["SOCIAL_PUBLIC_API_URL"], "http://127.0.0.1:18888")
+        self.assertNotIn("SOCIAL_WAREHOUSE_PUBLIC_API_URL", env)
+        with self.assertRaises(RuntimeError):
+            manager.social_warehouse_environment(
+                "https://s3.example.org", "http://127.0.0.1:18888", "AKfixture", "fixture-secret",
+            )
+
     def test_project_grants_the_registered_member_without_a_password_argument(self):
         manager = load_manager()
         fixture = {"PROJECT_TEST_MEMBER_EMAIL": "fixture@example.test", "PROJECT_TEST_MEMBER_PASSWORD": "fixture-value"}

@@ -61,7 +61,7 @@ Book 源码批次会为 `reader/` 安装依赖，并校验 VitePress 生成的�
 可以在受保护的 Tester 环境配置中显式指定：
 
 ```text
-TESTER_NPM_PROXY=socks5h://127.0.0.1:1080
+TESTER_NPM_PROXY=socks5h://localhost:1080
 ```
 
 启动器默认对每次 npm 下载启用重试，并在完整安装失败后最多重新执行 3 次。每次尝试和最终错误保存在本批次私有目录的 `npm-*.log` 中。若代理不可用，应修复网络或代理配置，不能把直接 GitHub 依赖改成未经验证的固定 fixture。
@@ -81,7 +81,7 @@ Chat 的本地源码模式由 Next.js 开发服务器提供 API。全量测试�
 
 Marketplace 源码批次运行该版本的 `npm run build`，在回环端口提供生成的技能及工具目录，并校验 HTTP 返回与构建产物一致。部署模式使用 `MARKETPLACE_BASE_URL` 验证发布后的静态目录。
 
-Social 源码批次用本轮 Web 地址设置身份服务的 `web3.auth.expectedDomain`，并将同一个域名交给 SIWE 用例签名。RTC 用例使用启动器分配的 RTC 地址。上传用例使用本机 MinIO（默认端口 9000）。在 Social 源码目录的私有 `config/platform/application-dev.yml` 中配置专用测试桶和仅限该桶的读写凭证，并让测试浏览器能够通过配置中的 `minio.domain` 下载测试对象。启动器把该配置复制到受管理的运行目录。
+Social 源码批次用本轮 Web 地址设置身份服务的 `web3.auth.expectedDomain`，并将同一个域名交给 SIWE 用例签名。RTC 用例使用启动器分配的 RTC 地址。附件上传和读取使用同一批次启动的 Warehouse S3 服务，不依赖 MinIO。Tester 为 Warehouse 创建隔离数据库和短期测试账号，再通过 Warehouse 认证接口签发仅能访问 `/services/social/attachments` 的 S3 凭证。启动 Social 时将本地 S3 地址和凭证通过 `SOCIAL_WAREHOUSE_*` 环境变量注入，并通过 `SOCIAL_PUBLIC_API_URL` 将附件公开 URL 指向该批次 Social API 的 `/media/content` 路由。批次清理时会停止产品服务并销毁 Warehouse 数据库。
 
 Project 源码批次使用 Deployer 的本地 `mysql` 容器。启动器创建 `tester_project_e2e_<随机后缀>` 数据库、仅能访问该数据库的 MySQL 账号，以及独立的 Redis 和缓存前缀。Project 通过标准启动脚本执行 Laravel migration。启动完成后加载测试所需的应用默认配置，调用注册接口创建普通测试成员，再通过 `./cmd ensure-admin --userid=成员ID` 指定该成员。用例登录后验证默认用户模式，并按需切换当前会话到管理员模式，测试退出后销毁批次数据库和 MySQL 账号。
 

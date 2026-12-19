@@ -44,8 +44,8 @@
       "services": ["postgresql", "redis", "mailpit", "node-api", "node-web", "chat-web", "router-api", "router-worker", "warehouse-webdav"]
     },
     "social": {
-      "repositories": ["social", "node", "wallet"],
-      "services": ["mysql", "postgresql", "redis", "mailpit", "minio", "node-api", "node-web", "social-platform", "social-server", "social-rtc", "social-identity", "social-web"]
+      "repositories": ["social", "node", "wallet", "warehouse"],
+      "services": ["mysql", "postgresql", "redis", "mailpit", "node-api", "node-web", "warehouse-api", "warehouse-admin", "social-platform", "social-server", "social-rtc", "social-identity", "social-web"]
     },
     "project": {
       "repositories": ["project", "warehouse", "node"],
@@ -78,7 +78,6 @@
     "redis": {"port": 6379, "kind": "middleware"},
     "mysql": {"port": 3306, "kind": "middleware"},
     "mailpit": {"port": 1025, "kind": "middleware"},
-    "minio": {"port": 9000, "kind": "middleware"},
     "node-api": {"url_key": "NODE_API_URL", "default_port": 8100},
     "node-web": {"url_key": "NODE_BASE_URL", "default_port": 8991},
     "router-api": {"url_key": "ROUTER_BASE_URL", "default_port": 3011},
