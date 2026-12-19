@@ -28,13 +28,13 @@ async function removeProject(token: string, projectId: number | undefined): Prom
   expect(removed.ret, removed.msg).toBe(1);
 }
 
-function signedAgentHeaders(method: string, path: string, body: string, accessKey: string, secretKey: string) {
+function signedAgentHeaders(method: string, path: string, body: string, accessKey: string, secretKey: string, query = '') {
   const timestamp = new Date().toISOString();
   const nonce = randomBytes(16).toString('hex');
   const canonical = [
     method.toUpperCase(),
     path,
-    '',
+    query,
     createHash('sha256').update(body).digest('hex'),
     timestamp,
     nonce,
@@ -57,6 +57,24 @@ async function signedAgentPost<T>(path: string, payload: Record<string, unknown>
     const response = await context.post(path, {
       data: body,
       headers: { ...signedAgentHeaders('POST', path, body, accessKey, secretKey), ...extraHeaders },
+    });
+    return await response.json() as { ret: number; msg: string; data: T };
+  } finally {
+    await context.dispose();
+  }
+}
+
+async function signedAgentGet<T>(path: string, accessKey: string, secretKey: string) {
+  const url = new URL(path, baseURL!);
+  const query = [...url.searchParams.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+    .join('&');
+  const requestPath = url.pathname;
+  const context = await playwrightRequest.newContext({ baseURL: baseURL! });
+  try {
+    const response = await context.get(`${requestPath}${url.search}`, {
+      headers: signedAgentHeaders('GET', requestPath, '', accessKey, secretKey, query),
     });
     return await response.json() as { ret: number; msg: string; data: T };
   } finally {
@@ -479,6 +497,11 @@ test.describe(localizedTitle('Project 配置人工审核', 'Project configuratio
       const created = await apiPost(baseURL, '/api/project/automation/create', { configuration: config }, owner.token);
       expect(created.ret, created.msg).toBe(1);
       projectId = Number(created.data.id);
+      const columnId = await firstColumnId(baseURL, owner.token, projectId);
+      const task = await apiPost(baseURL, '/api/project/task/add', {
+        project_id: projectId, column_id: columnId, name: '配置审核期间保留的任务', owner: [owner.userid],
+      }, owner.token);
+      expect(task.ret, task.msg).toBe(1);
       const read = () => apiGet(baseURL, `/api/project/automation/one?project_id=${projectId}`, owner.token);
       const initial = await read();
       expect(initial.ret, initial.msg).toBe(1);
@@ -523,10 +546,367 @@ test.describe(localizedTitle('Project 配置人工审核', 'Project configuratio
       expect(refreshed.ret, refreshed.msg).toBe(1);
       expect(refreshed.data.versions.map((v: { id: number }) => Number(v.id))).not.toContain(id);
       await expect(workbench).toBeVisible();
-      await expect(workbench.getByText('本页暂无符合条件的任务')).toBeVisible();
+      await expect(workbench.getByRole('button', { name: `#${task.data.id} 配置审核期间保留的任务` })).toBeVisible();
       await expect(entry).toHaveCount(0);
     } finally {
       await removeProject(owner.token, projectId);
     }
   });
 });
+
+test.describe(
+  localizedTitle('Project 自动化暂停与恢复', 'Project automation pause and resume'),
+  () => {
+    test(
+      localizedTitle(
+        'PJ-AUTO-008 负责人在任务详情暂停并恢复自动化',
+        'PJ-AUTO-008 owner pauses and resumes automation from task details',
+      ),
+      async ({ page }, testInfo) => {
+        if (!baseURL) throw new Error('PROJECT_BASE_URL is required');
+        const owner = await registerUser(baseURL);
+        let projectId: number | undefined;
+        try {
+          const created = await apiPost(
+            baseURL,
+            '/api/project/automation/create',
+            { configuration: configuration() },
+            owner.token,
+          );
+          expect(created.ret, created.msg).toBe(1);
+          projectId = Number(created.data.id);
+          const columnId = await firstColumnId(baseURL, owner.token, projectId);
+          const taskName = '可人工暂停的 Agent 任务';
+          const task = await apiPost(
+            baseURL,
+            '/api/project/task/add',
+            {
+              project_id: projectId,
+              column_id: columnId,
+              name: taskName,
+              owner: [owner.userid],
+            },
+            owner.token,
+          );
+          expect(task.ret, task.msg).toBe(1);
+          const taskId = Number(task.data.id);
+          const readExecution = () =>
+            apiGet(baseURL!, `/api/project/execution/one?task_id=${taskId}`, owner.token);
+          const initial = await readExecution();
+          expect(initial.ret, initial.msg).toBe(1);
+          const initialRevision = Number(initial.data.automation.revision);
+          const queued = await apiPost(
+            baseURL,
+            '/api/project/execution/request',
+            {
+              task_id: taskId,
+              revision: initialRevision,
+            },
+            owner.token,
+          );
+          expect(queued.ret, queued.msg).toBe(1);
+
+          await uiLogin(page, owner.email, owner.password);
+          await page.goto(`/manage/project/${projectId}`, { waitUntil: 'domcontentloaded' });
+          const taskRow = page.locator('.task-item').filter({ hasText: `#${taskId} ${taskName}` }).first();
+          await expect(taskRow).toBeVisible({ timeout: 20_000 });
+          await taskRow.locator('.item-title, .task-head').first().click();
+
+          const taskModal = page.locator('.common-task-modal:visible');
+          const executionPanel = taskModal.locator('.task-agent-execution');
+          await expect(executionPanel).toBeVisible({ timeout: 15_000 });
+          await expect(executionPanel.getByText('自动化已启用')).toBeVisible();
+          await expect(executionPanel.getByText('排队中')).toBeVisible();
+
+          const pauseReason = '人工检查执行范围后暂停';
+          await executionPanel.getByRole('button', { name: '暂停自动化', exact: true }).click();
+          const pauseDialog = page.locator('.ivu-modal-wrap:visible').last();
+          const pauseConfirm = pauseDialog.getByRole('button', { name: '确认', exact: true });
+          await expect(pauseConfirm).toBeDisabled();
+          await pauseDialog.getByPlaceholder('操作理由').fill(pauseReason);
+          await expect(pauseConfirm).toBeEnabled();
+          const pauseResponsePromise = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'POST' &&
+              new URL(response.url()).pathname.endsWith('/api/project/execution/pause'),
+          );
+          await pauseConfirm.click();
+          const pauseResponse = await pauseResponsePromise;
+          const pauseResult = await pauseResponse.json();
+          expect(pauseResult.ret, pauseResult.msg).toBe(1);
+          await expect(executionPanel.getByText('已暂停')).toBeVisible();
+          await expect(
+            executionPanel.getByRole('button', { name: '请求 Agent 执行', exact: true }),
+          ).toHaveCount(0);
+          await expect(
+            executionPanel.getByRole('button', { name: '恢复自动化', exact: true }),
+          ).toBeVisible();
+
+          const paused = await readExecution();
+          expect(paused.ret, paused.msg).toBe(1);
+          expect(paused.data.automation.paused).toBe(true);
+          expect(Number(paused.data.automation.revision)).toBe(initialRevision + 1);
+          expect(
+            paused.data.runs.find(
+              (run: { id: number }) => Number(run.id) === Number(queued.data.id),
+            ).status,
+          ).toBe('cancelled');
+          expect(paused.data.events).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                kind: 'task.paused',
+                payload: expect.objectContaining({ reason: pauseReason }),
+              }),
+            ]),
+          );
+          await expect(page.getByPlaceholder('操作理由')).toBeHidden();
+          await expect(page.locator('.ivu-message-notice')).toHaveCount(0, { timeout: 5_000 });
+          await executionPanel.screenshot({
+            path: testInfo.outputPath('pj-auto-008-paused-execution.png'),
+          });
+
+          const resumeReason = '人工复核完成，允许继续';
+          await executionPanel.getByRole('button', { name: '恢复自动化', exact: true }).click();
+          const resumeDialog = page.locator('.ivu-modal-wrap:visible').last();
+          const resumeConfirm = resumeDialog.getByRole('button', { name: '确认', exact: true });
+          await expect(resumeConfirm).toBeDisabled();
+          await resumeDialog.getByPlaceholder('操作理由').fill(resumeReason);
+          const resumeResponsePromise = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'POST' &&
+              new URL(response.url()).pathname.endsWith('/api/project/execution/pause'),
+          );
+          await resumeConfirm.click();
+          const resumeResponse = await resumeResponsePromise;
+          const resumeResult = await resumeResponse.json();
+          expect(resumeResult.ret, resumeResult.msg).toBe(1);
+          await expect(executionPanel.getByText('自动化已启用')).toBeVisible();
+          await expect(
+            executionPanel.getByRole('button', { name: '请求 Agent 执行', exact: true }),
+          ).toBeVisible();
+          await expect(page.getByPlaceholder('操作理由')).toBeHidden();
+          await expect(page.locator('.ivu-message-notice')).toHaveCount(0, { timeout: 5_000 });
+
+          const resumed = await readExecution();
+          expect(resumed.ret, resumed.msg).toBe(1);
+          expect(resumed.data.automation.paused).toBe(false);
+          expect(Number(resumed.data.automation.revision)).toBe(initialRevision + 2);
+          expect(
+            resumed.data.runs.find(
+              (run: { id: number }) => Number(run.id) === Number(queued.data.id),
+            ).status,
+          ).toBe('cancelled');
+          expect(resumed.data.events).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                kind: 'task.paused',
+                payload: expect.objectContaining({ reason: pauseReason }),
+              }),
+              expect.objectContaining({
+                kind: 'task.resumed',
+                payload: expect.objectContaining({ reason: resumeReason }),
+              }),
+            ]),
+          );
+          await executionPanel.screenshot({
+            path: testInfo.outputPath('pj-auto-008-resumed-execution.png'),
+          });
+        } finally {
+          await removeProject(owner.token, projectId);
+        }
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-009 暂停后已领取的运行不能继续回报',
+        'PJ-AUTO-009 a claimed run cannot report after automation is paused',
+      ),
+      async ({ page }, testInfo) => {
+        if (!baseURL) throw new Error('PROJECT_BASE_URL is required');
+        const owner = await registerUser(baseURL);
+        let projectId: number | undefined;
+        let agentTokenId: number | undefined;
+        try {
+          const created = await apiPost(
+            baseURL,
+            '/api/project/automation/create',
+            { configuration: configuration() },
+            owner.token,
+          );
+          expect(created.ret, created.msg).toBe(1);
+          projectId = Number(created.data.id);
+          const columnId = await firstColumnId(baseURL, owner.token, projectId);
+          const taskName = '人工暂停后旧运行必须失效';
+          const task = await apiPost(
+            baseURL,
+            '/api/project/task/add',
+            {
+              project_id: projectId,
+              column_id: columnId,
+              name: taskName,
+              owner: [owner.userid],
+            },
+            owner.token,
+          );
+          expect(task.ret, task.msg).toBe(1);
+          const taskId = Number(task.data.id);
+          const initial = await apiGet(baseURL, `/api/project/execution/one?task_id=${taskId}`, owner.token);
+          expect(initial.ret, initial.msg).toBe(1);
+          const requested = await apiPost(
+            baseURL,
+            '/api/project/execution/request',
+            { task_id: taskId, revision: Number(initial.data.automation.revision) },
+            owner.token,
+          );
+          expect(requested.ret, requested.msg).toBe(1);
+          const runId = Number(requested.data.id);
+
+          const token = await apiPost(
+            baseURL,
+            '/api/token/create',
+            {
+              name: `agent-pause-${Date.now() % 100000}`,
+              project_ids: [projectId],
+              scopes: ['agent_execution'],
+            },
+            owner.token,
+          );
+          expect(token.ret, token.msg).toBe(1);
+          agentTokenId = Number(token.data.id);
+          const identity = {
+            client: 'tester-e2e',
+            model: 'test-model',
+            session_id: `session-${randomBytes(12).toString('hex')}`,
+          };
+          const claim = await signedAgentPost<{ run: { id: number; status: string }; run_secret: string }>(
+            '/api/project/execution/claim',
+            {
+              task_id: taskId,
+              run_id: runId,
+              claim_id: `tester-pause-${randomBytes(12).toString('hex')}`,
+              identity,
+            },
+            token.data.access_key,
+            token.data.secret_key,
+          );
+          expect(claim.ret, claim.msg).toBe(1);
+          expect(claim.data.run.status).toBe('running');
+
+          await uiLogin(page, owner.email, owner.password);
+          await page.goto(`/manage/project/${projectId}`, { waitUntil: 'domcontentloaded' });
+          const taskRow = page.locator('.task-item').filter({ hasText: `#${taskId} ${taskName}` }).first();
+          await expect(taskRow).toBeVisible({ timeout: 20_000 });
+          await taskRow.locator('.item-title, .task-head').first().click();
+
+          const taskModal = page.locator('.common-task-modal:visible');
+          const executionPanel = taskModal.locator('.task-agent-execution');
+          await expect(executionPanel).toBeVisible({ timeout: 15_000 });
+          await expect(executionPanel.getByText('自动化已启用')).toBeVisible();
+          await expect(executionPanel.locator('.run strong').filter({ hasText: `#${runId} · 执行中` })).toBeVisible();
+
+          const pauseReason = '运行过程中由负责人要求人工接管';
+          await executionPanel.getByRole('button', { name: '暂停自动化', exact: true }).click();
+          const pauseDialog = page.locator('.ivu-modal-wrap:visible').last();
+          const pauseConfirm = pauseDialog.getByRole('button', { name: '确认', exact: true });
+          await expect(pauseConfirm).toBeDisabled();
+          await pauseDialog.getByPlaceholder('操作理由').fill(pauseReason);
+          const pauseResponsePromise = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'POST' &&
+              new URL(response.url()).pathname.endsWith('/api/project/execution/pause'),
+          );
+          await pauseConfirm.click();
+          const pauseResult = await (await pauseResponsePromise).json();
+          expect(pauseResult.ret, pauseResult.msg).toBe(1);
+          await expect(executionPanel.getByText('已暂停')).toBeVisible();
+
+          const readExecution = () => apiGet(baseURL!, `/api/project/execution/one?task_id=${taskId}`, owner.token);
+          const paused = await readExecution();
+          expect(paused.ret, paused.msg).toBe(1);
+          expect(paused.data.automation.paused).toBe(true);
+          expect(Number(paused.data.automation.revision)).toBe(Number(initial.data.automation.revision) + 1);
+          expect(paused.data.runs.find((run: { id: number }) => Number(run.id) === runId).status).toBe('cancelled');
+          const clientPaused = await signedAgentGet<{
+            automation: { paused: boolean; revision: number };
+            runs: { id: number; status: string }[];
+          }>(`/api/project/execution/one?task_id=${taskId}`, token.data.access_key, token.data.secret_key);
+          expect(clientPaused.ret, clientPaused.msg).toBe(1);
+          expect(clientPaused.data.automation.paused).toBe(true);
+          expect(Number(clientPaused.data.automation.revision)).toBe(Number(paused.data.automation.revision));
+          expect(clientPaused.data.runs.find((run) => Number(run.id) === runId)?.status).toBe('cancelled');
+          expect(paused.data.events).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                kind: 'task.paused',
+                payload: expect.objectContaining({ reason: pauseReason }),
+              }),
+            ]),
+          );
+
+          const staleReport = await signedAgentPost(
+            '/api/project/execution/report',
+            {
+              task_id: taskId,
+              run_id: runId,
+              status: 'running',
+              summary: '暂停后尝试继续回报',
+              event_key: `tester-stale-${randomBytes(12).toString('hex')}`,
+            },
+            token.data.access_key,
+            token.data.secret_key,
+            { 'X-YY-Run-Secret': claim.data.run_secret },
+          );
+          expect(staleReport.ret).toBe(0);
+          expect(staleReport.msg).toContain('执行身份已失效或未获授权');
+          const afterRejectedReport = await readExecution();
+          expect(
+            afterRejectedReport.data.runs.find((run: { id: number }) => Number(run.id) === runId).status,
+          ).toBe('cancelled');
+
+          await executionPanel.screenshot({ path: testInfo.outputPath('pj-auto-009-active-run-paused.png') });
+          await executionPanel.getByRole('button', { name: '恢复自动化', exact: true }).click();
+          const resumeDialog = page.locator('.ivu-modal-wrap:visible').last();
+          const resumeConfirm = resumeDialog.getByRole('button', { name: '确认', exact: true });
+          await expect(resumeConfirm).toBeDisabled();
+          await resumeDialog.getByPlaceholder('操作理由').fill('人工接管完成，允许创建新运行');
+          const resumeResponsePromise = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'POST' &&
+              new URL(response.url()).pathname.endsWith('/api/project/execution/pause'),
+          );
+          await resumeConfirm.click();
+          const resumeResult = await (await resumeResponsePromise).json();
+          expect(resumeResult.ret, resumeResult.msg).toBe(1);
+          await expect(executionPanel.getByText('自动化已启用')).toBeVisible();
+
+          const resumed = await readExecution();
+          expect(resumed.ret, resumed.msg).toBe(1);
+          expect(resumed.data.automation.paused).toBe(false);
+          expect(Number(resumed.data.automation.revision)).toBe(Number(initial.data.automation.revision) + 2);
+          expect(
+            resumed.data.runs.find((run: { id: number }) => Number(run.id) === runId).status,
+          ).toBe('cancelled');
+          const next = await apiPost(
+            baseURL,
+            '/api/project/execution/request',
+            { task_id: taskId, revision: Number(resumed.data.automation.revision) },
+            owner.token,
+          );
+          expect(next.ret, next.msg).toBe(1);
+          expect(Number(next.data.id)).not.toBe(runId);
+          expect(next.data.status).toBe('queued');
+        } finally {
+          try {
+            const removedToken = agentTokenId
+              ? await apiPost(baseURL, '/api/token/delete', { id: agentTokenId }, owner.token)
+              : { ret: 1, msg: '未创建临时令牌' };
+            expect(removedToken.ret, removedToken.msg).toBe(1);
+          } finally {
+            await removeProject(owner.token, projectId);
+          }
+        }
+      },
+    );
+  },
+);
