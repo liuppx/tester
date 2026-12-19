@@ -1,6 +1,11 @@
 /* Shared Tester header. Page styles provide the content surface, while this
    file keeps the identity, navigation, active state, and responsive behavior
    identical across every entry point. */
+:root {
+  --tester-content-width: 1240px;
+  --tester-page-gutter: 24px;
+}
+
 .tester-topbar {
   position: sticky;
   top: 0;
@@ -25,8 +30,8 @@
   content: '';
 }
 body > .tester-topbar {
-  padding-right: max(24px, calc((100vw - 1240px) / 2));
-  padding-left: max(24px, calc((100vw - 1240px) / 2));
+  padding-right: max(var(--tester-page-gutter), calc((100vw - var(--tester-content-width)) / 2));
+  padding-left: max(var(--tester-page-gutter), calc((100vw - var(--tester-content-width)) / 2));
 }
 .tester-nav-brand {
   display: inline-flex;
@@ -96,7 +101,7 @@ body > .tester-topbar {
   .tester-topbar, body > .tester-topbar { min-height: 0; align-items: flex-start; flex-direction: column; padding-top: 12px; padding-bottom: 10px; }
   .tester-nav { width: 100%; justify-content: flex-start; gap: 4px; }
   .tester-topbar .tester-nav { gap: 4px; }
-  .tester-nav-link { min-height: 32px; padding: 5px 8px; font-size: 12px; }
+  .tester-nav-link { min-height: 32px; padding: 5px 6px; font-size: 12px; }
   .tester-page-intro { padding-top: 25px; }
 }
 @media (prefers-reduced-motion: reduce) { .tester-nav-link { scroll-behavior: auto; transition: none; } }

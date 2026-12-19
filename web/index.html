@@ -10,21 +10,20 @@
     <link rel="stylesheet" href="./assets/navigation.css" />
   </head>
   <body>
+    <header class="tester-topbar">
+      <a class="tester-nav-brand" href="/" aria-label="Tester 质量控制台">
+        <span class="brand-mark" aria-hidden="true">T</span>
+        <span>Tester</span>
+      </a>
+      <nav aria-label="主导航">
+        <a class="tester-nav-link" href="/" aria-current="page">质量控制台</a>
+        <a class="tester-nav-link" href="/report/">报告中心</a>
+        <a class="tester-nav-link" href="/cases">用例脑图</a>
+        <a class="tester-nav-link" href="/architecture">依赖关系</a>
+        <a class="tester-nav-link account-link" href="/user" id="account-link">用户中心</a>
+      </nav>
+    </header>
     <main>
-      <header class="top tester-topbar">
-        <a class="tester-nav-brand" href="/" aria-label="Tester 质量控制台">
-          <span class="brand-mark" aria-hidden="true">T</span>
-          <span>Tester</span>
-        </a>
-        <nav aria-label="主导航">
-          <a class="tester-nav-link" href="/" aria-current="page">质量控制台</a>
-          <a class="tester-nav-link" href="/report/">报告中心</a>
-          <a class="tester-nav-link" href="/cases">用例脑图</a>
-          <a class="tester-nav-link" href="/architecture">依赖关系</a>
-          <a class="tester-nav-link account-link" href="/user" id="account-link">用户中心</a>
-        </nav>
-      </header>
-
       <section class="page-heading">
         <div>
           <p class="eyebrow">YEYING COMMUNITY / QUALITY GATE</p>
@@ -62,41 +61,64 @@
         <section class="workbench" aria-label="测试执行与队列">
           <article class="run-panel">
             <div class="section-heading">
-              <div><p class="eyebrow">RUN TESTS</p><h2>运行测试</h2></div>
+              <div>
+                <p class="eyebrow">RUN TESTS</p>
+                <h2>运行测试</h2>
+              </div>
               <span id="service-status" class="service-indicator"><i></i>控制服务在线</span>
             </div>
             <fieldset class="scope-picker">
               <legend>测试范围</legend>
-              <label class="scope-full"><input id="full-scope" type="checkbox">全量项目</label>
+              <label class="scope-full"><input id="full-scope" type="checkbox" />全量项目</label>
               <div id="project-options" class="project-options" aria-label="选择要测试的项目"></div>
-              <p class="field-hint">可选择一个或多个项目。全量测试会覆盖当前安全配置中的全部项目。</p>
+              <p class="field-hint">
+                可选择一个或多个项目。全量测试会覆盖当前安全配置中的全部项目。
+              </p>
             </fieldset>
             <p id="selected-status" class="selection-status" aria-live="polite"></p>
             <div class="run-actions">
               <button id="run" class="button button-primary" disabled>运行测试</button>
-              <button id="rerun" class="button button-secondary" disabled hidden>重跑所选范围</button>
+              <button id="rerun" class="button button-secondary" disabled hidden>
+                重跑所选范围
+              </button>
             </div>
             <p id="message" class="feedback" role="status" aria-live="polite"></p>
           </article>
 
           <article class="queue-panel">
             <div class="section-heading">
-              <div><p class="eyebrow">TASK QUEUE</p><h2>运行队列</h2></div>
+              <div>
+                <p class="eyebrow">TASK QUEUE</p>
+                <h2>运行队列</h2>
+              </div>
               <span id="queue-count" class="queue-count">空闲</span>
             </div>
             <div id="queue-list" class="queue-list" aria-live="polite"></div>
-            <p class="queue-note">不同触发共用一个串行队列。相同范围的重复请求会合并，批次会记录触发来源与项目结果。</p>
+            <p class="queue-note">
+              不同触发共用一个串行队列。相同范围的重复请求会合并，批次会记录触发来源与项目结果。
+            </p>
           </article>
         </section>
 
         <section class="projects-section">
-          <div class="section-heading"><div><p class="eyebrow">PROJECT STATUS</p><h2>项目结果</h2></div></div>
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">PROJECT STATUS</p>
+              <h2>项目结果</h2>
+            </div>
+          </div>
           <div id="project-grid" class="project-grid" aria-label="项目状态"></div>
         </section>
 
         <section class="lower-grid">
           <article class="history-panel">
-            <div class="section-heading"><div><p class="eyebrow">RECENT RUNS</p><h2>最近运行</h2></div><a href="/report/" class="text-link">全部报告</a></div>
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">RECENT RUNS</p>
+                <h2>最近运行</h2>
+              </div>
+              <a href="/report/" class="text-link">全部报告</a>
+            </div>
             <div id="history-list"></div>
           </article>
         </section>

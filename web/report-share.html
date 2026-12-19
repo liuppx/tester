@@ -10,20 +10,20 @@
     <link rel="stylesheet" href="/assets/navigation.css" />
   </head>
   <body>
+    <header class="tester-topbar">
+      <a class="tester-nav-brand" href="/" aria-label="Tester 质量控制台">
+        <span class="brand-mark" aria-hidden="true">T</span>
+        <span>Tester</span>
+      </a>
+      <nav aria-label="主导航">
+        <a class="tester-nav-link" href="/">质量控制台</a>
+        <a class="tester-nav-link" href="/report/">报告中心</a>
+        <a class="tester-nav-link" href="/cases">用例脑图</a>
+        <a class="tester-nav-link" href="/architecture">依赖关系</a>
+        <a class="tester-nav-link account-link" href="/user" id="account-link">用户中心</a>
+      </nav>
+    </header>
     <main class="report-page">
-      <header class="tester-topbar">
-        <a class="tester-nav-brand" href="/" aria-label="Tester 质量控制台">
-          <span class="brand-mark" aria-hidden="true">T</span>
-          <span>Tester</span>
-        </a>
-        <nav aria-label="主导航">
-          <a class="tester-nav-link" href="/">质量控制台</a>
-          <a class="tester-nav-link" href="/report/">报告中心</a>
-          <a class="tester-nav-link" href="/cases">用例脑图</a>
-          <a class="tester-nav-link" href="/architecture">依赖关系</a>
-          <a class="tester-nav-link account-link" href="/user" id="account-link">用户中心</a>
-        </nav>
-      </header>
       <section class="page-intro">
         <div>
           <h1>正在验证报告访问权限</h1>
@@ -52,8 +52,11 @@
             body: JSON.stringify({ share_id: shareId, token, report_file: 'full.html' }),
           });
           const result = await response.json();
-          if (!response.ok || typeof result.report_url !== 'string'
-              || !result.report_url.startsWith(`/report/shared/${shareId}/`)) {
+          if (
+            !response.ok ||
+            typeof result.report_url !== 'string' ||
+            !result.report_url.startsWith(`/report/shared/${shareId}/`)
+          ) {
             throw new Error(result.error || '分享链接无效或已过期');
           }
           const reportView = /^\?q=[A-Za-z0-9:_ %.-]{1,300}$/.test(view) ? `#${view}` : '';

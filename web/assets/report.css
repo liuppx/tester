@@ -47,56 +47,10 @@ h2 {
 }
 
 .report-page {
-  width: min(1120px, 100% - 48px);
+  width: min(var(--tester-content-width, 1240px), calc(100% - 48px));
   margin: 0 auto;
   padding: 0 0 36px;
 }
-
-.topbar {
-  display: flex;
-  min-height: 72px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  border-bottom: 1px solid var(--line);
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 16px;
-  font-weight: 750;
-  letter-spacing: -0.02em;
-}
-
-.brand-mark {
-  display: grid;
-  width: 31px;
-  height: 31px;
-  place-items: center;
-  border-radius: 6px;
-  background: var(--mint);
-  color: #122a2b;
-  font-weight: 900;
-}
-
-.topbar nav {
-  display: flex;
-  align-items: center;
-  gap: 22px;
-}
-.topbar nav a {
-  color: var(--muted);
-  font-size: 13px;
-}
-.topbar nav a:hover {
-  color: var(--ink);
-}
-.topbar nav a[aria-current="page"] {
-  color: var(--mint);
-}
-.topbar nav .account-link { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .page-intro {
   display: flex;
@@ -322,15 +276,6 @@ h1 {
   .report-page {
     width: min(100% - 32px, 620px);
   }
-  .topbar {
-    min-height: 64px;
-  }
-  .topbar nav {
-    gap: 13px;
-  }
-  .topbar nav a {
-    font-size: 12px;
-  }
   .page-intro {
     padding: 34px 0 22px;
   }
@@ -369,18 +314,6 @@ h1 {
 @media (max-width: 480px) {
   .report-page {
     width: min(100% - 26px, 420px);
-  }
-  .topbar {
-    align-items: flex-start;
-    padding: 15px 0;
-  }
-  .topbar nav {
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 7px 12px;
-  }
-  .topbar nav a {
-    font-size: 11px;
   }
   .page-intro {
     align-items: flex-start;
