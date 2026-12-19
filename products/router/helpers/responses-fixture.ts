@@ -69,11 +69,26 @@ function writeResponse(response: ServerResponse, model: string, id: string, text
   };
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const event of [
-    { type: 'response.created', response: { ...result, status: 'in_progress', output: [] } },
-    { type: 'response.output_item.added', output_index: 0, item: { ...item, content: [] } },
-    { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: text },
-    { type: 'response.output_item.done', output_index: 0, item },
-    { type: 'response.completed', response: result },
+    {
+      type: 'response.created',
+      sequence_number: 0,
+      response: { ...result, status: 'in_progress', output: [] },
+    },
+    {
+      type: 'response.output_item.added',
+      sequence_number: 1,
+      output_index: 0,
+      item: { ...item, content: [] },
+    },
+    {
+      type: 'response.output_text.delta',
+      sequence_number: 2,
+      output_index: 0,
+      content_index: 0,
+      delta: text,
+    },
+    { type: 'response.output_item.done', sequence_number: 3, output_index: 0, item },
+    { type: 'response.completed', sequence_number: 4, response: result },
   ]) {
     response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
   }
@@ -89,6 +104,7 @@ async function startUpstream() {
   }> = [];
   const heldResponses: Array<{ response: ServerResponse; id: string }> = [];
   let primaryExhausted = false;
+  let primaryReply = firstReply;
   let primaryBehavior: 'normal' | 'hold' | 'hold-relay' | 'unavailable' = 'normal';
   let rejectedBackupItem: string | undefined;
   const server = createServer(async (request, response) => {
@@ -179,7 +195,7 @@ async function startUpstream() {
       );
       return;
     }
-    writeResponse(response, upstreamModel, id, channel === 'primary' ? firstReply : backupReply);
+    writeResponse(response, upstreamModel, id, channel === 'primary' ? primaryReply : backupReply);
   });
   const listener = await listenLocal(server);
   return {
@@ -190,6 +206,9 @@ async function startUpstream() {
     },
     setPrimaryBehavior: (value: typeof primaryBehavior) => {
       primaryBehavior = value;
+    },
+    setPrimaryReply: (value: string) => {
+      primaryReply = value;
     },
     holdRelayRequests: () => {
       primaryBehavior = 'hold-relay';
@@ -223,8 +242,13 @@ export async function withResponsesFixture(
     createToken: (limits?: {
       rpm_limit?: number;
       concurrency_limit?: number;
+      output_tps_limit?: number;
     }) => Promise<{ id: string; key: string }>;
-    readToken: (id: string) => Promise<{ rpm_limit?: number; concurrency_limit?: number }>;
+    readToken: (id: string) => Promise<{
+      rpm_limit?: number;
+      concurrency_limit?: number;
+      output_tps_limit?: number;
+    }>;
     channelRuntimeCounts: (channelID: string) => Record<string, number>;
     upstream: Awaited<ReturnType<typeof startUpstream>>;
   }) => Promise<void>,
@@ -398,7 +422,13 @@ export async function withResponsesFixture(
     );
 
     let tokenSequence = 0;
-    const createToken = async (limits: { rpm_limit?: number; concurrency_limit?: number } = {}) => {
+    const createToken = async (
+      limits: {
+        rpm_limit?: number;
+        concurrency_limit?: number;
+        output_tps_limit?: number;
+      } = {},
+    ) => {
       const created = await successful<{ id: string; key: string }>(
         await user.post('/api/v1/public/token/', {
           data: {
@@ -416,7 +446,7 @@ export async function withResponsesFixture(
       return created;
     };
     const readToken = async (id: string) =>
-      successful<{ rpm_limit?: number; concurrency_limit?: number }>(
+      successful<{ rpm_limit?: number; concurrency_limit?: number; output_tps_limit?: number }>(
         await user.get(`/api/v1/public/token/${id}`),
         'Read persisted Responses API key limits',
       );

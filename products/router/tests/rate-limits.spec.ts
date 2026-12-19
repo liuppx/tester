@@ -323,3 +323,101 @@ test(
     });
   },
 );
+
+async function consumeResponsesStream(baseURL: string, key: string, model: string, prompt: string) {
+  const startedAt = Date.now();
+  const response = await fetch(new URL(responsesPath, baseURL), {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, input: prompt, stream: true, store: false }),
+  });
+  expect(response.status).toBe(200);
+  if (!response.body) throw new Error('Expected a streaming response body');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let output = '';
+  const deltaTimes: number[] = [];
+  const sequenceNumbers: number[] = [];
+  const parseEvents = () => {
+    const events = buffer.split(/\r?\n\r?\n/);
+    buffer = events.pop() ?? '';
+    for (const event of events) {
+      const eventName = event.match(/^event:\s*(.+)$/m)?.[1]?.trim();
+      const dataLine = event.split(/\r?\n/).find((line) => line.startsWith('data: '));
+      if (!dataLine) continue;
+      const data = dataLine.slice('data: '.length);
+      if (data === '[DONE]') continue;
+      const payload = JSON.parse(data) as { delta?: string };
+      const sequenceNumber = (payload as { sequence_number?: unknown }).sequence_number;
+      if (typeof sequenceNumber === 'number') sequenceNumbers.push(sequenceNumber);
+      if (eventName === 'response.output_text.delta') {
+        output += payload.delta ?? '';
+        deltaTimes.push(Date.now());
+      }
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    parseEvents();
+  }
+  buffer += decoder.decode();
+  parseEvents();
+  return { elapsedMs: Date.now() - startedAt, output, deltaTimes, sequenceNumbers };
+}
+
+test(
+  localizedTitle(
+    'RT-E2E-018 Token 流式输出速度受限且大增量保持完整',
+    'RT-E2E-018 Token streaming output speed is limited and large deltas remain complete',
+  ),
+  async () => {
+    test.setTimeout(90_000);
+    await withResponsesFixture(async ({ model, createToken, readToken, upstream }) => {
+      const token = await createToken({ output_tps_limit: 16 });
+      expect(await readToken(token.id)).toMatchObject({ output_tps_limit: 16 });
+      const text = Array.from({ length: 32 }, (_, index) => `item${index}`).join(' ');
+      upstream.setPrimaryReply(text);
+      const result = await consumeResponsesStream(admissionA!, token.key, model, 'RT-E2E-018');
+      expect(result.output).toBe(text);
+      expect(result.deltaTimes.length).toBeGreaterThan(1);
+      expect(result.sequenceNumbers.length).toBeGreaterThan(5);
+      const firstSequenceNumber = result.sequenceNumbers[0] ?? 0;
+      expect(result.sequenceNumbers).toEqual(
+        result.sequenceNumbers.map((_, index) => firstSequenceNumber + index),
+      );
+      expect(result.elapsedMs).toBeGreaterThan(1_500);
+      expect(upstream.relayCalls).toHaveLength(1);
+    });
+  },
+);
+
+test(
+  localizedTitle(
+    'RT-E2E-019 用户输出速度跨 Token 和 Router 实例共享',
+    'RT-E2E-019 user output speed is shared across Tokens and Router instances',
+  ),
+  async () => {
+    test.setTimeout(90_000);
+    await withResponsesFixture(async ({ key, model, createToken, upstream }) => {
+      const secondToken = await createToken();
+      const text = Array.from({ length: 48 }, (_, index) => `shared${index}`).join(' ');
+      upstream.setPrimaryReply(text);
+      const startedAt = Date.now();
+      const [first, second] = await Promise.all([
+        consumeResponsesStream(admissionA!, key, model, 'RT-E2E-019-A'),
+        consumeResponsesStream(admissionB!, secondToken.key, model, 'RT-E2E-019-B'),
+      ]);
+      const elapsedMs = Date.now() - startedAt;
+      expect(first.output).toBe(text);
+      expect(second.output).toBe(text);
+      expect(first.deltaTimes.length + second.deltaTimes.length).toBeGreaterThan(4);
+      // The two streams share one 24 TPS user bucket. Independent per-request
+      // buckets would finish materially sooner for this controlled fixture.
+      expect(elapsedMs).toBeGreaterThan(3_500);
+      expect(upstream.relayCalls).toHaveLength(2);
+    });
+  },
+);

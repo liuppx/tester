@@ -127,8 +127,8 @@ test(localizedTitle("【令牌、充值与余额 / UI】 令牌编辑页面保�
 // RT-UI-045
 test(
   localizedTitle(
-    '【令牌、充值与余额 / UI】 令牌可设置并保存请求频率和并发上限',
-    'a token can save its request rate and concurrency limits',
+    'RT-UI-045 【令牌、充值与余额 / UI】 令牌可设置并保存请求频率、并发和流式输出速度',
+    'RT-UI-045 a token can save its request rate, concurrency, and streaming output speed',
   ),
   async ({ page, baseURL, recorder }) => {
     skipIfNoService();
@@ -156,9 +156,10 @@ test(
       }).toPass({ timeout: 15_000 });
 
       const admissionInputs = page.locator('.router-token-admission-row input');
-      await expect(admissionInputs).toHaveCount(2);
+      await expect(admissionInputs).toHaveCount(3);
       await admissionInputs.nth(0).fill('17');
       await admissionInputs.nth(1).fill('3');
+      await admissionInputs.nth(2).fill('12');
 
       const [putResponse] = await Promise.all([
         page.waitForResponse(
@@ -177,17 +178,18 @@ test(
       const reloadedAdmissionInputs = page.locator('.router-token-admission-row input');
       await expect(reloadedAdmissionInputs.nth(0)).toHaveValue('17');
       await expect(reloadedAdmissionInputs.nth(1)).toHaveValue('3');
+      await expect(reloadedAdmissionInputs.nth(2)).toHaveValue('12');
       const saved = (await (
         await owned.ctx.get(`/api/v1/public/token/${owned.id}`)
       ).json()) as {
         success?: boolean;
-        data?: { rpm_limit?: number; concurrency_limit?: number };
+        data?: { rpm_limit?: number; concurrency_limit?: number; output_tps_limit?: number };
       };
       expect(saved).toMatchObject({
         success: true,
-        data: { rpm_limit: 17, concurrency_limit: 3 },
+        data: { rpm_limit: 17, concurrency_limit: 3, output_tps_limit: 12 },
       });
-      await recorder.step(page, '令牌限流设置保存并重新读取');
+      await recorder.step(page, '令牌 RPM、并发和流式输出速度设置保存并重新读取');
     } finally {
       await owned.cleanup();
     }

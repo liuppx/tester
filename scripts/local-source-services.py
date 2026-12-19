@@ -1263,8 +1263,10 @@ def start_router_admission_instance(
         "rate_limit": {
             "model_api_user_rpm": 6,
             "model_api_user_concurrency": 2,
+            "model_api_user_output_tps": 24,
             "model_api_token_rpm": 2,
             "model_api_token_concurrency": 0,
+            "model_api_token_output_tps": 0,
             "model_api_concurrency_lease_seconds": 6,
         },
     })
