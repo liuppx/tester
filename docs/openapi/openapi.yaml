@@ -769,7 +769,7 @@ paths:
       x-category: public
       operationId: getAnalysisFailureEvidence
       summary: 获取批次中当前项目已脱敏的失败断言与堆栈
-      description: 仅读取已发布的 errors/{project}.csv，不读取私有 test.log、JUnit 或浏览器原始附件。历史导出不存在时 available=false。最多读取 2 MiB、100 条记录，每个文本字段最多 8000 字符。
+      description: 先用私有批次元数据确认报告属于该项目，失败详情仅读取已发布并脱敏的 errors/{project}.csv。不读取私有 test.log、JUnit 或浏览器原始附件。历史导出不存在时 available=false。最多读取 2 MiB、100 条记录，每个文本字段最多 8000 字符。
       security:
         - AnalysisToken: []
       responses:

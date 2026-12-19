@@ -227,6 +227,9 @@ class RunHistory:
         return self.private / "projects" / scope, self.public / "projects" / scope / "runs"
 
     def failures(self, scope, run):
+        # Private batch/execution metadata is consulted only to establish that
+        # this published run belongs to the requested project. Failure detail
+        # itself always comes from the report pipeline's sanitized CSV.
         if self.detail(scope, run) is None:
             return None
         _, public = self.directories(scope)
