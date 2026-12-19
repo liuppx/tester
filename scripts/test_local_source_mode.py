@@ -437,6 +437,43 @@ class LocalSourceModeTests(unittest.TestCase):
         self.assertEqual(worker_command[1:3], ["--mode", "worker"])
         self.assertNotIn("--port", worker_command)
 
+    def test_router_admission_instances_use_loopback_and_a_shared_isolated_redis_db(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "router.yaml"
+            source.write_text(
+                'server:\n  address: "0.0.0.0"\n  port: 3011\n'
+                'redis:\n  conn_string: "redis://router:secret@127.0.0.1:6379/0"\n'
+                '  master_name: "router-master"\n  password: "secret"\n'
+                'rate_limit:\n  model_api_user_rpm: 0\n'
+                '  model_api_user_concurrency: 0\n  model_api_token_rpm: 0\n'
+                '  model_api_token_concurrency: 0\n  model_api_concurrency_lease_seconds: 120\n'
+            )
+            logs = root / "logs"
+            logs.mkdir()
+            started = []
+            process = mock.Mock(pid=12345)
+            with mock.patch.object(manager.subprocess, "Popen", return_value=process) as popen, \
+                 mock.patch.object(manager, "wait_port") as wait_port, \
+                 mock.patch.object(manager, "verify_router_listener") as verify_listener:
+                url = manager.start_router_admission_instance(
+                    "a", root, root, logs, source, {}, started, 13021, 2,
+                )
+
+            self.assertEqual(url, "http://127.0.0.1:13021")
+            self.assertEqual(started[0]["name"], "router-admission-a")
+            self.assertEqual(popen.call_args.args[0][-2:], ["--port", "13021"])
+            wait_port.assert_called_once()
+            verify_listener.assert_called_once_with(url)
+            runtime_config = (root / "configs/router-admission-a.yaml").read_text()
+            self.assertIn('address: "127.0.0.1"', runtime_config)
+            self.assertIn('conn_string: "redis://router:secret@127.0.0.1:6379/2"', runtime_config)
+            self.assertIn("model_api_user_rpm: 6", runtime_config)
+            self.assertIn("model_api_user_concurrency: 2", runtime_config)
+            self.assertIn("model_api_token_rpm: 2", runtime_config)
+            self.assertIn("model_api_concurrency_lease_seconds: 6", runtime_config)
+
     def test_router_source_dependencies_include_a_dedicated_worker(self):
         manifest = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))
 

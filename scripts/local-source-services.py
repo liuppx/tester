@@ -1248,6 +1248,38 @@ def start_router_peer(cwd: Path, runtime: Path, logs: Path, config: Path, env: d
     return url
 
 
+def start_router_admission_instance(
+    name: str, cwd: Path, runtime: Path, logs: Path, config: Path, env: dict,
+    started: list, port: int, redis_database: int,
+) -> str:
+    admission_config = runtime / "configs" / f"router-admission-{name}.yaml"
+    redis_url = urlparse(yaml_scalar(config, "redis", "conn_string"))
+    if redis_url.scheme not in {"redis", "rediss"} or not redis_url.hostname or not redis_url.port:
+        raise RuntimeError("Router admission fixtures require the isolated Redis URL")
+    admission_redis = urlunparse(redis_url._replace(path=f"/{redis_database}"))
+    private_yaml_copy(config, admission_config, {
+        "server": {"address": "127.0.0.1", "port": port, "log_dir": str(logs / f"router-admission-{name}")},
+        "redis": {"conn_string": admission_redis, "master_name": "", "password": ""},
+        "rate_limit": {
+            "model_api_user_rpm": 6,
+            "model_api_user_concurrency": 2,
+            "model_api_token_rpm": 2,
+            "model_api_token_concurrency": 0,
+            "model_api_concurrency_lease_seconds": 6,
+        },
+    })
+    command = ["build/router", "--mode", "api", "--config", str(admission_config), "--port", str(port)]
+    log_path = logs / f"router-admission-{name}.log"
+    with log_path.open("a", encoding="utf-8") as stream:
+        process = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
+    started.append({"name": f"router-admission-{name}", "pid": process.pid, "cwd": str(cwd), "command": command})
+    url = f"http://127.0.0.1:{port}"
+    wait_port(url, process=process, log_path=log_path)
+    verify_router_listener(url)
+    return url
+
+
 def verify_router_listener(url: str) -> None:
     port = urlparse(url).port
     if shutil.which("ss"):
@@ -1577,6 +1609,17 @@ def start(args: argparse.Namespace) -> int:
                 router_test_env["ROUTER_PEER_BASE_URL"] = start_router_peer(
                     cwd, args.runtime, logs, router_config, process_env, started,
                 )
+                admission_urls = []
+                for admission_name in ("a", "b"):
+                    with socket.socket() as listener:
+                        listener.bind(("127.0.0.1", 0))
+                        admission_port = listener.getsockname()[1]
+                    admission_urls.append(start_router_admission_instance(
+                        admission_name, cwd, args.runtime, logs, router_config, process_env,
+                        started, admission_port, 2,
+                    ))
+                router_test_env["ROUTER_ADMISSION_BASE_URL"] = admission_urls[0]
+                router_test_env["ROUTER_ADMISSION_PEER_BASE_URL"] = admission_urls[1]
                 # Restricted API behavior needs a separate process and schema.
                 with socket.socket() as listener:
                     listener.bind(("127.0.0.1", 0))

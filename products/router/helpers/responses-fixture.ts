@@ -81,9 +81,15 @@ function writeResponse(response: ServerResponse, model: string, id: string, text
 }
 
 async function startUpstream() {
-  const calls: Array<{ channel: UpstreamChannel; body: ResponsesBody; responseID: string; probe: boolean }> = [];
+  const calls: Array<{
+    channel: UpstreamChannel;
+    body: ResponsesBody;
+    responseID: string;
+    probe: boolean;
+  }> = [];
+  const heldResponses: Array<{ response: ServerResponse; id: string }> = [];
   let primaryExhausted = false;
-  let primaryBehavior: 'normal' | 'hold' | 'unavailable' = 'normal';
+  let primaryBehavior: 'normal' | 'hold' | 'hold-relay' | 'unavailable' = 'normal';
   let rejectedBackupItem: string | undefined;
   const server = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/v1/models') {
@@ -123,11 +129,26 @@ async function startUpstream() {
     const id = randomUUID().replaceAll('-', '');
     const probe = isChannelVerification(request.headers['user-agent']);
     calls.push({ channel, body, responseID: `resp_${id}`, probe });
-    if (channel === 'primary' && primaryBehavior === 'hold') return;
+    if (
+      channel === 'primary' &&
+      (primaryBehavior === 'hold' || (primaryBehavior === 'hold-relay' && !probe))
+    ) {
+      const pending = { response, id };
+      heldResponses.push(pending);
+      response.once('close', () => {
+        const index = heldResponses.indexOf(pending);
+        if (index >= 0) heldResponses.splice(index, 1);
+      });
+      return;
+    }
     if (channel === 'primary' && primaryBehavior === 'unavailable') {
-      response.writeHead(503, { 'content-type': 'application/json' }).end(
-        JSON.stringify({ error: { type: 'server_error', message: 'Temporary upstream failure' } }),
-      );
+      response
+        .writeHead(503, { 'content-type': 'application/json' })
+        .end(
+          JSON.stringify({
+            error: { type: 'server_error', message: 'Temporary upstream failure' },
+          }),
+        );
       return;
     }
     if (channel === 'primary' && primaryExhausted) {
@@ -165,9 +186,21 @@ async function startUpstream() {
     ...listener,
     calls,
     get relayCalls() {
-      return calls.filter(call => !call.probe);
+      return calls.filter((call) => !call.probe);
     },
-    setPrimaryBehavior: (value: typeof primaryBehavior) => { primaryBehavior = value; },
+    setPrimaryBehavior: (value: typeof primaryBehavior) => {
+      primaryBehavior = value;
+    },
+    holdRelayRequests: () => {
+      primaryBehavior = 'hold-relay';
+    },
+    releaseHeldResponses: () => {
+      const pending = heldResponses.splice(0);
+      for (const { response, id } of pending) {
+        if (!response.destroyed && !response.writableEnded)
+          writeResponse(response, upstreamModel, id, firstReply);
+      }
+    },
     rejectBackupItem: (id: string) => {
       rejectedBackupItem = id;
     },
@@ -187,6 +220,11 @@ export async function withResponsesFixture(
     backupChannelID: string;
     groupID: string;
     adminToken: string;
+    createToken: (limits?: {
+      rpm_limit?: number;
+      concurrency_limit?: number;
+    }) => Promise<{ id: string; key: string }>;
+    readToken: (id: string) => Promise<{ rpm_limit?: number; concurrency_limit?: number }>;
     channelRuntimeCounts: (channelID: string) => Record<string, number>;
     upstream: Awaited<ReturnType<typeof startUpstream>>;
   }) => Promise<void>,
@@ -210,8 +248,10 @@ export async function withResponsesFixture(
     routerURL.replace(/\/+$/, '') !== allowedURL.replace(/\/+$/, '') ||
     !['mysql', 'postgres'].includes(databaseEngine ?? '') ||
     !['127.0.0.1', 'localhost', '::1'].includes(databaseHost ?? '') ||
-    !(/^tester_router_responses_[a-f0-9]{8}$/.test(databaseName) ||
-      (activeTestEnv === 'local' && /^tester_router_e2e_[a-f0-9]{8}$/.test(databaseName))) ||
+    !(
+      /^tester_router_responses_[a-f0-9]{8}$/.test(databaseName) ||
+      (activeTestEnv === 'local' && /^tester_router_e2e_[a-f0-9]{8}$/.test(databaseName))
+    ) ||
     !/^\d+$/.test(databasePort ?? '') ||
     !databaseUser ||
     !databasePassword
@@ -238,8 +278,20 @@ export async function withResponsesFixture(
     return execFileSync(
       'psql',
       [
-        '-X', '-qAt', '-F', '|', '-v', 'ON_ERROR_STOP=1',
-        '-h', databaseHost!, '-p', databasePort!, '-U', databaseUser!, '-d', databaseName,
+        '-X',
+        '-qAt',
+        '-F',
+        '|',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-h',
+        databaseHost!,
+        '-p',
+        databasePort!,
+        '-U',
+        databaseUser!,
+        '-d',
+        databaseName,
         ...commands.flatMap((command) => ['-c', command]),
       ],
       { env: disposablePostgresEnv(env), encoding: 'utf8', stdio: 'pipe' },
@@ -253,12 +305,20 @@ export async function withResponsesFixture(
   const upstream = await startUpstream();
   const name = `tester-responses-${randomUUID().slice(0, 8)}`;
   const model = `gpt-5.4-${name}`;
-  let tokenID: string | undefined;
+  const tokenIDs: string[] = [];
   const fixtureRows: ResponsesFixtureRows = {
     userID: userWallet.userId,
     packageID: '',
     groupID: '',
     channelIDs: [],
+  };
+  const cleanupErrors: string[] = [];
+  const attemptCleanup = async (label: string, action: () => unknown | Promise<unknown>) => {
+    try {
+      await action();
+    } catch (error) {
+      cleanupErrors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   try {
@@ -284,7 +344,8 @@ export async function withResponsesFixture(
       await publishTestChannel(admin, channel.id, upstreamModel, model, responsesPath, true);
       if (options.manualProbesOnly) {
         // Seed the observation normally created by the periodic health scan.
-        if (!/^[a-zA-Z0-9-]+$/.test(channel.id)) throw new Error('Invalid disposable channel identity');
+        if (!/^[a-zA-Z0-9-]+$/.test(channel.id))
+          throw new Error('Invalid disposable channel identity');
         runFixtureSQL(`INSERT INTO channel_model_availability
           (channel_id, model, upstream_model, state, checked_at, missing_since)
           SELECT channel_id, model, upstream_model, 'present', EXTRACT(EPOCH FROM now())::bigint, 0
@@ -336,19 +397,30 @@ export async function withResponsesFixture(
       'Assign Responses package',
     );
 
-    const token = await successful<{ id: string; key: string }>(
-      await user.post('/api/v1/public/token/', {
-        data: {
-          name,
-          models: model,
-          unlimited_quota: true,
-          unlimited_request_count: true,
-          expired_time: -1,
-        },
-      }),
-      'Create Responses API key',
-    );
-    tokenID = token.id;
+    let tokenSequence = 0;
+    const createToken = async (limits: { rpm_limit?: number; concurrency_limit?: number } = {}) => {
+      const created = await successful<{ id: string; key: string }>(
+        await user.post('/api/v1/public/token/', {
+          data: {
+            name: `${name.slice(0, 22)}-${++tokenSequence}`,
+            models: model,
+            unlimited_quota: true,
+            unlimited_request_count: true,
+            expired_time: -1,
+            ...limits,
+          },
+        }),
+        'Create Responses API key',
+      );
+      tokenIDs.push(created.id);
+      return created;
+    };
+    const readToken = async (id: string) =>
+      successful<{ rpm_limit?: number; concurrency_limit?: number }>(
+        await user.get(`/api/v1/public/token/${id}`),
+        'Read persisted Responses API key limits',
+      );
+    const token = await createToken();
     if (options.manualProbesOnly) {
       // Token creation requires an enabled model. Keep its bindings but exclude
       // this fixture from periodic Worker scans before taking runtime snapshots.
@@ -361,12 +433,31 @@ export async function withResponsesFixture(
     }
     upstream.calls.length = 0;
     const preferBackup = async () => {
-      await successful(await admin.put(`/api/v1/admin/group/${group.id}/channels`, {
-        data: { channels: fixtureRows.channelIDs.map((id, i) => ({ id, bound: true, priority: i === 0 ? 100 : 300 })) },
-      }), 'Change group channel priority');
+      await successful(
+        await admin.put(`/api/v1/admin/group/${group.id}/channels`, {
+          data: {
+            channels: fixtureRows.channelIDs.map((id, i) => ({
+              id,
+              bound: true,
+              priority: i === 0 ? 100 : 300,
+            })),
+          },
+        }),
+        'Change group channel priority',
+      );
     };
-    await run({ routerURL, key: token.key, model, upstream, preferBackup,
-      primaryChannelID: fixtureRows.channelIDs[0]!, backupChannelID: fixtureRows.channelIDs[1]!, groupID: group.id, adminToken: adminWallet.token,
+    await run({
+      routerURL,
+      key: token.key,
+      model,
+      upstream,
+      preferBackup,
+      createToken,
+      readToken,
+      primaryChannelID: fixtureRows.channelIDs[0]!,
+      backupChannelID: fixtureRows.channelIDs[1]!,
+      groupID: group.id,
+      adminToken: adminWallet.token,
       channelRuntimeCounts: (channelID) => {
         if (!fixtureRows.channelIDs.includes(channelID))
           throw new Error('Unknown disposable channel');
@@ -407,39 +498,53 @@ export async function withResponsesFixture(
       },
     });
   } finally {
-    try {
-      if (tokenID) {
+    for (const tokenID of tokenIDs) {
+      await attemptCleanup(`delete Token ${tokenID}`, async () => {
         await successful(
           await user.delete(`/api/v1/public/token/${tokenID}/`),
           'Delete Responses API key',
         );
-      }
+      });
+    }
+    await attemptCleanup('remove Responses subscription fixture', () =>
       cleanupResponsesSubscription(
         fixtureRows.userID,
         fixtureRows.packageID,
         fixtureRows.groupID,
         env,
-      );
-      if (fixtureRows.packageID) {
+      ),
+    );
+    if (fixtureRows.packageID) {
+      await attemptCleanup(`delete package ${fixtureRows.packageID}`, async () => {
         await successful(
           await admin.delete(`/api/v1/admin/package/${fixtureRows.packageID}`),
           'Delete Responses package',
         );
-      }
-      if (fixtureRows.groupID) {
+      });
+    }
+    if (fixtureRows.groupID) {
+      await attemptCleanup(`delete group ${fixtureRows.groupID}`, async () => {
         await successful(
           await admin.delete(`/api/v1/admin/group/${fixtureRows.groupID}`),
           'Delete Responses group',
         );
-      }
-      for (const channelID of fixtureRows.channelIDs) {
+      });
+    }
+    for (const channelID of fixtureRows.channelIDs) {
+      await attemptCleanup(`delete channel ${channelID}`, async () => {
         await successful(
           await admin.delete(`/api/v1/admin/channel/${channelID}`),
           'Delete Responses channel',
         );
-      }
-    } finally {
-      await Promise.all([admin.dispose(), user.dispose(), upstream.close()]);
+      });
+    }
+    await Promise.all([
+      attemptCleanup('dispose admin API context', () => admin.dispose()),
+      attemptCleanup('dispose user API context', () => user.dispose()),
+      attemptCleanup('close controlled upstream', () => upstream.close()),
+    ]);
+    if (cleanupErrors.length > 0) {
+      throw new Error(`Responses fixture cleanup failed: ${cleanupErrors.join(' | ')}`);
     }
   }
 }

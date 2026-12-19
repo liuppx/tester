@@ -1,5 +1,5 @@
 /**
- * router — token-row interactions & the token edit page (RT-UI-022 / RT-UI-023).
+ * router — token interactions and the token edit page (RT-UI-022 / RT-UI-023 / RT-UI-045).
  *
  * Both create a dedicated token and clean it up afterward. If the account has
  * no package entitlement, the test helper temporarily adds a synthetic BYOK
@@ -123,3 +123,73 @@ test(localizedTitle("【令牌、充值与余额 / UI】 令牌编辑页面保�
     await owned.cleanup();
   }
 });
+
+// RT-UI-045
+test(
+  localizedTitle(
+    '【令牌、充值与余额 / UI】 令牌可设置并保存请求频率和并发上限',
+    'a token can save its request rate and concurrency limits',
+  ),
+  async ({ page, baseURL, recorder }) => {
+    skipIfNoService();
+    skipIfNoKey();
+    const wallet = Wallet.createRandom();
+    const api = baseURLFor('router')!;
+    const owner = await loginWithWallet(api, wallet.privateKey);
+    const owned = await createTestToken(
+      api,
+      `e2e-admission-${Date.now().toString(36)}`,
+      undefined,
+      `Bearer ${owner.token}`,
+    );
+
+    try {
+      await page.goto(baseURL!, { waitUntil: 'domcontentloaded' });
+      await seedWalletSession(page, api, wallet.privateKey);
+      await page.goto(`${baseURL}/workspace/token/${owned.id}`, { waitUntil: 'domcontentloaded' });
+
+      const nameInput = page.getByPlaceholder(/请输入名称|Please enter name/);
+      await expect(nameInput).toBeVisible({ timeout: 15_000 });
+      await expect(async () => {
+        await page.getByRole('button', { name: /^编辑$|^Edit$/ }).first().click();
+        await expect(nameInput).toBeEditable({ timeout: 2_000 });
+      }).toPass({ timeout: 15_000 });
+
+      const admissionInputs = page.locator('.router-token-admission-row input');
+      await expect(admissionInputs).toHaveCount(2);
+      await admissionInputs.nth(0).fill('17');
+      await admissionInputs.nth(1).fill('3');
+
+      const [putResponse] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/public/token/') &&
+            response.request().method() === 'PUT',
+          { timeout: 15_000 },
+        ),
+        page.getByRole('button', { name: /^确认$|^Confirm$/ }).first().click(),
+      ]);
+      const putBody = (await putResponse.json()) as { success?: boolean };
+      expect(putBody.success).toBe(true);
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(nameInput).toBeVisible({ timeout: 15_000 });
+      const reloadedAdmissionInputs = page.locator('.router-token-admission-row input');
+      await expect(reloadedAdmissionInputs.nth(0)).toHaveValue('17');
+      await expect(reloadedAdmissionInputs.nth(1)).toHaveValue('3');
+      const saved = (await (
+        await owned.ctx.get(`/api/v1/public/token/${owned.id}`)
+      ).json()) as {
+        success?: boolean;
+        data?: { rpm_limit?: number; concurrency_limit?: number };
+      };
+      expect(saved).toMatchObject({
+        success: true,
+        data: { rpm_limit: 17, concurrency_limit: 3 },
+      });
+      await recorder.step(page, '令牌限流设置保存并重新读取');
+    } finally {
+      await owned.cleanup();
+    }
+  },
+);
