@@ -65,20 +65,22 @@ Skill --> Trigger : 退出状态和运行回执
 | 文件或目录 | 作用 |
 | --- | --- |
 | `~/.config/yeying/tester.json` | Tester 站点和只读分析 Token，权限 `0600` |
-| `~/.config/yeying/tester-maintenance.json` | 允许项目、源码位置、模式、预算、验证和交付配置，权限 `0600` |
+| `~/.config/yeying/tester/maintenance.json` | 允许项目、源码位置、模式、预算、验证和交付配置，权限 `0600` |
 | `~/.codex/skills/yeying-tester/` | 安装的 Skill 和执行脚本 |
 | `~/.codex/skills/yeying-github/` | 独立 GitHub 交付 Skill |
 | `~/.yeying/skills/github/config.toml` | GitHub 凭证，权限 `0600`，不提供给模型 |
 | `/data/test-results-private/maintenance/` | 现场私有证据、隔离源码、状态和过程日志，目录权限 `0700` |
 
+维护模型 API Key 由 `~/.codex/auth.json` 保存，权限 `0600`。如使用中转站，可在这个 JSON 中设置顶层 `url`，例如 `{"OPENAI_API_KEY":"<API key>","url":"https://relay.example/v1"}`。显式配置的 `agent.provider_url` 优先于 `auth.json` 的 `url`。维护控制器会将 URL 写入临时 Codex `config.toml`，临时凭据副本不会包含 `url`。
+
 在安装目录下执行以下命令可查看就绪状态、采集证据、单独分析一个项目以及读取结果。
 
 ```bash
 cd ~/.codex/skills/yeying-tester
-python3 scripts/maintenance.py doctor
-python3 scripts/maintenance.py run --collect-only
-python3 scripts/maintenance.py run --project router
-python3 scripts/maintenance.py status
+python3 scripts/maintenance.py --config ~/.config/yeying/tester/maintenance.json doctor
+python3 scripts/maintenance.py --config ~/.config/yeying/tester/maintenance.json run --collect-only
+python3 scripts/maintenance.py --config ~/.config/yeying/tester/maintenance.json run --project router
+python3 scripts/maintenance.py --config ~/.config/yeying/tester/maintenance.json status
 ```
 
 `doctor` 的 `ready_for_analysis` 检查可执行文件、目录和配置，不代表模型账号具有可用权益，也不代表真实 E2E 环境已经配置。模型权限要通过一次受控分析验证。`projects_without_e2e_verification` 必须在启用自动交付前逐项处理。
