@@ -1293,7 +1293,7 @@ def start_router_peer(cwd: Path, runtime: Path, logs: Path, config: Path, env: d
     peer_config = runtime / "configs/router-peer.yaml"
     private_yaml_copy(config, peer_config, {
         "server": {"port": port, "log_dir": str(logs / "router-peer")},
-        "node": {"type": "slave"}, "cache": {"memory_cache_enabled": True},
+        "cache": {"memory_cache_enabled": True},
     })
     command = ["build/router", "--mode", "api", "--config", str(peer_config), "--port", str(port)]
     with (logs / "router-peer.log").open("a", encoding="utf-8") as stream:

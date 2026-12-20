@@ -44,7 +44,9 @@ T -> M : 删除 Router 临时 DB / 恢复本地回调配置
 
 Router 使用命名形如 `tester_router_e2e_<随机后缀>` 的独立 PostgreSQL 数据库，Warehouse 使用 `tester_warehouse_e2e_<随机后缀>`，退出时删除，不连接产品业务库。每个需要 Node API 的源码运行批次也创建独立 Node 数据库和临时 vault，Node API 自动执行迁移。Router 运行会在该 Node 数据库中创建最小 identity client fixture，并把 callback 指向本轮隔离 Router API。结束时停止服务、删除 fixture 和临时数据库，不写入共享 Node 测试库。Warehouse 在 worktree 的 `data/<批次数据库名>` 存放文件。Web 的 `/api` 和 `/dav` 由 Vite 同源代理到批次后端，S3 凭证使用批次密钥加密。运行 Warehouse 套件的主机需提供支持 bcrypt 的 `htpasswd`。启动器在私有后端配置中授权本轮随机地址，并在迁移后创建对应的口令账号。普通用户和分享接收方用独立钱包登录。若进程被 `SIGKILL` 或主机掉电打断，自动清理可能来不及完成；先检查私有运行状态文件，再用 `local-source-services.py stop` 清理。
 
-Router 源码测试为每批启动一个绑定回环随机端口的临时 Redis 容器。跨实例用例的主实例和对等实例共用同一 PostgreSQL 临时库和 Redis 逻辑库 0。对等实例通过 `ROUTER_PEER_BASE_URL` 访问，启用内存路由缓存并使用 slave 角色。受限实例使用独立 PostgreSQL 测试库和 Redis 逻辑库 1。启动失败或批次结束时，启动器回收这个容器。默认测试镜像为 `redis:7.2.6-alpine`，可用 `TESTER_ROUTER_REDIS_IMAGE` 指定本机可用的兼容镜像。
+Router 源码测试为每批启动一个绑定回环随机端口的临时 Redis 容器。跨实例用例的主实例和对等实例共用同一 PostgreSQL 临时库和 Redis 逻辑库 0。对等实例通过 `ROUTER_PEER_BASE_URL` 访问，使用 `api` 模式并启用渠道元数据内存缓存，缓存仍以共享数据库和 Redis 为依据。启动配置不包含已移除的 `node.type` 主从角色。入口通用限流实例使用独立 PostgreSQL 测试库和 Redis 逻辑库 1。模型 API 准入与输出速度实例使用主实例的临时 PostgreSQL 库和 Redis 逻辑库 2，两个 API 进程均配置用户 RPM、并发、估算输出 TPS 及 Token 默认上限。启动失败或批次结束时，启动器回收这个容器。默认测试镜像为 `redis:7.2.6-alpine`，可用 `TESTER_ROUTER_REDIS_IMAGE` 指定本机可用的兼容镜像。
+
+Codex CLI 用例为每次会话创建独立的 `HOME` 和 `CODEX_HOME`。在 Linux 和 macOS 上，每次 CLI 调用还使用独立进程组。命令完成、失败或超时后，夹具先终止本次调用遗留的子进程，再回收临时目录，避免插件后台下载与目录删除并发。目录删除使用有界重试，清理失败仍应使测试失败。
 
 单独运行 Node 时，启动器会在本地 PostgreSQL 中创建 `tester_node_e2e_<随机后缀>` 数据库，由 Node 启动时执行迁移。每批生成一份临时加密 vault 和管理员钱包，供测试创建、审批和下线独立应用。断连用例只拒绝该临时库的连接，在同一实例中检查存活、就绪和恢复。批次退出会删除临时库和凭证。包含 Node API 的全量及跨项目批次也使用临时数据库。Router 用例在该库登记本轮回调。
 
@@ -140,9 +142,13 @@ python3 scripts/local-source-services.py stop router \
 
 发生中断时先找到对应 `state.json`，核实其中记录的 PID、worktree、临时 DB 和 Node redirect 更新，再用同一 runtime/state 参数调用 `stop`。确认隔离端口已关闭、Router E2E 数据库已删除、本地 Node callback 已恢复后再重跑。
 
-## 当前 Router 验证基线
+## Router 回归记录
 
-2026-11-25 使用隔离 Node API/Web、Router API/Web 与 Router E2E 数据库完成源码回归：**109 项中 98 通过、0 失败、11 跳过**。跳过项是测试配置或产品开关相关前置条件。该结果验证 Tester `main` 当前本地源码适配，不表示 GPU 上当时安装的旧 Tester 制品已包含修复；运行结论要同时记录 Tester 版本/commit、产品 source commit、项目计数和跳过原因。
+2026-12-20 在以 Router `c79499eb`、Tester `80bb37f` 为基线、包含尚未发布修复的本地工作树执行限流专项回归。隔离 PostgreSQL、Redis、三台 Router API 与 Vite Web 共同提供真实服务，受控 HTTP 上游提供可重组的 Responses、Chat 和 Messages 流。`rate-limits.spec.ts`、`output-speed.spec.ts`、`responses-transport.spec.ts` 和 `token-ui.spec.ts` 共 24 项全部通过，零跳过，包含真实 Codex CLI 与浏览器配置保存。该结果属于候选代码专项验证，没有执行全部 Router 用例，也不表示 GPU 上已部署的 Tester 制品包含这些改动。
+
+同一天对本次独占 Redis 容器执行中断和恢复，验证两台实例的已有流完整结束、新请求与 readiness 返回 503、Redis 恢复后新请求返回 200。该演练不操作共享或生产 Redis，尚未纳入常规 Playwright 套件。演练前须确认容器、端口及所有依赖进程都属于本次可销毁的环境，结束时恢复容器并清理私有运行目录。
+
+2026-11-25 的历史源码回归使用隔离 Node API/Web、Router API/Web 与 Router E2E 数据库，109 项中 98 通过、0 失败、11 跳过。跳过项与当时测试配置或产品开关有关。不同批次的范围、源码版本和跳过原因分别保留，不能合并为当前全量通过的结论。
 
 ## 相关文件
 

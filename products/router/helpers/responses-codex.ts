@@ -1,12 +1,82 @@
-import { execFile } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { listenLocal, responsesPath } from './responses-fixture';
 
-const runFile = promisify(execFile);
+function stopCodexProcessGroup(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
+  if (!child.pid) return;
+  try {
+    if (process.platform === 'win32') child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+}
+
+async function runCodex(args: string[], sessionDir: string, key: string) {
+  const child = spawn(process.env.ROUTER_RESPONSES_CODEX_BIN || 'codex', args, {
+    cwd: sessionDir,
+    detached: process.platform !== 'win32',
+    env: {
+      PATH: process.env.PATH,
+      HOME: sessionDir,
+      CODEX_HOME: sessionDir,
+      TESTER_CODEX_ROUTER_KEY: key,
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const stopGroup = (signal: NodeJS.Signals = 'SIGTERM') => {
+    if (stopped) return;
+    stopCodexProcessGroup(child, signal);
+    stopped = true;
+  };
+  const completion = new Promise<string>((resolve, reject) => {
+    const stop = (signal: NodeJS.Signals = 'SIGTERM') => {
+      try { stopGroup(signal); }
+      catch (error) { reject(error); }
+    };
+    child.stdout.setEncoding('utf8').on('data', (value: string) => {
+      stdout += value;
+      if (stdout.length > 1024 * 1024) {
+        stop('SIGKILL');
+        reject(new Error('Codex fixture exceeded its stdout limit'));
+      }
+    });
+    child.stderr.setEncoding('utf8').on('data', (value: string) => {
+      stderr += value;
+      if (stderr.length > 1024 * 1024) {
+        stop('SIGKILL');
+        reject(new Error('Codex fixture exceeded its stderr limit'));
+      }
+    });
+    child.once('error', reject);
+    // Close background plugin downloads before waiting for inherited pipes.
+    child.once('exit', () => stop());
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve(stdout);
+      else reject(new Error(`Codex fixture exited with ${signal ?? code}: ${stderr}`));
+    });
+    timer = setTimeout(() => {
+      stop('SIGKILL');
+      reject(new Error('Codex fixture timed out after 35000 ms'));
+    }, 35_000);
+  });
+  child.stdin.end();
+  try {
+    return await completion;
+  } finally {
+    clearTimeout(timer);
+    stopGroup();
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
+}
 
 export async function withResponsesCodex(
   fixture: { routerURL: string; key: string; model: string },
@@ -90,18 +160,7 @@ stream_max_retries = 0
       const args = ['exec', '--json', '--skip-git-repo-check', '-C', sessionDir];
       if (threadID) args.push('resume', threadID);
       args.push(prompt);
-      const command = runFile(process.env.ROUTER_RESPONSES_CODEX_BIN || 'codex', args, {
-        cwd: sessionDir,
-        env: {
-          PATH: process.env.PATH,
-          HOME: sessionDir,
-          CODEX_HOME: sessionDir,
-          TESTER_CODEX_ROUTER_KEY: fixture.key,
-        },
-        timeout: 35_000,
-      });
-      command.child.stdin?.end();
-      const { stdout } = await command;
+      const stdout = await runCodex(args, sessionDir, fixture.key);
       const events = stdout
         .trim()
         .split('\n')
@@ -125,6 +184,9 @@ stream_max_retries = 0
     };
     await run({ send, requests });
   } finally {
-    await Promise.all([local.close(), rm(sessionDir, { recursive: true, force: true })]);
+    await Promise.all([
+      local.close(),
+      rm(sessionDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+    ]);
   }
 }

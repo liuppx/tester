@@ -471,8 +471,31 @@ class LocalSourceModeTests(unittest.TestCase):
             self.assertIn('conn_string: "redis://router:secret@127.0.0.1:6379/2"', runtime_config)
             self.assertIn("model_api_user_rpm: 6", runtime_config)
             self.assertIn("model_api_user_concurrency: 2", runtime_config)
+            self.assertIn("model_api_user_output_tps: 24", runtime_config)
             self.assertIn("model_api_token_rpm: 2", runtime_config)
+            self.assertIn("model_api_token_output_tps: 0", runtime_config)
             self.assertIn("model_api_concurrency_lease_seconds: 6", runtime_config)
+
+    def test_router_peer_uses_api_mode_without_removed_node_role(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "router.yaml"
+            source.write_text('server:\n  address: "127.0.0.1"\n  port: 3011\ncache:\n  memory_cache_enabled: false\n')
+            logs = root / "logs"
+            logs.mkdir()
+            started = []
+            with mock.patch.object(manager.subprocess, "Popen", return_value=mock.Mock(pid=12346)) as popen, \
+                 mock.patch.object(manager, "wait_port"), \
+                 mock.patch.object(manager, "verify_router_listener"):
+                manager.start_router_peer(root, root, logs, source, {}, started)
+
+            command = popen.call_args.args[0]
+            self.assertEqual(command[1:3], ["--mode", "api"])
+            runtime_config = (root / "configs/router-peer.yaml").read_text()
+            self.assertIn("memory_cache_enabled: true", runtime_config)
+            self.assertNotIn("slave", runtime_config)
+            self.assertNotIn("node:", runtime_config)
 
     def test_router_source_dependencies_include_a_dedicated_worker(self):
         manifest = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))

@@ -31,8 +31,13 @@ async function waitForTask(admin: APIRequestContext, taskID: string) {
 }
 
 export async function publishTestChannel(
-  admin: APIRequestContext, channelID: string, upstreamModel: string, model: string,
-  endpoint: string, stream: boolean,
+  admin: APIRequestContext,
+  channelID: string,
+  upstreamModel: string,
+  model: string,
+  endpoint: string,
+  stream: boolean,
+  provider = 'openai',
 ) {
   const channelPath = `/api/v1/admin/channel/${channelID}`;
   const { task } = await successful<{ task: { id: string } }>(
@@ -47,7 +52,7 @@ export async function publishTestChannel(
           {
             model: upstreamModel,
             upstream_model: upstreamModel,
-            provider: 'openai',
+            provider,
             type: 'text',
             endpoints: [endpoint],
             selected: true,

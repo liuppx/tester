@@ -8,7 +8,7 @@ import { activeTestEnv, baseURLFor, requireEnv } from '../../../shared/env';
 import { loginWithWallet } from './auth';
 
 export const responsesPath = '/v1/responses';
-const upstreamModel = 'gpt-5.4';
+export type StreamFixtureEndpoint = typeof responsesPath | '/v1/chat/completions' | '/v1/messages';
 type UpstreamChannel = 'primary' | 'backup';
 const upstreamKeys: Record<UpstreamChannel, string> = {
   primary: 'sk-tester-responses-primary',
@@ -28,6 +28,7 @@ interface ResponsesBody {
   model?: string;
   input?: unknown;
   previous_response_id?: string | null;
+  stream?: boolean;
 }
 
 export async function listenLocal(server: Server) {
@@ -50,7 +51,19 @@ export async function listenLocal(server: Server) {
   };
 }
 
-function writeResponse(response: ServerResponse, model: string, id: string, text: string) {
+function writeResponse(
+  response: ServerResponse,
+  model: string,
+  id: string,
+  text: string,
+  options: {
+    endpoint: StreamFixtureEndpoint;
+    stream?: boolean;
+    dataOnly?: boolean;
+    multilineData?: boolean;
+    events?: ReadonlyArray<Record<string, unknown>>;
+  } = { endpoint: responsesPath },
+) {
   const item = {
     type: 'message',
     id: `msg_${id}`,
@@ -67,8 +80,7 @@ function writeResponse(response: ServerResponse, model: string, id: string, text
     output: [item],
     usage: { input_tokens: 4, output_tokens: 2, total_tokens: 6 },
   };
-  response.writeHead(200, { 'content-type': 'text/event-stream' });
-  for (const event of [
+  const responseEvents: Array<Record<string, unknown>> = [
     {
       type: 'response.created',
       sequence_number: 0,
@@ -89,24 +101,87 @@ function writeResponse(response: ServerResponse, model: string, id: string, text
     },
     { type: 'response.output_item.done', sequence_number: 3, output_index: 0, item },
     { type: 'response.completed', sequence_number: 4, response: result },
-  ]) {
-    response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  ];
+  const usage = { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 };
+  let completed: Record<string, unknown> = result;
+  let events = responseEvents;
+  if (options.endpoint === '/v1/chat/completions') {
+    completed = {
+      id: `chatcmpl_${id}`,
+      object: 'chat.completion',
+      created: 1,
+      model,
+      usage,
+      choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+    };
+    events = [
+      {
+        id: `chatcmpl_${id}`,
+        object: 'chat.completion.chunk',
+        created: 1,
+        model,
+        usage,
+        choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+      },
+    ];
+  } else if (options.endpoint === '/v1/messages') {
+    completed = {
+      id: `msg_${id}`,
+      type: 'message',
+      role: 'assistant',
+      model,
+      content: [{ type: 'text', text }],
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 4, output_tokens: 2 },
+    };
+    events = [
+      { type: 'message_start', message: { ...completed, content: [], stop_reason: null } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
+      { type: 'message_stop' },
+    ];
   }
-  response.end('data: [DONE]\n\n');
+  if (options.stream === false) {
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(completed));
+    return;
+  }
+  response.writeHead(200, { 'content-type': 'text/event-stream' });
+  for (const event of options.events ?? events) {
+    const eventField =
+      typeof event.type === 'string' && !options.dataOnly ? `event: ${event.type}\n` : '';
+    const data = JSON.stringify(event, null, options.multilineData ? 2 : undefined)
+      .split('\n')
+      .map((line) => `data:${options.multilineData ? '' : ' '}${line}`)
+      .join('\n');
+    response.write(`${eventField}${data}\n\n`);
+  }
+  response.end(options.endpoint === '/v1/messages' ? '' : 'data: [DONE]\n\n');
 }
 
-async function startUpstream() {
+async function startUpstream(endpoint: StreamFixtureEndpoint, upstreamModel: string) {
   const calls: Array<{
     channel: UpstreamChannel;
     body: ResponsesBody;
     responseID: string;
     probe: boolean;
+    endpoint: StreamFixtureEndpoint;
   }> = [];
-  const heldResponses: Array<{ response: ServerResponse; id: string }> = [];
+  const heldResponses: Array<{
+    response: ServerResponse;
+    id: string;
+    stream?: boolean;
+    endpoint: StreamFixtureEndpoint;
+  }> = [];
   let primaryExhausted = false;
   let primaryReply = firstReply;
   let primaryBehavior: 'normal' | 'hold' | 'hold-relay' | 'unavailable' = 'normal';
   let rejectedBackupItem: string | undefined;
+  let primaryEvents: ReadonlyArray<Record<string, unknown>> | undefined;
+  let dataOnly = false;
+  let multilineData = false;
   const server = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/v1/models') {
       response.writeHead(200, { 'content-type': 'application/json' }).end(
@@ -117,7 +192,7 @@ async function startUpstream() {
       );
       return;
     }
-    if (request.method !== 'POST' || request.url !== responsesPath) {
+    if (request.method !== 'POST' || request.url !== endpoint) {
       response.writeHead(404).end();
       return;
     }
@@ -130,7 +205,7 @@ async function startUpstream() {
       response.writeHead(400).end();
       return;
     }
-    const auth = request.headers.authorization;
+    const auth = request.headers.authorization ?? `Bearer ${request.headers['x-api-key'] ?? ''}`;
     const channel =
       auth === `Bearer ${upstreamKeys.primary}`
         ? 'primary'
@@ -144,12 +219,13 @@ async function startUpstream() {
 
     const id = randomUUID().replaceAll('-', '');
     const probe = isChannelVerification(request.headers['user-agent']);
-    calls.push({ channel, body, responseID: `resp_${id}`, probe });
+    const requestedEndpoint = request.url as StreamFixtureEndpoint;
+    calls.push({ channel, body, responseID: `resp_${id}`, probe, endpoint: requestedEndpoint });
     if (
       channel === 'primary' &&
       (primaryBehavior === 'hold' || (primaryBehavior === 'hold-relay' && !probe))
     ) {
-      const pending = { response, id };
+      const pending = { response, id, stream: body.stream, endpoint: requestedEndpoint };
       heldResponses.push(pending);
       response.once('close', () => {
         const index = heldResponses.indexOf(pending);
@@ -158,13 +234,11 @@ async function startUpstream() {
       return;
     }
     if (channel === 'primary' && primaryBehavior === 'unavailable') {
-      response
-        .writeHead(503, { 'content-type': 'application/json' })
-        .end(
-          JSON.stringify({
-            error: { type: 'server_error', message: 'Temporary upstream failure' },
-          }),
-        );
+      response.writeHead(503, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          error: { type: 'server_error', message: 'Temporary upstream failure' },
+        }),
+      );
       return;
     }
     if (channel === 'primary' && primaryExhausted) {
@@ -195,7 +269,13 @@ async function startUpstream() {
       );
       return;
     }
-    writeResponse(response, upstreamModel, id, channel === 'primary' ? primaryReply : backupReply);
+    writeResponse(response, upstreamModel, id, channel === 'primary' ? primaryReply : backupReply, {
+      endpoint: requestedEndpoint,
+      stream: body.stream,
+      dataOnly: !probe && dataOnly,
+      multilineData: !probe && multilineData,
+      events: channel === 'primary' && !probe ? primaryEvents : undefined,
+    });
   });
   const listener = await listenLocal(server);
   return {
@@ -209,15 +289,25 @@ async function startUpstream() {
     },
     setPrimaryReply: (value: string) => {
       primaryReply = value;
+      primaryEvents = undefined;
+    },
+    setPrimaryEvents: (events: ReadonlyArray<Record<string, unknown>>) => {
+      primaryEvents = events;
+    },
+    setDataOnly: (value: boolean) => {
+      dataOnly = value;
+    },
+    setMultilineData: (value: boolean) => {
+      multilineData = value;
     },
     holdRelayRequests: () => {
       primaryBehavior = 'hold-relay';
     },
     releaseHeldResponses: () => {
       const pending = heldResponses.splice(0);
-      for (const { response, id } of pending) {
+      for (const { response, id, stream, endpoint } of pending) {
         if (!response.destroyed && !response.writableEnded)
-          writeResponse(response, upstreamModel, id, firstReply);
+          writeResponse(response, upstreamModel, id, firstReply, { endpoint, stream });
       }
     },
     rejectBackupItem: (id: string) => {
@@ -232,6 +322,8 @@ async function startUpstream() {
 export async function withResponsesFixture(
   run: (fixture: {
     routerURL: string;
+    endpoint: StreamFixtureEndpoint;
+    upstreamModel: string;
     model: string;
     key: string;
     preferBackup: () => Promise<void>;
@@ -249,10 +341,22 @@ export async function withResponsesFixture(
       concurrency_limit?: number;
       output_tps_limit?: number;
     }>;
+    readConsumption: () => Promise<
+      Array<{
+        prompt_tokens: number;
+        completion_tokens: number;
+        billing_settlement_mode: string;
+        is_stream: boolean;
+      }>
+    >;
     channelRuntimeCounts: (channelID: string) => Record<string, number>;
     upstream: Awaited<ReturnType<typeof startUpstream>>;
   }) => Promise<void>,
-  options: { manualProbesOnly?: boolean } = {},
+  options: {
+    manualProbesOnly?: boolean;
+    endpoint?: StreamFixtureEndpoint;
+    channelProtocol?: 'openai' | 'anthropic';
+  } = {},
 ) {
   const routerURL = baseURLFor('router');
   if (!routerURL || (activeTestEnv !== 'test' && activeTestEnv !== 'local')) {
@@ -326,9 +430,12 @@ export async function withResponsesFixture(
   const userWallet = await loginWithWallet(routerURL, Wallet.createRandom().privateKey);
   const admin = await apiContext(routerURL, { Authorization: `Bearer ${adminWallet.token}` });
   const user = await apiContext(routerURL, { Authorization: `Bearer ${userWallet.token}` });
-  const upstream = await startUpstream();
+  const endpoint = options.endpoint ?? responsesPath;
+  const provider = endpoint === '/v1/messages' ? 'anthropic' : 'openai';
+  const upstreamModel = provider === 'anthropic' ? 'claude-sonnet-4-6' : 'gpt-5.4';
+  const upstream = await startUpstream(endpoint, upstreamModel);
   const name = `tester-responses-${randomUUID().slice(0, 8)}`;
-  const model = `gpt-5.4-${name}`;
+  const model = `${upstreamModel}-${name}`;
   const tokenIDs: string[] = [];
   const fixtureRows: ResponsesFixtureRows = {
     userID: userWallet.userId,
@@ -357,7 +464,8 @@ export async function withResponsesFixture(
             name: `${name}-${channelName}`,
             key: upstreamKeys[channelName],
             base_url: upstream.url,
-            protocol: 'openai',
+            protocol:
+              options.channelProtocol ?? (endpoint === '/v1/messages' ? 'anthropic' : 'openai'),
             status: 1,
             priority,
           },
@@ -365,7 +473,7 @@ export async function withResponsesFixture(
         'Create Responses channel',
       );
       fixtureRows.channelIDs.push(channel.id);
-      await publishTestChannel(admin, channel.id, upstreamModel, model, responsesPath, true);
+      await publishTestChannel(admin, channel.id, upstreamModel, model, endpoint, true, provider);
       if (options.manualProbesOnly) {
         // Seed the observation normally created by the periodic health scan.
         if (!/^[a-zA-Z0-9-]+$/.test(channel.id))
@@ -478,12 +586,19 @@ export async function withResponsesFixture(
     };
     await run({
       routerURL,
+      endpoint,
+      upstreamModel,
       key: token.key,
       model,
       upstream,
       preferBackup,
       createToken,
       readToken,
+      readConsumption: async () =>
+        successful(
+          await user.get(`/api/v1/public/log?type=2&model_name=${encodeURIComponent(model)}`),
+          'Read stream consumption logs',
+        ),
       primaryChannelID: fixtureRows.channelIDs[0]!,
       backupChannelID: fixtureRows.channelIDs[1]!,
       groupID: group.id,

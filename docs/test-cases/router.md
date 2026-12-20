@@ -3,7 +3,7 @@
 > 测试人员视角整理的**应有** E2E 用例清单,作为实现依据。
 > 状态说明:✅ 已实现(链接到 spec) / ⬜ 待实现。文末“待评审”方案不计入下方覆盖数量，评审通过后再纳入正式用例与进度统计。
 > 端点:管理 UI 5181(Vite/static artifact) + API 3011(Go)· 默认钱包入口使用钱包身份登录
-> 最后更新:2026-12-19
+> 最后更新:2026-12-20
 
 
 ### 真实度与服务边界
@@ -18,29 +18,32 @@
 | 模块                                    | 用例数  | 已实现  | 待实现 |
 | --------------------------------------- | ------- | ------- | ------ |
 | 一、服务健康与公共信息                  | 8       | 8       | 0      |
-| 二、兼容钱包消息签名鉴权 API            | 11      | 10      | 1      |
+| 二、兼容钱包消息签名鉴权 API            | 11      | 11      | 0      |
 | 三、鉴权与权限边界(混合信封)            | 8       | 8       | 0      |
-| 四、管理后台 UI 与登录导航              | 24      | 24      | 0      |
-| 五、工作台只读页面                      | 7       | 7       | 0      |
+| 四、管理后台 UI 与登录导航              | 23      | 23      | 0      |
+| 五、工作台只读页面                      | 8       | 8       | 0      |
 | 六、令牌(Token)生命周期                 | 10      | 10      | 0      |
-| 七、充值与订单生命周期                  | 8       | 3       | 5      |
-| 八、余额与兑换码                        | 5       | 3       | 2      |
+| 七、充值与订单生命周期                  | 8       | 8       | 0      |
+| 八、余额与兑换码                        | 7       | 7       | 0      |
 | 九、个人中心与账户设置                  | 5       | 5       | 0      |
-| 十、OpenAI 兼容模型与中继               | 6       | 5       | 1      |
-| 十一、个人供应商路由(BYOK)              | 11      | 10      | 1      |
+| 十、OpenAI 兼容模型与中继               | 6       | 6       | 0      |
+| 十一、个人供应商路由(BYOK)              | 12      | 11      | 1      |
 | 十二、渠道与供应商管理(管理员)          | 8       | 7       | 1      |
 | 十三、钱包身份登录(真实 Node + Mailpit) | 2       | 2       | 0      |
 | 十四、管理员站点级令牌管理              | 5       | 5       | 0      |
 | 十五、渠道账务采购快照(管理员)          | 2       | 2       | 0      |
-| 十六、渠道告警中心(管理员)              | 3       | 2       | 1      |
+| 十六、渠道告警中心(管理员)              | 3       | 3       | 0      |
 | 十七、模型中心状态与排行                | 5       | 5       | 0      |
-| 十八、双实例共享状态                    | 3       | 3       | 0      |
-| 二十、模型 API 限流与并发控制            | 7       | 7       | 0      |
-| **合计**                                | **138** | **126** | **12** |
+| 十八、双实例共享状态                    | 7       | 7       | 0      |
+| 十九、发布迁移与 API/Worker 分离          | 2       | 2       | 0      |
+| 二十、模型 API 限流与并发控制            | 14      | 14      | 0      |
+| **合计**                                | **154** | **152** | **2** |
 
-表中 138 项是各功能模块的用例目录项。分组路由另有 14 个业务场景（GR-E2E-001 至 014），其中 001 至 013 合并在一个串行 Playwright 测试里，014 单独验证持久化。当前 Playwright 实际列出了 162 个 Router 测试，数量以 `npx playwright test --list --config=playwright.config.ts --project=router` 为准。
+表中 154 项按二十个模块内的用例标题统计，包含个人默认分组的 PG-E2E-001，已实现表示存在对应自动化代码。分组路由另有 14 个业务场景（GR-E2E-001 至 014），其中 001 至 013 合并在一个串行 Playwright 测试里，014 单独验证持久化。每百万 Token 定价的 PRC 场景单独列出，其中部分与 RT/GR 共用执行项。当前 Playwright 实际列出了 170 个 Router 测试，数量以 `npx playwright test --list --config=playwright.config.ts --project=router` 为准。目录数量、执行数量和最近通过数量分别统计。
 
-GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 项 GPU 批次执行。该批次只能作为 GR-E2E-001 至 013 与其他既有 Router 测试的历史验收证据；新增的 GR-E2E-014、RT-UI-034 至 RT-UI-046、RT-API-081、RT-API-084、RT-API-085、RT-E2E-016 至 RT-E2E-019 均未包含在历史批次中，RT-API-081 的本地验证仅覆盖探针，整批结果以实际执行记录为准。
+GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 项 GPU 批次执行。该批次只能作为 GR-E2E-001 至 013 与其他既有 Router 测试的历史验收证据。新增的 GR-E2E-014、RT-UI-034 至 RT-UI-045、RT-API-081、RT-API-084、RT-API-085、RT-E2E-016 及之后的场景均未包含在历史批次中。RT-API-081 的本地验证仅覆盖探针，整批结果以实际执行记录为准。
+
+2026-12-20 在本地候选工作树中完成限流专项回归。`rate-limits.spec.ts`、`output-speed.spec.ts`、`responses-transport.spec.ts` 和 `token-ui.spec.ts` 共执行 24 项，全部通过，零跳过。Router 以 `c79499eb`、Tester 以 `80bb37f` 为基线，包含本次尚未发布的工作树修复。被测服务使用本次独占的 PostgreSQL、Redis、Router API 与 Web，协议上游为受控 HTTP 服务，Codex 用例使用真实 CLI。该结果没有覆盖全部 170 项，也不替代 GPU 历史批次。
 
 > 说明:Router API 由 Go 服务监听 `:3011`;React 管理后台是独立 Web 制品,本地开发默认监听 `:5181`,并将 `/api` 代理至 Go 服务。
 > 登录页默认展示钱包入口，该入口通过夜莺钱包身份 VP 完成身份验证。登录页另有身份二维码模式。传统钱包消息签名 API 仍由 Router 提供并由本测试集验证。密码登录和注册是否开启由运行配置决定。
@@ -224,6 +227,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-API-008 challenge 拒绝未绑定且未开启自动注册的地址
 
+- 状态:✅ 已实现 — products/router/tests/auth-negative.spec.ts
 - 优先级:P1
 - 类型:API
 - 实现见 `products/router/tests/auth-negative.spec.ts`。本地源码批次额外启动一个关闭钱包自动注册和 OpenAI 兼容路由的 Router 实例，使用独立的 PostgreSQL 库。
@@ -302,7 +306,8 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 - 优先级:P2
 - 类型:API
-- 状态:⬜ 待实现(降级跳过)— products/router/tests/auth-negative.spec.ts:265(本部署限流为空操作:临界端点被 `DebugEnabled`/阈值 0 短路,30 次高频 `/auth/challenge`(超过 20/20min 阈值)全部 200,限流分支不可达;因限流按 IP 且会毒化其余 auth 用例,仅发小规模 burst,一旦出现 429 即断言保护,否则据实降级跳过)
+- 状态:✅ 已实现 — products/router/tests/auth-negative.spec.ts
+- 源码批次使用 `ROUTER_RESTRICTED_BASE_URL` 指向单独开启限流的实例，25 次请求必须包含 429。普通部署未配置受限实例且观察不到 429 时仍明确跳过，不能据此声称鉴权限流已生效。
 - 前置条件:服务可达。
 - 步骤:
   1. 在短时间内高频调用 `/auth/challenge`(超过限流阈值)。
@@ -572,22 +577,37 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-UI-038 工作区偏好、双标签和后台深链
 
+- 优先级:P1
+- 类型:UI
+- 状态:✅ 已实现 — products/router/tests/workspace-switch.spec.ts
 管理员首次进入根路径落到个人首页。个人用户名菜单提供个人首页、账户、调用日志、Router 指南、CLI 指南和退出登录。主动切换后回到根路径进入值班台。另一标签保留原个人模型页且只调用个人接口。换一个管理员账号后默认进入个人区。
 
 ### RT-UI-039 未保存的渠道表单
 
+- 优先级:P1
+- 类型:UI
+- 状态:✅ 已实现 — products/router/tests/workspace-switch.spec.ts
 在后台输入渠道标识后切换，选择“留在此页”保留输入和 URL，再次切换并确认放弃后进入个人首页。
 
 ### RT-UI-040 移动切换与撤权
 
+- 优先级:P1
+- 类型:UI
+- 状态:✅ 已实现 — products/router/tests/workspace-switch.spec.ts
 320px 宽屏幕在抽屉切到后台；390px 宽屏幕恢复连接时重新取得普通用户权限，返回个人区。从抽屉进入本人日志后访问后台深链，应再次返回个人区。
 
 ### RT-UI-041 权限查询失败后原地重试
 
+- 优先级:P1
+- 类型:UI
+- 状态:✅ 已实现 — products/router/tests/workspace-switch.spec.ts
 打开含筛选参数和锚点的后台链接，首次个人资料查询失败时保留 URL 并提供重试。查询恢复后渲染后台，保留原目的地。访问同级用户详情受限时显示操作错误，仍可留在管理后台。
 
 ### RT-UI-042 跨标签退出、更换账号与登录回跳
 
+- 优先级:P1
+- 类型:UI
+- 状态:✅ 已实现 — products/router/tests/workspace-switch.spec.ts
 在手机标签退出同一账号，桌面后台标签应进入登录页并保留完整目的地址。用通行证重新登录后回到原页。再更换共享账号，原后台标签按服务端返回的新权限回到个人区。浏览器用例模拟身份服务完成认证后的响应。
 
 以上五项均由 `products/router/tests/workspace-switch.spec.ts` 实现。用例打开实际 Router 前端，以浏览器内接口响应模拟账号和权限变化。
@@ -814,6 +834,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-API-032 POST /user/topup/orders 创建 balance_topup 订单
 
+- 状态:✅ 已实现 — products/router/tests/topup-orders.spec.ts
 - 优先级:P1
 - 类型:API
 - 实现见 `products/router/tests/topup-orders.spec.ts`。本地源码模式在本批数据库里创建充值方案，使用 redirect 模式运行。
@@ -824,6 +845,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-API-033 GET /user/topup/orders 列表与 /orders/:id 详情
 
+- 状态:✅ 已实现 — products/router/tests/topup-orders.spec.ts
 - 优先级:P1
 - 类型:API
 - 实现见 `products/router/tests/topup-orders.spec.ts`。本地源码模式在本批数据库里创建充值方案，使用 redirect 模式运行。
@@ -835,6 +857,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-API-034 POST /orders/:id/refresh 刷新订单状态
 
+- 状态:✅ 已实现 — products/router/tests/topup-orders.spec.ts
 - 优先级:P1
 - 类型:API
 - 实现见 `products/router/tests/topup-orders.spec.ts`。本地源码模式在本批数据库里创建充值方案，使用 redirect 模式运行。
@@ -845,6 +868,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-API-035 POST /orders/:id/cancel 取消 pending 订单
 
+- 状态:✅ 已实现 — products/router/tests/topup-orders.spec.ts
 - 优先级:P1
 - 类型:API
 - 实现见 `products/router/tests/topup-orders.spec.ts`。本地源码模式在本批数据库里创建充值方案，使用 redirect 模式运行。
@@ -865,6 +889,9 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-API-037 支付回调履约一次，失败订单不入账
 
+- 优先级:P2
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/topup-orders.spec.ts
 - 优先级 P2。实现见 `products/router/tests/topup-orders.spec.ts`。
 - 在批次专用数据库中使用新钱包创建订单，通过回环接口和每批单独生成的支付回调凭证提交 pending、paid。检查订单已履约、充值余额增加了订单对应的额度。
 - 再次通知同一笔支付，余额与首次履约后相同。另一笔订单收到 failed 后，检查失败状态和充值余额。取消订单见 RT-API-035。
@@ -885,12 +912,18 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-UI-025 工作台展示账户余额、总额度、已用和剩余额度
 
+- 优先级:P2
+- 类型:UI
+- 状态:✅ 已实现 — products/router/tests/pricing-ui.spec.ts
 - 优先级 P2。实现见 `products/router/tests/pricing-ui.spec.ts`。
 - 使用已登录的钱包打开 `/workspace/topup`，保留旧的 USD 显示偏好，验证主金额仍按整数 YYC 展示。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、数值和单位。账户余额（Credits）单独显示 `balance.current_amount`，与套餐合计的剩余额度分开。
 - 充值、兑换和赠送三类余额的 API 契约见 RT-API-038。
 
 ### RT-E2E-003 从工作台提交无效兑换码并显示错误
 
+- 优先级:P1
+- 类型:E2E
+- 状态:✅ 已实现 — products/router/tests/redeem.spec.ts
 - 优先级 P1。实现见 `products/router/tests/redeem.spec.ts`。
 - 从 `/workspace/topup` 点击“兑换码”，在弹窗中输入本次生成的无效码并确认。
 - 检查页面发往 `POST /api/v1/public/user/topup` 的兑换码与输入一致，接口返回兑换码无效，页面展示相同的错误提示。
@@ -917,6 +950,9 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-BAL-001 余额归属与兑换归档
 
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/balance-group.spec.ts
 实现见 `products/router/tests/balance-group.spec.ts`。
 - 使用隔离测试账号和专用分组，创建 A 组充值档位，赠送后将档位改挂 B 组。核对历史批次仍属 A，新赠送属于 B，分组可用余额与账户总额相符。无档位新充值应被拒绝。
 - 核销 A 组兑换码，验证不能删除或重新启用，归档后管理列表隐藏，详情仍为已核销。余额批次、流水和用户权益不变。
@@ -926,6 +962,9 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-BAL-002 跨组故障转移只扣命中组余额
 
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/group-route-order.spec.ts
 实现见 `products/router/tests/group-route-order.spec.ts`。
 - 在隔离的分组路由环境中创建只持有 A、B 两组余额的用户，删除发放所用的档位。
 - 让 A 组所有候选返回 503，并让 B 组成功。核对只有一笔成功消费，A 余额不变，B 的扣减额与成功日志和账户总额变化一致。
@@ -1043,6 +1082,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-API-047 DISABLE_OPENAI_COMPAT 时旧 /v1/* 路径被禁用
 
+- 状态:✅ 已实现 — products/router/tests/relay.spec.ts
 - 优先级:P2
 - 类型:API
 - 实现见 `products/router/tests/relay.spec.ts`。本地源码批次额外启动一个关闭钱包自动注册和 OpenAI 兼容路由的 Router 实例，使用独立的 PostgreSQL 库。
@@ -1193,13 +1233,11 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 - 优先级:P1
 - 类型:API
-- 状态:⬜ 待实现(产品边界)— 本部署经个人供应商合成渠道中继返回 503 `unsupported_channel_endpoint`
-- 前置条件:已配置可用个人供应商上游(公网 HTTPS + 真实 key + 可用模型)、已建 API token。
+- 状态:⬜ 待实现 — 尚缺独立的个人渠道成功中继用例。
+- 前置条件:隔离环境已配置受控个人上游和可用模型，个人默认分组已启用，API Token 获得相应模型授权。
 - 步骤:
   1. 用 API Key 以个人供应商模型 POST `/chat/completions`。
-- 预期结果:应经 `personal_first` 路由到个人上游并返回补全。当前实现中合成个人渠道未持久化
-  `meta.ChannelModelConfigs`/已发布 selected 配置,`resolveChannelTextUpstream` 因无选定配置返回
-  503 `unsupported_channel_endpoint`——这是一处待产品侧确认的边界/缺口,已如实记录,未伪造绿色。
+- 预期结果:请求命中本人配置且已启用的个人渠道，受控上游收到正确模型和输入，客户端返回完整补全。历史版本曾出现 `unsupported_channel_endpoint`，该历史结果不足以判断当前代码，需补齐此成功链路用例后重新验收。
 
 ---
 
@@ -1237,7 +1275,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 - 优先级:P2
 - 类型:API
-- 状态:⬜ 待实现(共享服务爆炸半径)— 需在启用态渠道上验证被纳入/剔除选路,会影响真实流量,暂缓
+- 状态:⬜ 待实现 — 隔离源码环境已具备条件，尚缺启停渠道后核对实际候选的独立用例。
 - 前置条件:持有管理员 JWT;隔离的路由环境。
 - 步骤:
   1. 建渠道并发布模型、置 `status:1`,验证进入选路;置 `status:2`,验证被剔除。
@@ -1455,6 +1493,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ### RT-API-076 告警确认→解决状态机(幂等 upsert)
 
+- 状态:✅ 已实现 — products/router/tests/admin-channel-alerts.spec.ts
 - 优先级:P0
 - 类型:API
 - 实现见 `products/router/tests/admin-channel-alerts.spec.ts`。全新数据库由 Router 正式迁移自动建表，缺表会导致本用例失败。
@@ -1541,7 +1580,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ## 已实现：Token 分组顺序与组间路由 E2E
 
-> 当前 Router 已按 Token 的 `group_route_order` 对无状态平台权益分组执行首次选路和故障转移，并支持 Token 级 `auto_failover`。GR-E2E-001 至 013 验收分组路由行为，GR-E2E-014 验收顺序持久化。2026-11-28 GPU 隔离回归的 117 项（包含 GR-E2E-001 至 013）全部通过。该批次早于 GR-E2E-014 和 RT-UI-034 加入，当前 119 项尚未在 GPU 上重跑，历史报告见[验收基线](../business/e2e-baseline.md#router)。
+> 当前 Router 已按 Token 的 `group_route_order` 对无状态平台权益分组执行首次选路和故障转移，并支持 Token 级 `auto_failover`。GR-E2E-001 至 013 验收分组路由行为，GR-E2E-014 验收顺序持久化。2026-11-28 GPU 隔离回归的 117 项（包含 GR-E2E-001 至 013）全部通过。该批次早于 GR-E2E-014 和 RT-UI-034 加入，后续新增用例尚未包含在该 GPU 历史批次中，历史报告见[验收基线](../business/e2e-baseline.md#router)。
 
 ### 测试拓扑
 
@@ -1653,8 +1692,8 @@ A、B 组通过管理 API 把上游目录中的 `gpt-5.4` 发布为同一逻辑�
 ### 一致性核对中发现的覆盖空缺
 
 - 登录页默认的钱包按钮调用钱包身份登录 SDK。现有 RT-UI-008 验证按钮和默认模式渲染，RT-API-067 验证真实钱包扩展、Node 签发凭证和 Router 身份登录 API；两者尚未通过浏览器从该按钮串联成一个完整 UI 登录用例。
-- RT-API-015 有限速探测代码，但在限流配置关闭或调试模式下无法验证 429 分支，因此不计为完成。
-- RT-API-058 的预期是个人渠道中继成功，当前 Router 对合成个人渠道返回 `unsupported_channel_endpoint`。该场景应在个人渠道中继能力可用后验收。
+- RT-API-015 已通过源码模式的独立受限实例实现 429 断言。关闭限流的普通部署仍可能跳过，需要核对实际运行配置和结果。
+- RT-API-058 尚缺个人渠道成功中继的独立用例。历史版本的 `unsupported_channel_endpoint` 仅作排查记录，不能作为当前版本的缺陷结论。
 - RT-API-061 尚未验证启用渠道和停用渠道在隔离环境中的实际候选资格变化。GR 场景验证了启用渠道路由，但没有覆盖中继期间停用渠道并确认其不再入选。
 
 独立运行时可在 `.env.test` 中配置这些值。GPU 本地源码批次由运行器生成对应的私有配置。
@@ -1812,6 +1851,9 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
 
 ### RT-E2E-015 删除渠道后跨实例取消探测并清理运行配置
 
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/cluster.spec.ts
 - 优先级为 P0。实现位置为 `products/router/tests/cluster.spec.ts`，覆盖 CH-PROBE-020。
 - 仅对本用例的分组模型关闭自动健康扫描所需的启用标记，保留主备渠道及其分组绑定。按已发布模型在一次性数据库为主备渠道各准备一条可用性记录，确保删除前两条记录都存在。Worker 仍处理真实的手动探测任务。
 - 在双实例环境中，由实例 A 提交一次探测，等它成功后保存结果。通过只读事务查询一次性 PostgreSQL 数据库，确认主渠道已有端点和分组绑定，并记录备用渠道的配置行数。
@@ -1907,6 +1949,67 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
 - 步骤:准备两份超过单秒突发额度的流式文本响应，分别通过实例 A 与 B、不同 Token 并发请求。逐事件读取并检查每条流的文本和完成时间。
 - 预期结果:两条流都完整成功，重组文本与上游内容逐字一致；两个并发请求合计的交付时间符合共享用户桶的速度预算，不能各自获得独立的用户额度。上游各只收到一次请求。
 
+### RT-E2E-020 无 event 字段的 Responses 文本流仍然限速
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/output-speed.spec.ts
+- 使用双实例限流源码夹具和受控上游，上游只发送包含 JSON `type` 的 `data` 字段。
+- 为 Token 设置 16 TPS，返回超过一秒容量的文本。逐事件读取响应并重组文本。
+- 预期文本完整、事件被拆分、交付时间体现限额，Responses 序号从增量到完成事件连续递增。Router 保留 data-only 的传输格式。
+
+### RT-E2E-021 Chat 工具调用限速后元数据与参数保持完整
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/output-speed.spec.ts
+- 受控渠道发布 Chat Completions 端点，上游在一个增量中发送角色、工具 ID、函数名、长参数和完成信息。
+- 开启 Token 输出 TPS，按客户端拼接规则重组文本、函数名、工具 ID 和参数，并检查完成标记及用量。
+- 预期交付受限，工具标识和函数名没有重复拼接，参数逐字完整，结束原因和用量各出现一次且位于拆分内容之后。
+
+### RT-E2E-022 旧 Completions 入口不误转发到 Chat
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/output-speed.spec.ts
+- 受控渠道只发布当前支持的 Chat Completions 端点。
+- 开启 Token 输出 TPS，向旧 `/v1/completions` 入口提交请求。
+- 预期标准入口和 `/api/v1/public/completions` 均返回 HTTP 501 和 `api_not_implemented`，受控上游未收到推理请求，不占用模型 RPM 或并发额度。旧 Completions 没有端到端支持，不能将 Chat 能力当作旧入口能力。
+
+### RT-E2E-023 Messages 推理与工具参数流受限且签名保留
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/output-speed.spec.ts
+- 受控渠道发布 Anthropic Messages 端点，分别发送 `thinking_delta.thinking`、`input_json_delta.partial_json` 和 `signature_delta`。
+- 开启 Token 输出 TPS，逐事件重组推理和工具参数，核对块索引、签名及消息完成事件。
+- 预期推理和参数均被计量且内容完整，签名保留一次，消息正常完成。显式 event 和 data-only 两种格式均需覆盖。
+
+### RT-E2E-024 同一 Token 的并发输出跨实例共享速度
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/output-speed.spec.ts
+- 为同一 Token 设置低于用户上限的输出 TPS，经两个 Router 实例同时发送长文本流。
+- 预期两条流完整成功，合计交付时间符合单个 Token 的共享预算，不能按请求或实例重复获得速度额度。上游收到两次请求。
+
+### RT-E2E-025 限速等待中断连立即释放并发槽位
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/output-speed.spec.ts
+- 创建并发上限为 1 且输出 TPS 较低的 Token，发起足够长的流式响应，收到首个增量后取消客户端连接。
+- 使用同一 Token 再次发起请求，核对响应和受控上游调用数。
+- 预期无需等待租约到期即可重新准入，原请求不再继续交付拆分内容，没有遗留并发占用。
+
+### RT-E2E-026 极低 TPS 保留 Unicode 完整估算且不延迟非流式响应
+
+- 优先级:P0
+- 类型:API
+- 状态:✅ 已实现 — products/router/tests/output-speed.spec.ts
+- 将 Token 输出 TPS 设为 1，受控上游先返回估算多于一个 Token 的单个 Unicode 字符，再返回一份较长的非流式 JSON 响应。
+- 预期 Unicode 字符按完整预算等待后完整交付。非流式响应不应用输出节流，完整 JSON、最终内容和用量均正常返回。
+
 ### RT-UI-045 令牌可设置并保存请求频率、并发和流式输出速度
 
 - 优先级:P1
@@ -1919,6 +2022,14 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
   3. 刷新详情页，再从 Token 读取 API 获取已保存的设置。
   4. 删除本用例创建的 Token，并清理临时个人渠道和分组状态。
 - 预期结果:界面允许保存非负整数限制，刷新后仍显示相同值，Token 读取 API 返回 `rpm_limit=17`、`concurrency_limit=3` 和 `output_tps_limit=12`。
+
+### Redis 中断与恢复的专项验证
+
+2026-12-20 另在本次独占的 Redis 容器执行真实中断演练。两台共享 Redis 的 Router 实例各开始一条 8 TPS 文本流，收到首个内容增量后停止该容器。两条已有流均保持内容完整并各收到一次完成事件，故障期间新请求返回 `503 rate_limit_storage_unavailable`，readiness 返回 503。容器恢复后 readiness 和新请求恢复 200。
+
+演练同时发现并修复用户启停状态缓存回填失败覆盖数据库判断的问题。Router 新增回归分别验证数据库判定启用、判定停用和数据库读取失败，确保 Redis 故障不会绕过用户停用检查，也不会把缓存连接错误直接返回客户端。
+
+这次容器中断通过一次性演练脚本执行，尚未纳入常规 Playwright 套件，不计入 24 项或目录覆盖数量。常规自动化已覆盖 Redis 故障的 Router 单元分支。生产规模负载、Redis 操作量和多实例降级容量仍需专项验证。
 
 
 ## 每百万 Token 定价
