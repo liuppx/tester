@@ -30,6 +30,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from local_test_readiness import DEFAULT_CONFIG, LOOPBACK_HOSTS, configured_source_remote, read_env, select_projects
+import project_ai_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1370,6 +1371,7 @@ def start(args: argparse.Namespace) -> int:
     base = read_env(args.env_file)
     ports = local_service_ports(base)
     services = list(dict.fromkeys(service for name in projects for service in config["projects"][name]["services"]))
+    project_ai_provider = project_ai_fixture.model_provider({**os.environ, **base}) if "project-ai" in services else None
     database_names = {}
     if "warehouse-webdav" in services and "warehouse-api" not in services:
         services.append("warehouse-api")
@@ -1458,7 +1460,7 @@ def start(args: argparse.Namespace) -> int:
         "node-api", "node-web", "router-api", "router-worker", "router-web",
         "warehouse-api", "warehouse-webdav", "warehouse-admin", "warehouse-web",
         "chat-web", "social-platform", "social-server", "social-rtc", "social-identity", "social-web",
-        "project-api", "knowledge-api", "knowledge-web", "orchestrator-api", "orchestrator-web",
+        "project-ai", "project-api", "knowledge-api", "knowledge-web", "orchestrator-api", "orchestrator-web",
     ))}
     services.sort(key=lambda name: order.get(name, 999))
     started: list[dict] = []
@@ -1538,6 +1540,11 @@ def start(args: argparse.Namespace) -> int:
 
         for name in services:
             if name in MIDDLEWARE_NAMES:
+                continue
+            if name == "project-ai":
+                project_ai_fixture.start_fixture(
+                    sources["project"], "tester-project-ai-" + secrets.token_hex(4), logs, started,
+                )
                 continue
             group = name.split("-", 1)[0]
             if name in SOCIAL_BACKEND_SERVICES and group in started_groups:
@@ -1640,6 +1647,8 @@ def start(args: argparse.Namespace) -> int:
                         check=True, timeout=60,
                     )
                 grant_project_test_role(cwd, process_env, overrides["PROJECT_BASE_URL"], project_test_env)
+                if project_ai_provider:
+                    project_ai_fixture.configure_provider(overrides["PROJECT_BASE_URL"], project_test_env, project_ai_provider)
             if name == "warehouse-api" and warehouse_fixture and database_names.get("warehouse"):
                 seed_warehouse_fixture_user(
                     source_root / "warehouse" / "config.yaml",
@@ -1777,6 +1786,8 @@ def stop(args: argparse.Namespace) -> int:
 
 
 def stop_item(item: dict) -> None:
+    if project_ai_fixture.stop_resource(item):
+        return
     if item.get("name") == "router-redis":
         name = item.get("container", "")
         if not re.fullmatch(r"tester-router-redis-[a-f0-9]{8}", name):

@@ -49,7 +49,7 @@
     },
     "project": {
       "repositories": ["project", "warehouse", "node"],
-      "services": ["mysql", "redis", "postgresql", "mailpit", "node-api", "node-web", "project-api", "warehouse-api"]
+      "services": ["mysql", "redis", "postgresql", "mailpit", "node-api", "node-web", "project-ai", "project-api", "warehouse-api"]
     },
     "orchestrator": {
       "repositories": ["orchestrator", "node", "wallet", "router", "warehouse"],
@@ -95,6 +95,7 @@
     "social-identity": {"url_key": "SOCIAL_IDENTITY_URL", "default_port": 8901},
     "social-web": {"url_key": "SOCIAL_WEB_URL", "default_port": 8053},
     "project-api": {"url_key": "PROJECT_BASE_URL", "default_port": 2222},
+    "project-ai": {"kind": "fixture", "image": "dootask/ai:0.5.4"},
     "orchestrator-api": {"url_key": "ORCHESTRATOR_API_URL", "default_port": 3900},
     "orchestrator-web": {"url_key": "ORCHESTRATOR_BASE_URL", "default_port": 5174},
     "knowledge-api": {"url_key": "KNOWLEDGE_API_URL", "default_port": 8000},

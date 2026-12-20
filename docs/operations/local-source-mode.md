@@ -91,6 +91,43 @@ Project 的 Composer 依赖必须按 detached worktree 自己的 `composer.lock`
 
 Project 的 Vite 构建生成 `public/manifest.json`，供 Laravel 加载界面资源。
 
+### Project 的真实 AI 项目生成
+
+新建项目向导以用户填写的目标调用真实模型生成项目配置。源码批次为此启动 `dootask/ai:0.5.4` 和 `redis:7.2.6-alpine` 两个临时容器。两者使用独立 Docker 网络，Redis 不发布主机端口，AI 服务只发布随机回环端口。测试机需要预先拉取这两个镜像，批次启动过程中不会隐式下载镜像。
+
+启动器先检查 AI 服务 `/health` 确认 Redis 已连接，再将本轮安装信息写入受管理 Project worktree。共享 checkout 和既有应用安装信息保持不变。该夹具关闭与项目生成无关的知识库索引，不声明覆盖 RAG 场景。
+
+模型配置复用私有 `.env.local` 中已有的 `ROUTER_PERSONAL_UPSTREAM_BASE_URL`、`ROUTER_PERSONAL_UPSTREAM_KEY` 和 `ROUTER_PERSONAL_UPSTREAM_MODEL`，三项必须完整。启动器使用本轮管理员测试成员登录、进入管理员模式，再通过 Project 设置 API 保存配置，随后退出会话。密钥仅写入本轮可销毁数据库，不进入公开报告或源码。同步生成由 Project 后端直接请求已配置的真实模型提供商。
+
+```plantuml
+@startuml
+title Project 新建项目向导的真实依赖
+participant "源码启动器" as Runner
+component "本轮 AI Assistant" as AI
+database "本轮 AI Redis" as Redis
+component "本轮 Project API" as Project
+database "本轮 Project MySQL" as DB
+participant "真实模型提供商" as Provider
+actor "Playwright 浏览器" as Browser
+Runner -> AI : 启动真实容器
+AI -> Redis : 连接
+Runner -> AI : GET /health
+AI --> Runner : healthy / redis connected
+Runner -> Project : 登录、切换管理员模式、保存模型配置
+Project -> DB : 保存本轮私有设置
+Browser -> Project : 填写目标并提交创建项目
+Project -> Provider : chat/completions
+Provider --> Project : 生成配置
+Project -> DB : 创建项目
+Project --> Browser : 返回项目并跳转面板
+Runner -> AI : 批次退出后删除容器
+Runner -> Redis : 删除容器和独立网络
+Runner -> DB : 删除数据库和账号
+@enduml
+```
+
+镜像缺失、模型配置不完整或真实生成失败都会保留为失败。用例不会用固定生成结果、拦截创建请求或跳过测试掩盖问题。私有启动日志为 `logs/project-ai.log`。正常退出和启动异常都会按逆序清理本轮安装信息、两个容器和独立网络。
+
 Social 和 Project 的通行证用例在本轮 Node 数据库登记各自的应用及回调地址，由本轮 Node API 创建授权请求，浏览器访问本轮 Node Web 完成通行证页面交互。
 
 ## 操作步骤

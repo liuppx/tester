@@ -72,6 +72,8 @@ flowchart LR
   WHAPI --> PG
   SOCIALWEB --> MYSQL & REDIS
   PROJECTWEB --> MYSQL & REDIS
+  PROJECTWEB --> PROJECTAI[AI Assistant / 真实模型配置]
+  PROJECTWEB --> MODEL[真实模型提供商]
   PROJECTWEB -. 搜索 .-> SEARCH
   PROJECTWEB -. 文件 .-> WHAPI
   PROJECTWEB -. 文档 .-> OFFICE
@@ -94,7 +96,7 @@ flowchart LR
 | Warehouse | API、WebDAV、S3 与 Web 管理界面 | 可选持久对象存储 | PostgreSQL |
 | Chat | Chat Web 应用 | Router 模型/令牌；Warehouse WebDAV 文件同步 | 依赖服务使用的中间件 |
 | Social | Platform API 与 Web | `web3-identity`、Warehouse S3 附件存储 | MySQL、Redis、Warehouse 使用 PostgreSQL |
-| Project | Project API 与 Web | Warehouse 文件、OnlyOffice 文档、PlantUML 图表按用例启用 | MySQL、Redis；Manticore 可选 |
+| Project | Project API 与 Web | Node 通行证、Warehouse 文件、OnlyOffice 文档、PlantUML 图表按用例启用；项目生成需要 AI Assistant 与真实模型 | MySQL、Redis；源码批次另建 AI Redis；Manticore 可选 |
 | Orchestrator | Backend 与 Web | Router 模型目录、Warehouse 资产按配置启用 | 配置 PostgreSQL 时使用 PostgreSQL |
 | Knowledge | 知识检索服务 | 以 Knowledge 产品配置为准 | 制品安全全量排除；本地源码模式包含 |
 

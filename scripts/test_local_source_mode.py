@@ -110,6 +110,36 @@ class LocalSourceModeTests(unittest.TestCase):
                 manager.grant_project_test_role(ROOT, {}, "http://127.0.0.1:2222", fixture)
             run.assert_not_called()
 
+    def test_project_source_dependency_includes_real_ai_fixture(self):
+        manifest = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))
+        self.assertIn("project-ai", manifest["projects"]["project"]["services"])
+        self.assertEqual(manifest["services"]["project-ai"]["kind"], "fixture")
+        self.assertEqual(manifest["services"]["project-ai"]["image"], "dootask/ai:0.5.4")
+
+    def test_local_source_readiness_does_not_require_a_fixed_ai_fixture_port(self):
+        from local_test_readiness import plan
+        import local_test_readiness as readiness
+
+        config = {
+            "projects": {"project": {"repositories": ["project"], "services": ["project-ai"]}},
+            "services": {"project-ai": {"kind": "fixture", "image": "dootask/ai:0.5.4"}},
+        }
+        with mock.patch.object(readiness, "repository_status", return_value={"status": "ready"}), \
+             mock.patch.object(readiness, "tcp_ready") as ready:
+            result = plan(config, Path("/source"), ["project"], {}, True, 10000, True)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["services"][0]["name"], "project-ai")
+        ready.assert_not_called()
+
+    def test_manager_delegates_project_fixture_cleanup_to_its_ownership_checks(self):
+        manager = load_manager()
+        item = {"name": "project-ai-container", "resource": "tester-project-ai-1234abcd-service"}
+        with mock.patch.object(manager.project_ai_fixture, "stop_resource", return_value=True) as stop, \
+             mock.patch.object(manager.subprocess, "run") as run:
+            manager.stop_item(item)
+        stop.assert_called_once_with(item)
+        run.assert_not_called()
+
     def test_full_run_selection_uses_validated_configured_projects(self):
         from local_test_readiness import select_projects
 
