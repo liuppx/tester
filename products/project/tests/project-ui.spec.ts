@@ -63,6 +63,10 @@ test.describe(localizedTitle("【project ui】项目 — 通过 UI 创建（proj
         expect(version.configuration.goal).toBe(goal);
         expect(version.configuration.name).toBe(projectName);
         expect(version.provenance.source).toBe('project-ai');
+        expect(version.provenance.model).toBeTruthy();
+        expect(version.provenance.model_provider).toBeTruthy();
+        expect(version.provenance.model_source).toBe('request_configuration');
+        expect(version.provenance.model_missing_reason).toBeNull();
         expect(version.configuration.acceptance.length).toBeGreaterThan(0);
 
         // The app forwards to the created project panel …
