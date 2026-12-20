@@ -67,6 +67,16 @@ test.describe(localizedTitle("【project ui】项目 — 通过 UI 创建（proj
         expect(version.provenance.model_provider).toBeTruthy();
         expect(version.provenance.model_source).toBe('request_configuration');
         expect(version.provenance.model_missing_reason).toBeNull();
+        expect(version.provenance.model_calls.length).toBe(version.provenance.attempts);
+        expect(version.provenance.model_calls.length).toBeGreaterThan(0);
+        for (const call of version.provenance.model_calls) {
+          expect(call.request_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+          expect(call.model_source).toBe('request_configuration');
+          expect(call.model_provider).toBeTruthy();
+          expect(['response_body', 'not_returned', 'unrecognized']).toContain(call.usage_source);
+          expect(call.response_usage !== null).toBe(call.usage_source === 'response_body');
+          expect(call.response_model_source).toBe(call.response_model ? 'response_body' : null);
+        }
         expect(version.configuration.acceptance.length).toBeGreaterThan(0);
 
         // The app forwards to the created project panel …
