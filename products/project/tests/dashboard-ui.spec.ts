@@ -148,6 +148,39 @@ test.describe(localizedTitle("【dashboard ui】项目仪表板和导航 (UI)（
     await expect(workbench.getByText('当前分类暂无事项')).toHaveCount(0);
   });
 
+  // PJ-302-007 the inbox names each human decision before opening a task
+  test(localizedTitle("【仪表盘 / E2E】 PJ-302-007 工作台标明待审核关卡类型", "PJ-302-007 the workbench names pending review gate types"), async ({ page }) => {
+    await page.route('**/api/project/execution/workbench*', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ret: 1,
+        msg: 'success',
+        data: {
+          items: [{
+            task: { id: 30207, name: 'Review gate workbench test task' },
+            automation: { revision: 1, paused: false, waiting_reason: null },
+            run: { status: 'waiting', identity: { client: 'Tester', model: 'test-model' } },
+            reviews: ['solution', 'deployment', 'acceptance'],
+            expired: false,
+          }],
+          versions: [],
+          total: 1,
+          page: 1,
+          last_page: 1,
+          filter: 'review',
+        },
+      }),
+    }));
+    await seedUiSession(page, baseURL!);
+
+    const workbench = page.locator('.agent-workbench');
+    await expect(workbench.getByText('Review gate workbench test task')).toBeVisible();
+    await expect(workbench.getByText('方案评审', { exact: true })).toBeVisible();
+    await expect(workbench.getByText('部署确认', { exact: true })).toBeVisible();
+    await expect(workbench.getByText('最终验收', { exact: true })).toBeVisible();
+  });
+
   // PJ-030 侧栏渲染五个主入口
   test(localizedTitle("【导航与 SPA 布局 / UI】 PJ-030 侧栏渲染五个主入口", "PJ-030 sidebar renders the five primary entries"), async ({ page }) => {
     await seedUiSession(page, baseURL!);
