@@ -1967,14 +1967,13 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
 - 开启 Token 输出 TPS，按客户端拼接规则重组文本、函数名、工具 ID 和参数，并检查完成标记及用量。
 - 预期交付受限，工具标识和函数名没有重复拼接，参数逐字完整，结束原因和用量各出现一次且位于拆分内容之后。
 
-### RT-E2E-022 旧 Completions 入口不误转发到 Chat
+### RT-E2E-022 已移除旧 Completions 入口
 
 - 优先级:P0
 - 类型:API
 - 状态:✅ 已实现 — products/router/tests/output-speed.spec.ts
-- 受控渠道只发布当前支持的 Chat Completions 端点。
-- 开启 Token 输出 TPS，向旧 `/v1/completions` 入口提交请求。
-- 预期标准入口和 `/api/v1/public/completions` 均返回 HTTP 501 和 `api_not_implemented`，受控上游未收到推理请求，不占用模型 RPM 或并发额度。旧 Completions 没有端到端支持，不能将 Chat 能力当作旧入口能力。
+- 向 `/v1/completions` 和 `/api/v1/public/completions` 提交请求。
+- 预期两个路径均未注册并返回 HTTP 404，不触发 Token 鉴权后的模型选路，不访问受控上游，也不占用模型 RPM、并发或计费额度。当前支持的 OpenAI 文本接口为 `/v1/chat/completions` 和 `/v1/responses`。
 
 ### RT-E2E-023 Messages 推理与工具参数流受限且签名保留
 

@@ -9,7 +9,7 @@ import {
 
 const admissionA = process.env.ROUTER_ADMISSION_BASE_URL;
 const admissionB = process.env.ROUTER_ADMISSION_PEER_BASE_URL;
-type RequestEndpoint = StreamFixtureEndpoint | '/v1/completions';
+type RequestEndpoint = StreamFixtureEndpoint;
 
 interface ToolDelta {
   index?: number;
@@ -63,8 +63,6 @@ test.beforeEach(() => {
 
 function requestBody(endpoint: RequestEndpoint, model: string, stream = true) {
   if (endpoint === responsesPath) return { model, input: 'output-speed-e2e', stream, store: false };
-  if (endpoint === '/v1/completions')
-    return { model, prompt: 'output-speed-e2e', stream, max_tokens: 1024 };
   return {
     model,
     messages: [{ role: 'user', content: 'output-speed-e2e' }],
@@ -292,8 +290,8 @@ test(
 
 test(
   localizedTitle(
-    'RT-E2E-022 旧 Completions 入口不误转发到 Chat',
-    'RT-E2E-022 legacy Completions requests never fall back to Chat',
+    'RT-E2E-022 已移除旧 Completions 入口',
+    'RT-E2E-022 legacy Completions endpoint is removed',
   ),
   async () => {
     await withResponsesFixture(
@@ -303,10 +301,9 @@ test(
           const response = await fetch(new URL(path, admissionA!), {
             method: 'POST',
             headers: { authorization: `Bearer ${token.key}`, 'content-type': 'application/json' },
-            body: JSON.stringify(requestBody('/v1/completions', model)),
+            body: JSON.stringify({ model, prompt: 'output-speed-e2e', stream: true, max_tokens: 1024 }),
           });
-          expect(response.status).toBe(501);
-          expect(await response.json()).toMatchObject({ error: { code: 'api_not_implemented' } });
+          expect(response.status).toBe(404);
         }
         expect(upstream.relayCalls).toHaveLength(0);
         const response = await postModel(admissionA!, token.key, model, '/v1/chat/completions');
