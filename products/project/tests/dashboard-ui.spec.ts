@@ -88,6 +88,66 @@ test.describe(localizedTitle("【dashboard ui】项目仪表板和导航 (UI)（
     await expect(page.locator('.agent-workbench')).toHaveCount(0);
   });
 
+  // PJ-302-006 a filter selected during an in-flight request is loaded after that request settles
+  test(localizedTitle("【仪表盘 / E2E】 PJ-302-006 请求进行中切换工作台分类仍显示最新结果", "PJ-302-006 the latest workbench category is loaded after an earlier request settles"), async ({ page }) => {
+    let releaseReviewRequest!: () => void;
+    let markReviewRequestStarted!: () => void;
+    const reviewRequestGate = new Promise<void>(resolve => { releaseReviewRequest = resolve; });
+    const reviewRequestStarted = new Promise<void>(resolve => { markReviewRequestStarted = resolve; });
+    const response = (itemName: string | null, selectedFilter: string, runStatus: string) => ({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ret: 1,
+        msg: 'success',
+        data: {
+          items: itemName ? [{
+            task: { id: 30206, name: itemName },
+            automation: { revision: 1, paused: false, waiting_reason: null },
+            run: { status: runStatus, identity: { client: 'Tester', model: 'test-model' } },
+            reviews: [],
+            expired: false,
+          }] : [],
+          versions: [],
+          total: itemName ? 1 : 0,
+          page: 1,
+          last_page: 1,
+          filter: selectedFilter,
+        },
+      }),
+    });
+
+    await page.route('**/api/project/execution/workbench*', async route => {
+      const filter = new URL(route.request().url()).searchParams.get('filter');
+      if (filter === 'review') {
+        markReviewRequestStarted();
+        await reviewRequestGate;
+        await route.fulfill(response(null, 'review', 'waiting'));
+        return;
+      }
+      await route.fulfill(response(
+        filter === 'waiting' ? 'Latest waiting category item' : 'Initial running category item',
+        filter === 'auto' ? 'running' : filter || 'all',
+        filter === 'waiting' ? 'waiting' : 'running',
+      ));
+    });
+    await seedUiSession(page, baseURL!);
+
+    const workbench = page.locator('.agent-workbench');
+    await expect(workbench.getByText('Initial running category item')).toBeVisible();
+    try {
+      await workbench.getByText('需要我审核', { exact: true }).click();
+      await reviewRequestStarted;
+      await workbench.getByText('等待与异常', { exact: true }).click();
+    } finally {
+      releaseReviewRequest();
+    }
+
+    await expect(workbench.locator('.ivu-radio-group-button .ivu-radio-wrapper-checked')).toContainText('等待与异常');
+    await expect(workbench.getByText('Latest waiting category item')).toBeVisible();
+    await expect(workbench.getByText('当前分类暂无事项')).toHaveCount(0);
+  });
+
   // PJ-030 侧栏渲染五个主入口
   test(localizedTitle("【导航与 SPA 布局 / UI】 PJ-030 侧栏渲染五个主入口", "PJ-030 sidebar renders the five primary entries"), async ({ page }) => {
     await seedUiSession(page, baseURL!);
