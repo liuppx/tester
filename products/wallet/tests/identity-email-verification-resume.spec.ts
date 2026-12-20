@@ -9,6 +9,7 @@ import { loadWalletContext, teardownWalletContext } from '../helpers/extension';
 import type { BrowserContext, CDPSession } from '@playwright/test';
 import { stubPublicEndpoints } from '../helpers/network';
 import { createAndUnlockWallet } from '../helpers/popup';
+import { selectWalletLanguage } from '../helpers/language';
 
 const NODE_ENDPOINT = 'https://node.yeying.pub';
 const MAILBOX_URL = 'http://wallet-mail.test/';
@@ -128,10 +129,11 @@ function credential(type: string, subject: Record<string, unknown>): string {
 
 test(
   localizedTitle(
-    '【钱包身份 / E2E】 WL-ID-001 邮箱验证码在关闭弹窗后可继续验证',
+    '【钱包身份 / UI 回归】 WL-ID-001 邮箱验证码在关闭弹窗后可继续验证',
     'WL-ID-001: resume Wallet Identity email verification after the popup closes',
   ),
   async ({ recorder }) => {
+    test.setTimeout(60_000);
     const ctx = await loadWalletContext();
     const verificationRequests: Array<Record<string, unknown>> = [];
     const confirmations: Array<Record<string, unknown>> = [];
@@ -211,6 +213,7 @@ test(
       }));
 
       const setupPopup = await createAndUnlockWallet(ctx.context, ctx.extensionId, { password: TEST_PASSWORD });
+      await selectWalletLanguage(setupPopup, 'zh-CN');
       await recorder.step(setupPopup, '测试钱包已创建并解锁');
       await setupPopup.close();
       let { popup, cdp } = await openToolbarPopup(ctx.context, ctx.extensionId);

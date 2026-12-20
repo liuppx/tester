@@ -10,6 +10,7 @@ import { envFor, test, expect } from '../fixtures';
 import { loadWalletContext, teardownWalletContext } from '../helpers/extension';
 import { stubPublicEndpoints } from '../helpers/network';
 import { createAndUnlockWallet } from '../helpers/popup';
+import { selectWalletLanguage } from '../helpers/language';
 
 interface ToolbarPopup {
   sessionId: string;
@@ -207,6 +208,7 @@ test(
     'WL-ID-002: receive local Node email in Mailpit and resume verification in Wallet',
   ),
   async ({ recorder }) => {
+    test.setTimeout(120_000);
     test.skip(process.env.TESTER_LOCAL_SOURCE_MODE !== '1', 'Requires Tester local-source mode');
     test.skip(process.env.TEST_ENV !== 'local', 'Requires TEST_ENV=local');
     const nodeEnv = envFor('node');
@@ -236,6 +238,7 @@ test(
       await stubPublicEndpoints(ctx.context);
 
       const setupPopup = await createAndUnlockWallet(ctx.context, ctx.extensionId, { password });
+      await selectWalletLanguage(setupPopup, 'zh-CN');
       await recorder.step(setupPopup, '使用真实钱包扩展创建并解锁一次性测试钱包');
       await setupPopup.close();
       let opened = await openToolbarPopup(ctx.context, ctx.extensionId);

@@ -883,7 +883,7 @@
 - 优先级:P1
 - 类型:UI regression（真实钱包弹窗 + Node/邮箱 fixture）
 - 状态:✅ 已实现 — products/wallet/tests/identity-email-verification-resume.spec.ts
-- 前置条件:使用全新扩展配置创建并解锁 HD 钱包；Node API 和邮箱页面由隔离 fixture 提供固定验证码；通过 Chrome `action.openPopup()` 打开真实工具栏弹窗。本用例只验证弹窗关闭后的钱包状态恢复，不证明 Node 邮件链路。
+- 前置条件:使用全新扩展配置创建并解锁 HD 钱包，通过设置页选择并持久化中文；Node API 和邮箱页面由隔离 fixture 提供固定验证码；通过 Chrome `action.openPopup()` 打开真实工具栏弹窗。本用例只验证弹窗关闭后的钱包状态恢复，不证明 Node 邮件链路。
 - 步骤:
   1. 打开设置中的钱包身份验证，填写用户名、测试邮箱和身份服务地址并提交。
   2. 完成钱包密码确认和账户关联，等待 Node fixture 创建邮箱验证码事务。
@@ -896,7 +896,7 @@
 - 优先级:P1
 - 类型:E2E local（真实钱包 UI + 本地 Node + SMTP + Mailpit）
 - 状态:🧪 新增 — products/wallet/tests/identity-email-verification-local.spec.ts；仅本地源码模式运行
-- 前置条件:使用本地源码启动器运行；`TEST_ENV=local`；钱包扩展指向当前 Wallet 源码；本地 Node API 使用隔离数据库并配置 SMTP 指向 loopback Mailpit；Node API 和 Mailpit 地址均为 loopback；Node 邮件发送已启用。
+- 前置条件:使用本地源码启动器运行；`TEST_ENV=local`；钱包扩展指向当前 Wallet 源码，并通过设置页选择并持久化中文；本地 Node API 使用隔离数据库并配置 SMTP 指向 loopback Mailpit；Node API 和 Mailpit 地址均为 loopback；Node 邮件发送已启用。Chrome 工具栏弹窗不继承 Playwright 普通页面的 locale，语言需要由真实用户设置保存。
 - 步骤:
   1. 创建全新钱包，在身份设置中输入唯一 `example.test` 邮箱、唯一用户名和本地 Node 地址。
   2. 通过真实钱包弹窗完成账户关联和邮箱验证请求，等待本次请求的邮件进入 Mailpit。
