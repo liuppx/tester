@@ -819,8 +819,6 @@ def overlay_runtime_configuration(project: str, original: Path, worktree: Path, 
             for path in web.glob(pattern):
                 if path.is_file():
                     replace_loopback_ports(path, path, ports)
-    if project == "project" and (original / "vendor").is_dir() and not (worktree / "vendor").exists():
-        (worktree / "vendor").symlink_to(original / "vendor", target_is_directory=True)
     if project == "social" and (original / "config").is_dir():
         shutil.rmtree(worktree / "config", ignore_errors=True)
         shutil.copytree(original / "config", worktree / "config", symlinks=False)
@@ -1145,6 +1143,64 @@ def ensure_npm_dependencies(project: str, repo: Path, package_dir: Path, runtime
     marker.write_text(json.dumps({"project": project, "lock_sha256": lock_hash}) + "\n", encoding="utf-8")
 
 
+def ensure_composer_dependencies(project: str, repo: Path, runtime: Path, env: dict[str, str], logs: Path) -> None:
+    manifest = repo / "composer.json"
+    if not manifest.is_file():
+        return
+    lock = repo / "composer.lock"
+    if not lock.is_file():
+        raise RuntimeError(f"{project} source checkout has composer.json without composer.lock")
+    vendor = repo / "vendor"
+    if vendor.is_symlink():
+        # A shared vendor symlink carries Composer's generated autoload paths
+        # for the source checkout it was created from. This can make a newer
+        # detached worktree load controllers from an older checkout.
+        vendor.unlink()
+    lock_hash = hashlib.sha256(lock.read_bytes()).hexdigest()
+    marker = runtime / "dependency-stamps" / f"{project}-composer-{lock_hash}.json"
+    if marker.is_file() and vendor.is_dir() and (vendor / "autoload.php").is_file():
+        return
+    composer = shutil.which("composer")
+    if not composer:
+        raise RuntimeError("Composer is required to install isolated Project source dependencies")
+    command = [composer, "install", "--no-interaction", "--prefer-dist", "--no-progress"]
+    process_env = dict(env)
+    process_env.setdefault("COMPOSER_CACHE_DIR", str(Path.home() / ".cache/composer"))
+    log_path = logs / f"composer-{project}.log"
+    logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        attempts = int(process_env.get("TESTER_COMPOSER_INSTALL_ATTEMPTS", "3"))
+    except ValueError as exc:
+        raise RuntimeError("TESTER_COMPOSER_INSTALL_ATTEMPTS must be a positive integer") from exc
+    if attempts < 1:
+        raise RuntimeError("TESTER_COMPOSER_INSTALL_ATTEMPTS must be a positive integer")
+    try:
+        timeout = int(process_env.get("TESTER_COMPOSER_INSTALL_TIMEOUT", "600"))
+    except ValueError as exc:
+        raise RuntimeError("TESTER_COMPOSER_INSTALL_TIMEOUT must be a positive integer") from exc
+    if timeout < 1:
+        raise RuntimeError("TESTER_COMPOSER_INSTALL_TIMEOUT must be a positive integer")
+    with log_path.open("w", encoding="utf-8") as stream:
+        for attempt in range(1, attempts + 1):
+            stream.write(f"Composer dependency install attempt {attempt}/{attempts}: {' '.join(command)}\n")
+            stream.flush()
+            try:
+                subprocess.run(
+                    command, cwd=repo, env=process_env, stdout=stream, stderr=subprocess.STDOUT,
+                    check=True, timeout=timeout,
+                )
+                break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if attempt >= attempts:
+                    raise
+                delay = min(30, 2 ** (attempt - 1))
+                stream.write(f"Composer dependency install failed, retrying in {delay}s\n")
+                stream.flush()
+                time.sleep(delay)
+    marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    marker.write_text(json.dumps({"project": project, "lock_sha256": lock_hash}) + "\n", encoding="utf-8")
+
+
 def prepare_dependencies(project: str, repo: Path, services: list[str], runtime: Path, env: dict[str, str], logs: Path) -> None:
     package_dirs = {
         "book": [repo / "reader"],
@@ -1169,6 +1225,8 @@ def prepare_dependencies(project: str, repo: Path, services: list[str], runtime:
     }
     if project != "book" and not (set(services) & project_services.get(project, set())):
         return
+    if project == "project":
+        ensure_composer_dependencies(project, repo, runtime, env, logs)
     for package_dir in package_dirs.get(project, []):
         ensure_npm_dependencies(project, repo, package_dir, runtime, env, logs)
 

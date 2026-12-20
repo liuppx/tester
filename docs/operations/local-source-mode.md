@@ -85,6 +85,8 @@ Social 源码批次用本轮 Web 地址设置身份服务的 `web3.auth.expected
 
 Project 源码批次使用 Deployer 的本地 `mysql` 容器。启动器创建 `tester_project_e2e_<随机后缀>` 数据库、仅能访问该数据库的 MySQL 账号，以及独立的 Redis 和缓存前缀。Project 通过标准启动脚本执行 Laravel migration。启动完成后加载测试所需的应用默认配置，调用注册接口创建普通测试成员，再通过 `./cmd ensure-admin --userid=成员ID` 指定该成员。用例登录后验证默认用户模式，并按需切换当前会话到管理员模式，测试退出后销毁批次数据库和 MySQL 账号。
 
+Project 的 Composer 依赖必须按 detached worktree 自己的 `composer.lock` 安装到该 worktree 的 `vendor/`。不能把 `/root/code/project/vendor` 链接到批次 worktree，因为 Composer 生成的 autoload 路径会绑定生成它的旧源码 checkout。否则社区 main 新增的控制器可能无法自动加载，Laravel 会在 migration 前报 `Invalid route action`，整个批次会以环境启动失败结束。依赖安装日志保存在私有运行目录 `logs/composer-project.log`，相同 lock 文件在对应 worktree 中只需安装一次。安装默认最多重试 3 次，每次最多 600 秒，可用 `TESTER_COMPOSER_INSTALL_ATTEMPTS` 和 `TESTER_COMPOSER_INSTALL_TIMEOUT` 调整。
+
 Project 的 Vite 构建生成 `public/manifest.json`，供 Laravel 加载界面资源。
 
 Social 和 Project 的通行证用例在本轮 Node 数据库登记各自的应用及回调地址，由本轮 Node API 创建授权请求，浏览器访问本轮 Node Web 完成通行证页面交互。

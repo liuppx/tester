@@ -550,6 +550,85 @@ class LocalSourceModeTests(unittest.TestCase):
             self.assertIn('enabled: false', runtime_config)
             self.assertEqual(config.read_text(), legacy)
 
+    def test_project_runtime_overlay_does_not_reuse_shared_composer_vendor(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            original = root / "source"
+            worktree = root / "worktree"
+            (original / "vendor").mkdir(parents=True)
+            worktree.mkdir()
+            manager.overlay_runtime_configuration("project", original, worktree, manager.DEFAULT_PORTS, {})
+
+            self.assertFalse((worktree / "vendor").exists())
+            self.assertFalse((worktree / "vendor").is_symlink())
+
+    def test_project_composer_dependencies_are_installed_for_the_source_worktree(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = root / "worktree"
+            runtime = root / "runtime"
+            logs = runtime / "logs"
+            shared_vendor = root / "shared-vendor"
+            repo.mkdir()
+            (repo / "vendor").symlink_to(shared_vendor, target_is_directory=True)
+            (repo / "composer.json").write_text('{"name":"test/project"}\n')
+            (repo / "composer.lock").write_text('{"packages":[]}\n')
+
+            install_attempts = []
+
+            def install(command, *, cwd, env, stdout, stderr, check, timeout):
+                self.assertEqual(cwd, repo)
+                self.assertEqual(command[0], "/usr/bin/composer")
+                self.assertEqual(command[1], "install")
+                self.assertEqual(timeout, 600)
+                self.assertFalse((repo / "vendor").is_symlink())
+                self.assertEqual(env["COMPOSER_CACHE_DIR"], str(Path.home() / ".cache/composer"))
+                install_attempts.append(command)
+                if len(install_attempts) == 1:
+                    raise manager.subprocess.TimeoutExpired(command, timeout)
+                (repo / "vendor").mkdir()
+                (repo / "vendor/autoload.php").write_text("<?php // generated for this worktree\n")
+
+            with mock.patch.object(manager.shutil, "which", return_value="/usr/bin/composer"), \
+                 mock.patch.object(manager.subprocess, "run", side_effect=install) as run, \
+                 mock.patch.object(manager.time, "sleep") as sleep:
+                manager.ensure_composer_dependencies("project", repo, runtime, {}, logs)
+                self.assertEqual(run.call_count, 2)
+                sleep.assert_called_once_with(1)
+                manager.ensure_composer_dependencies("project", repo, runtime, {}, logs)
+                self.assertEqual(run.call_count, 2)
+
+            markers = list((runtime / "dependency-stamps").glob("project-composer-*.json"))
+            self.assertEqual(len(markers), 1)
+            self.assertTrue((repo / "vendor/autoload.php").is_file())
+            log = (logs / "composer-project.log").read_text()
+            self.assertIn("Composer dependency install failed, retrying in 1s", log)
+            self.assertTrue((logs / "composer-project.log").is_file())
+
+    def test_project_composer_dependencies_require_a_lockfile(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "worktree"
+            repo.mkdir()
+            (repo / "composer.json").write_text('{"name":"test/project"}\n')
+            with self.assertRaisesRegex(RuntimeError, "without composer.lock"):
+                manager.ensure_composer_dependencies("project", repo, Path(folder) / "runtime", {}, Path(folder) / "logs")
+
+    def test_project_dependency_preparation_runs_composer_for_project_api(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = root / "project"
+            repo.mkdir()
+            with mock.patch.object(manager, "ensure_composer_dependencies") as composer, \
+                 mock.patch.object(manager, "ensure_npm_dependencies") as npm:
+                manager.prepare_dependencies("project", repo, ["project-api"], root / "runtime", {}, root / "logs")
+
+            composer.assert_called_once_with("project", repo, root / "runtime", {}, root / "logs")
+            npm.assert_called_once_with("project", repo, repo, root / "runtime", {}, root / "logs")
+
     def test_local_service_start_failure_is_terminal_and_lock_contention_is_retryable(self):
         runner = (ROOT / "scripts/run-full-on-test-machine.sh").read_text()
         self.assertRegex(runner, r"write_attempt 'blocked: local source services[^\n]+\n\s+exit 78")
