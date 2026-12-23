@@ -1,7 +1,7 @@
 /**
  * project — create project / task through the UI.
  *
- * Covers PJ-050, PJ-074.
+ * Covers PJ-050, PJ-074, PJ-AUTO-010.
  *
  * A logged-in UI session is seeded through the real login form (see
  * helpers/session.ts). These specs drive the SPA, so run them with
@@ -19,6 +19,48 @@ const baseURL = baseURLFor('project');
 
 test.describe(localizedTitle("【project ui】项目 — 通过 UI 创建（project — create via UI）", "project — create via UI"), () => {
   test.skip(!baseURL, 'PROJECT_BASE_URL not configured');
+
+  // PJ-AUTO-010 新建项目向导显示个人 AI 失败记录入口
+  test(
+    localizedTitle(
+      '【项目管理 / E2E】 PJ-AUTO-010 新建项目向导显示个人 AI 失败记录入口',
+      'PJ-AUTO-010 new-project wizard shows the personal AI failure audit entry',
+    ),
+    async ({ page }) => {
+      await seedUiSession(page, baseURL!);
+      let generationRequests = 0;
+      await page.route(/\/api\/project\/automation\/(?:create|propose)(?:\?|$)/, async (route) => {
+        if (route.request().method() === 'POST') {
+          generationRequests++;
+          await route.abort('blockedbyclient');
+          return;
+        }
+        await route.continue();
+      });
+      const failuresResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname.endsWith('/api/project/automation/failures') &&
+          new URL(response.url()).searchParams.get('project_id') === '0',
+        { timeout: 15_000 },
+      );
+
+      await page.keyboard.press('Control+b');
+      const modal = page.locator('.ivu-modal-wrap', { hasText: '新建项目' }).last();
+      await expect(modal).toBeVisible();
+
+      const response = await failuresResponse;
+      const result = await response.json();
+      expect(result.ret, result.msg).toBe(1);
+      expect(result.data.items).toEqual([]);
+      expect(result.data.retention_days).toBe(90);
+      await expect(modal.locator('.ai-failures h3')).toHaveText('AI 生成失败记录');
+      await expect(modal.locator('.ai-failures .empty')).toHaveText('暂无失败记录');
+
+      // Unexpected generation requests are blocked to keep this read-only case free of model calls.
+      expect(generationRequests).toBe(0);
+    },
+  );
 
   // PJ-050 UI 新建项目走完创建向导
   test(
