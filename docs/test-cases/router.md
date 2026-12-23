@@ -1120,7 +1120,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 状态:✅ 已实现 — products/router/tests/personal-channel-ui.spec.ts
 - 前置条件:使用隔离的 API fixture，个人工作区已有一条停用的 DeepSeek 渠道。
 - 步骤:
-  1. 编辑渠道，核对协议选项为 OpenAI、Anthropic、Gemini、Qwen、DeepSeek，将 OpenAI 改为 Anthropic，保留停用状态并保存。
+  1. 编辑渠道，核对协议选项为 OpenAI、Anthropic、Gemini、Qwen、DeepSeek、MiniMax，将 OpenAI 改为 Anthropic，保留停用状态并保存。
   2. 重新加载页面，再次打开编辑窗口核对协议和启用状态。
   3. 依次验证明确启用、保持启用、明确停用三种保存操作，每次保存后重新加载页面。
   4. 将协议改为 DeepSeek、Base URL 改为服务根地址，再次保存并重新加载核对。

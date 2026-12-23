@@ -95,7 +95,7 @@ test(
     await dialog.getByRole('combobox').click();
     await expect(
       page.locator('.ant-select-dropdown:visible .ant-select-item-option-content'),
-    ).toHaveText(['OpenAI', 'Anthropic', 'Gemini', 'Qwen', 'DeepSeek']);
+    ).toHaveText(['OpenAI', 'Anthropic', 'Gemini', 'Qwen', 'DeepSeek', 'MiniMax']);
     await page.getByText('Anthropic', { exact: true }).last().click();
     await page.getByRole('button', { name: /保\s*存/ }).click();
 
