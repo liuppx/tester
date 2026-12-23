@@ -104,7 +104,7 @@ class ProjectAIFixtureTests(unittest.TestCase):
             with mock.patch.object(fixture.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
                  mock.patch.object(fixture.subprocess, "check_output", return_value="127.0.0.1:35001\n"), \
                  mock.patch.object(fixture, "urlopen", return_value=contextlib.nullcontext(health)):
-                origin = fixture.start_fixture(repo, "tester-project-ai-1234abcd", repo / "logs", started)
+                origin = fixture.start_fixture(repo, "tester-project-ai-1234567890abcdef", repo / "logs", started)
             self.assertEqual(origin, "http://127.0.0.1:35001")
             self.assertEqual([item["name"] for item in started], [
                 "project-ai-network", "project-ai-container", "project-ai-container", "project-ai-installation",
@@ -118,6 +118,36 @@ class ProjectAIFixtureTests(unittest.TestCase):
             self.assertTrue(fixture.stop_resource(started[-1]))
             self.assertFalse(installation.exists())
 
+    def test_failed_resource_creation_never_marks_an_existing_docker_resource_as_owned(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / ".tester-source-checkout").write_text("a" * 40)
+            started = []
+            with mock.patch.object(fixture.subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], 0),
+                subprocess.CompletedProcess([], 0),
+                subprocess.CalledProcessError(1, ["docker", "network", "create"]),
+            ]):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    fixture.start_fixture(repo, "tester-project-ai-1234567890abcdef", repo / "logs", started)
+            self.assertEqual(started, [])
+
+    def test_ai_installation_symlink_is_preserved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / ".tester-source-checkout").write_text("a" * 40)
+            outside = repo / "outside-config"
+            outside.write_text('{"tester_fixture":"tester-project-ai-1234567890abcdef"}')
+            installation = repo / "docker/appstore/config/ai/config.yml"
+            installation.parent.mkdir(parents=True)
+            installation.symlink_to(outside)
+            with mock.patch.object(fixture.subprocess, "run") as run:
+                with self.assertRaisesRegex(RuntimeError, "symlink"):
+                    fixture.start_fixture(repo, "tester-project-ai-1234567890abcdef", repo / "logs", [])
+            self.assertTrue(installation.is_symlink())
+            self.assertEqual(outside.read_text(), '{"tester_fixture":"tester-project-ai-1234567890abcdef"}')
+            run.assert_not_called()
+
     def test_missing_image_does_not_write_an_installed_marker(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder)
@@ -125,7 +155,7 @@ class ProjectAIFixtureTests(unittest.TestCase):
             started = []
             with mock.patch.object(fixture.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
                 with self.assertRaisesRegex(RuntimeError, "image is missing"):
-                    fixture.start_fixture(repo, "tester-project-ai-1234abcd", repo / "logs", started)
+                    fixture.start_fixture(repo, "tester-project-ai-1234567890abcdef", repo / "logs", started)
             self.assertEqual(started, [])
             self.assertFalse((repo / "docker/appstore/config/ai/config.yml").exists())
 
@@ -137,23 +167,23 @@ class ProjectAIFixtureTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text('status: installed\n')
             with self.assertRaisesRegex(RuntimeError, "unmanaged"):
-                fixture.start_fixture(repo, "tester-project-ai-1234abcd", repo / "logs", [])
+                fixture.start_fixture(repo, "tester-project-ai-1234567890abcdef", repo / "logs", [])
             self.assertEqual(path.read_text(), 'status: installed\n')
             run.assert_not_called()
 
     def test_cleanup_only_accepts_owned_names_and_preserves_other_installations(self):
         self.assertFalse(fixture.stop_resource({"name": "node-api"}))
         with mock.patch.object(fixture.subprocess, "run") as run:
-            for resource in ("redis", "tester-project-ai-1234abcd-unrelated"):
+            for resource in ("redis", "tester-project-ai-1234567890abcdef-unrelated"):
                 with self.subTest(resource=resource), self.assertRaises(RuntimeError):
                     fixture.stop_resource({"name": "project-ai-container", "resource": resource})
             run.assert_not_called()
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "docker/appstore/config/ai/config.yml"
             path.parent.mkdir(parents=True)
-            path.write_text(json.dumps({"tester_fixture": "tester-project-ai-ffffffff"}))
+            path.write_text(json.dumps({"tester_fixture": "tester-project-ai-ffffffffffffffff"}))
             with self.assertRaisesRegex(RuntimeError, "ownership changed"):
-                fixture.stop_resource({"name": "project-ai-installation", "resource": "tester-project-ai-1234abcd", "path": str(path)})
+                fixture.stop_resource({"name": "project-ai-installation", "resource": "tester-project-ai-1234567890abcdef", "path": str(path)})
             self.assertTrue(path.exists())
 
 

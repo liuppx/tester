@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 
 AI_IMAGE = "dootask/ai:0.5.4"
 REDIS_IMAGE = "redis:7.2.6-alpine"
-FIXTURE_PATTERN = r"tester-project-ai-[a-f0-9]{8}"
+FIXTURE_PATTERN = r"tester-project-ai-[a-f0-9]{16}"
 
 
 def model_provider(env: dict[str, str]) -> dict[str, str]:
@@ -92,6 +92,8 @@ def start_fixture(repo: Path, fixture: str, logs: Path, started: list[dict]) -> 
     if not marker.is_file():
         raise RuntimeError("Project AI fixtures require a managed source worktree")
     installation = repo / "docker/appstore/config/ai/config.yml"
+    if installation.is_symlink():
+        raise RuntimeError("refusing to replace a symlink Project AI installation")
     if installation.exists():
         try:
             previous = json.loads(installation.read_text(encoding="utf-8"))
@@ -107,24 +109,24 @@ def start_fixture(repo: Path, fixture: str, logs: Path, started: list[dict]) -> 
                                        stderr=stream, check=False, timeout=15)
             if inspected.returncode:
                 raise RuntimeError(f"Project AI fixture image is missing; pull {image} before running Project E2E")
-        started.append({"name": "project-ai-network", "resource": fixture})
         subprocess.run(["docker", "network", "create", fixture], stdout=stream, stderr=subprocess.STDOUT,
                        check=True, timeout=30)
+        started.append({"name": "project-ai-network", "resource": fixture})
         redis_name = fixture + "-redis"
-        started.append({"name": "project-ai-container", "resource": redis_name})
         subprocess.run([
             "docker", "run", "--detach", "--rm", "--pull", "never", "--name", redis_name,
             "--network", fixture, "--network-alias", "redis", REDIS_IMAGE,
             "redis-server", "--save", "", "--appendonly", "no",
         ], stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=30)
+        started.append({"name": "project-ai-container", "resource": redis_name})
         ai_name = fixture + "-service"
-        started.append({"name": "project-ai-container", "resource": ai_name})
         subprocess.run([
             "docker", "run", "--detach", "--rm", "--pull", "never", "--name", ai_name,
             "--network", fixture, "--publish", "127.0.0.1::5001",
             "--env", "REDIS_HOST=redis", "--env", "REDIS_PORT=6379", "--env", "REDIS_PASSWORD=",
             "--env", "RAG_ENABLED=false", AI_IMAGE,
         ], stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=30)
+        started.append({"name": "project-ai-container", "resource": ai_name})
         address = subprocess.check_output(["docker", "port", ai_name, "5001/tcp"], text=True, timeout=15).strip()
         if not re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", address):
             raise RuntimeError("Project AI fixture must listen only on a loopback port")

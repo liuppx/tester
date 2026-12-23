@@ -467,6 +467,26 @@ class LocalSourceModeTests(unittest.TestCase):
         self.assertEqual(worker_command[1:3], ["--mode", "worker"])
         self.assertNotIn("--port", worker_command)
 
+    def test_router_main_e2e_instance_has_a_separate_high_api_budget(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "router.yaml"
+            config.write_text(
+                "rate_limit:\n"
+                "  critical_rate_limit_duration_seconds: 1200\n"
+                "  global_api_rate_limit: 480\n"
+                "  global_api_rate_limit_duration_seconds: 180\n"
+                "  global_web_rate_limit: 240\n"
+            )
+
+            manager.configure_router_e2e_rate_limits(config)
+
+            contents = config.read_text()
+            self.assertIn("critical_rate_limit_duration_seconds: 2", contents)
+            self.assertIn("global_api_rate_limit: 10000", contents)
+            self.assertIn("global_api_rate_limit_duration_seconds: 180", contents)
+            self.assertIn("global_web_rate_limit: 240", contents)
+
     def test_router_admission_instances_use_loopback_and_a_shared_isolated_redis_db(self):
         manager = load_manager()
         with tempfile.TemporaryDirectory() as folder:

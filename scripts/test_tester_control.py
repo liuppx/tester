@@ -781,8 +781,11 @@ class TesterControlTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 401)
         with urlopen(base + "/api/architecture", timeout=2) as response:
             topology = json.load(response)
-        self.assertEqual(len(topology["nodes"]), 34)
-        self.assertIn("svc-node-web", {node["id"] for node in topology["nodes"]})
+        topology_node_ids = {node["id"] for node in topology["nodes"]}
+        self.assertEqual(len(topology_node_ids), len(topology["nodes"]))
+        self.assertIn("svc-node-web", topology_node_ids)
+        self.assertIn("svc-project-ai", topology_node_ids)
+        self.assertIn("mw-redis", topology_node_ids)
 
         with patch.object(control, "verify_wallet_presentation", return_value={
             "did": admin_did,

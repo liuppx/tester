@@ -187,6 +187,23 @@ def should_create_node_fixture(services: list[str]) -> bool:
     return "node-api" in services
 
 
+def configure_router_e2e_rate_limits(config: Path) -> None:
+    """Keep the local full-suite API budget clear of functional test traffic.
+
+    The Router browser suite loads several API-backed views in bursts. Product
+    rate-limit behavior has dedicated isolated fixtures, so the loopback-only
+    main E2E instance uses a wider general API window to avoid cross-test
+    interference during a full regression run.
+    """
+    private_yaml_copy(config, config, {
+        "rate_limit": {
+            "critical_rate_limit_duration_seconds": 2,
+            "global_api_rate_limit": 10_000,
+            "global_api_rate_limit_duration_seconds": 180,
+        },
+    })
+
+
 def start_router_redis_fixture(database: str, started: list[dict], image: str) -> str:
     name = database.replace("tester_router_e2e_", "tester-router-redis-")
     subprocess.run(
@@ -1516,13 +1533,13 @@ def start(args: argparse.Namespace) -> int:
                 private_yaml_copy(router_config, router_config, {
                     "database": {"log_sql_dsn": ""},
                     "feature": {"debug": False},
-                    "rate_limit": {"critical_rate_limit_duration_seconds": 2},
                     "metrics": {"enabled": True, "queue_size": 10, "success_rate_threshold": 0.8, "auto_recover_after_seconds": 4},
                     "operation": {"top_up_mode": "redirect", "top_up_link": overrides["ROUTER_BASE_URL"] + "/fixture-cashier",
                                   "top_up_sign_secret": secrets.token_urlsafe(32), "top_up_callback_token": callback_token,
                                   "top_up_api_create_url": "", "top_up_api_query_url": ""},
                     "notify": {"provider": "", "webhook_url": "", "secret": "", "token": ""},
                 })
+                configure_router_e2e_rate_limits(router_config)
                 router_test_env["ROUTER_LOCAL_TOPUP_CALLBACK_TOKEN"] = callback_token
 
             build_for("router", sources["router"], stamps, env)
@@ -1543,7 +1560,7 @@ def start(args: argparse.Namespace) -> int:
                 continue
             if name == "project-ai":
                 project_ai_fixture.start_fixture(
-                    sources["project"], "tester-project-ai-" + secrets.token_hex(4), logs, started,
+                    sources["project"], "tester-project-ai-" + secrets.token_hex(8), logs, started,
                 )
                 continue
             group = name.split("-", 1)[0]
