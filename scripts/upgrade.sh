@@ -16,7 +16,8 @@ set_runtime_paths() {
   jq --arg projects "/opt/deploy/tester/projects.json" \
      --arg env_file "/opt/deploy/tester/.env.local" \
      'if has("TESTER_CONTROL_CONFIG") then .TESTER_CONTROL_CONFIG = $projects else . end
-      | if has("TESTER_ENV_FILE") then .TESTER_ENV_FILE = $env_file else . end' \
+      | if has("TESTER_ENV_FILE") then .TESTER_ENV_FILE = $env_file else . end
+      | if has("TESTER_CHAT_NODE_BIN") then . else .TESTER_CHAT_NODE_BIN = "/usr/local/bin/node" end' \
      "$file" > "$temporary"
   chmod 600 "$temporary"
   mv -f "$temporary" "$file"

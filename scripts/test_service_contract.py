@@ -288,8 +288,25 @@ class ServiceContractTests(unittest.TestCase):
             for _ in range(2):
                 subprocess.run(["bash", str(ROOT / "scripts/upgrade.sh"), "copy-config", str(current), str(target)], check=True)
             self.assertIn('"2"', (target / "runtime.json").read_text())
+            for release in (current, target):
+                runtime = json.loads((release / "runtime.json").read_text())
+                self.assertEqual(runtime["TESTER_CHAT_NODE_BIN"], "/usr/local/bin/node")
             self.assertEqual((current / "projects.json").read_bytes(), (target / "projects.json").read_bytes())
             self.assertEqual((target / "projects.json").stat().st_mode & 0o777, 0o600)
+
+    def test_upgrade_preserves_explicit_chat_node_binary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            current, target = [Path(folder) / name for name in ("old", "new")]
+            current.mkdir()
+            target.mkdir()
+            for release, binary in ((current, "/opt/node22/bin/node"), (target, "/srv/node22/bin/node")):
+                (release / "runtime.json").write_text(json.dumps({"TESTER_CHAT_NODE_BIN": binary}))
+
+            for _ in range(2):
+                subprocess.run(["bash", str(ROOT / "scripts/upgrade.sh"), "copy-config", str(current), str(target)], check=True)
+
+            self.assertEqual(json.loads((current / "runtime.json").read_text())["TESTER_CHAT_NODE_BIN"], "/opt/node22/bin/node")
+            self.assertEqual(json.loads((target / "runtime.json").read_text())["TESTER_CHAT_NODE_BIN"], "/srv/node22/bin/node")
 
 if __name__ == "__main__":
     unittest.main()

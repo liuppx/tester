@@ -54,6 +54,13 @@ by this change; the runner's existing stuck-process preflight still applies.
 | `TESTER_REPORT_URL`         | unset                                 | Public HTTPS report directory, including subpath |
 | `TESTER_REPORT_ACCESS_KEY_FILE` | `/data/test-results-private/control/admin-password` | Optional report/control access secret to redact from exports |
 
+`TESTER_CHAT_NODE_BIN` belongs in `runtime.json`. Existing installations may
+preserve a runtime file created before this setting was introduced. The upgrade
+configuration-copy step fills a missing value with `/usr/local/bin/node` and
+preserves an explicitly configured path. Verify that this executable is the
+intended compatible Node.js version on the deployment host. The main Tester
+runner continues to use `TESTER_NODE_BIN`.
+
 Notification settings can be environment variables or entries in the private
 file. Environment variables take precedence. Start with the example:
 
@@ -73,7 +80,7 @@ Notification failure preserves the report and the test runner's exit code.
 The packaged Tester control service owns the daily schedule. The runtime template
 enables it by default. Set `TESTER_DAILY_RUN_ENABLED` to `true`, choose `TESTER_DAILY_RUN_TIME` and
 `TESTER_DAILY_RUN_TIMEZONE` in the protected runtime configuration, then restart
-Tester through `scripts/starter.sh`. The standard schedule is **03:00** in
+Tester through `scripts/starter.sh`. The standard schedule is **01:00** in
 **Asia/Shanghai**. The schedule enqueues the full run through Tester’s shared
 queue and lock, so manual, project-triggered and daily runs cannot overlap.
 Remove any old `/etc/cron.d/yeying-tester-full` entry after enabling this

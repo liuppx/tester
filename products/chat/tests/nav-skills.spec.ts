@@ -107,7 +107,7 @@ liveTest(
     });
 
     await page.reload();
-    const retry = page.getByRole('button', { name: /Retry|重试/i });
+    const retry = page.getByRole('button', { name: /Reload|Retry|重新加载|重试/i });
     await expect(retry).toBeVisible({ timeout: 15_000 });
     catalogUnavailable = false;
     await retry.click();
