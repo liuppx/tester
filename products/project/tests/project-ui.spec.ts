@@ -13,7 +13,8 @@
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import { seedUiSession } from '../helpers/session';
-import { apiGet, createProject, firstColumnId } from '../helpers/api';
+import { apiGet, createProject, firstColumnId, projectApi } from '../helpers/api';
+import { summarizeProjectAIFailure } from '../helpers/ai-failure';
 
 const baseURL = baseURLFor('project');
 
@@ -90,7 +91,21 @@ test.describe(localizedTitle("【project ui】项目 — 通过 UI 创建（proj
         await modal.getByRole('button', { name: '添加' }).click();
         const response = await createResponse;
         const result = await response.json();
-        expect(result.ret, result.msg).toBe(1);
+        let failureSummary = '';
+        if (result.ret !== 1) {
+          failureSummary = await summarizeProjectAIFailure(result, async () => {
+            const context = await projectApi(baseURL!, account.token);
+            try {
+              const failures = await context.get('/api/project/automation/failures?project_id=0', {
+                timeout: 5_000,
+              });
+              return await failures.json();
+            } finally {
+              await context.dispose();
+            }
+          });
+        }
+        expect(result.ret, `${result.msg} ${failureSummary}`).toBe(1);
         projectId = Number(result.data.id);
         const projectName = String(result.data.name);
         expect(projectId).toBeGreaterThan(0);
