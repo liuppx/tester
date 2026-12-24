@@ -473,6 +473,7 @@ class LocalSourceModeTests(unittest.TestCase):
             config = Path(folder) / "router.yaml"
             config.write_text(
                 "rate_limit:\n"
+                "  critical_rate_limit: 20\n"
                 "  critical_rate_limit_duration_seconds: 1200\n"
                 "  global_api_rate_limit: 480\n"
                 "  global_api_rate_limit_duration_seconds: 180\n"
@@ -482,6 +483,7 @@ class LocalSourceModeTests(unittest.TestCase):
             manager.configure_router_e2e_rate_limits(config)
 
             contents = config.read_text()
+            self.assertIn("critical_rate_limit: 10000", contents)
             self.assertIn("critical_rate_limit_duration_seconds: 2", contents)
             self.assertIn("global_api_rate_limit: 10000", contents)
             self.assertIn("global_api_rate_limit_duration_seconds: 180", contents)

@@ -190,13 +190,14 @@ def should_create_node_fixture(services: list[str]) -> bool:
 def configure_router_e2e_rate_limits(config: Path) -> None:
     """Keep the local full-suite API budget clear of functional test traffic.
 
-    The Router browser suite loads several API-backed views in bursts. Product
-    rate-limit behavior has dedicated isolated fixtures, so the loopback-only
-    main E2E instance uses a wider general API window to avoid cross-test
-    interference during a full regression run.
+    The Router browser suite loads several API-backed views and performs real
+    wallet challenge/verify flows in bursts from loopback. Product rate-limit
+    behavior has dedicated isolated fixtures, so the main E2E instance uses a
+    wider budget to avoid cross-test interference during a full regression run.
     """
     private_yaml_copy(config, config, {
         "rate_limit": {
+            "critical_rate_limit": 10_000,
             "critical_rate_limit_duration_seconds": 2,
             "global_api_rate_limit": 10_000,
             "global_api_rate_limit_duration_seconds": 180,
