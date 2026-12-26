@@ -3,8 +3,8 @@
 > 测试人员视角整理的**应有** E2E 用例清单,作为实现依据。
 > 状态说明:✅ 已实现(链接到 spec) / ⬜ 待实现。
 > 端点:无实时 UI · 从磁盘读取索引(MARKETPLACE_REPO_PATH)
-> 说明:本产品为数据校验型,测试从磁盘读取仓库根 `index.json` / `packages.json` 及 `tools/`、`schemas/` 下的索引与 schema 文件;仅当提供 `MARKETPLACE_BASE_URL` 时改走静态 URL。一条逻辑用例可能对应多个 spec;"已实现"以逻辑用例是否被现有 spec 覆盖为准,而非 spec 中的 test 块数量。
-> 最后更新:2026-09-17
+> 说明:本产品为数据校验型,测试从磁盘读取仓库根 `index.json` / `packages.json` 及 `tools/`、`schemas/` 下的索引与 schema 文件;源码模式优先使用 `MARKETPLACE_LOCAL_BASE_URL`，部署模式使用 `MARKETPLACE_BASE_URL`。一条逻辑用例可能对应多个 spec;"已实现"以逻辑用例是否被现有 spec 覆盖为准,而非 spec 中的 test 块数量。
+> 最后更新:2026-12-26
 
 ## 覆盖总览
 
@@ -577,39 +577,36 @@
 
 ## 八、可选静态 URL 与冒烟
 
-### MP-API-001 静态 URL 提供时 GET /index.json 返回 <500
+### MP-API-001 静态索引返回 2xx 和非空条目列表
 - 优先级:P2
 - 类型:API
 - 状态:✅ 已实现 — products/marketplace/tests/index.spec.ts
-- 前置条件:设置 `MARKETPLACE_BASE_URL`(未设置则 `test.skip`)
+- 前置条件:设置 `MARKETPLACE_LOCAL_BASE_URL` 或 `MARKETPLACE_BASE_URL`(未设置则 `test.skip`)
 - 步骤:
   1. `GET {baseURL}/index.json`
-- 预期结果:响应状态码 `< 500`(证明索引已托管可访问)
+- 预期结果:返回 2xx 和非空 JSON 数组。源码模式下还应与本次生成的 `index.json` 一致。
 
 ### MP-API-002 静态 URL GET /packages.json 可获取且为合法 JSON
 - 优先级:P2
 - 类型:API
 - 状态:✅ 已实现 — products/marketplace/tests/api.spec.ts:14
-- 前置条件:设置 `MARKETPLACE_BASE_URL`
+- 前置条件:设置 `MARKETPLACE_LOCAL_BASE_URL` 或 `MARKETPLACE_BASE_URL`
 - 步骤:
   1. `GET {baseURL}/packages.json`
   2. 解析响应体
 - 预期结果:返回 2xx,响应体为合法 JSON 且含 `cn`/`en` 分组
 
-### MP-API-003 静态 URL GET /tools/packages.json 可获取
-- 优先级:P2
-- 类型:API
-- 状态:✅ 已实现 — products/marketplace/tests/api.spec.ts:24
-- 前置条件:设置 `MARKETPLACE_BASE_URL`
-- 步骤:
-  1. `GET {baseURL}/tools/packages.json`
-- 预期结果:返回 2xx,响应体为合法 JSON 数组(工具包列表)
+### MP-API-003 工具索引和工具包的 ID 与版本一一对应
 
-### MP-API-004 未设置 BASE_URL 时回退磁盘读取
-- 优先级:P1
-- 类型:API
-- 状态:✅ 已实现 — products/marketplace/tests/api.spec.ts:32
-- 前置条件:不设置 `MARKETPLACE_BASE_URL`,仅设 `MARKETPLACE_REPO_PATH`
-- 步骤:
-  1. 运行数据校验用例
-- 预期结果:所有 DATA 用例从磁盘读取并正常执行,静态 URL 用例被 `test.skip`,降级路径无副作用
+- 优先级 P2
+- 已实现在 `products/marketplace/tests/api.spec.ts`
+- 配置 `MARKETPLACE_LOCAL_BASE_URL` 或 `MARKETPLACE_BASE_URL`，分别请求 `/tools/index.json` 和 `/tools/packages.json`。
+- 两个请求都返回 2xx 和非空 JSON 数组。每个工具有唯一的 ID 和非空版本。忽略展示顺序，两个列表的 ID 与版本必须逐项匹配，防止索引指向缺失或过期的工具包。
+- 源码模式还要分别与本次生成的两个文件核对。
+
+### MP-API-004 独立读取源码目录
+
+- 优先级 P1
+- 已实现在 `products/marketplace/tests/api.spec.ts`
+- 将 `MARKETPLACE_REPO_PATH` 指向有构建产物的源码目录。直接读取技能索引、技能包和工具包。
+- 技能索引与工具包都是非空数组，技能包包含 `cn` 与 `en` 分组。本项不依赖静态站点。
