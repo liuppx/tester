@@ -1,0 +1,516 @@
+/** Requires an isolated Project with the 2026-12-26 migration. No model or deployment. */
+import { randomBytes } from 'node:crypto';
+import type { Page } from '@playwright/test';
+import { localizedTitle } from '../../../shared/title';
+import { test, expect, baseURLFor } from '../fixtures';
+import {
+  apiGet,
+  apiPost,
+  firstColumnId,
+  registerUser,
+  withDeadlockRetry,
+  type RegisteredUser,
+} from '../helpers/api';
+import { uiLogin } from '../helpers/session';
+
+const baseURL = baseURLFor('project');
+test.use({ screenshot: 'off', trace: 'off', video: 'off' });
+
+type Fixture = {
+  owner: RegisteredUser;
+  member: RegisteredUser;
+  projectId: number;
+  taskId: number;
+  name: string;
+};
+
+async function withTask(run: (fixture: Fixture) => Promise<void>): Promise<void> {
+  if (!baseURL) throw new Error('Select the isolated Project service with PROJECT_BASE_URL');
+  const owner = await registerUser(baseURL);
+  const member = await registerUser(baseURL);
+  let projectId: number | undefined;
+  try {
+    const id = randomBytes(4).toString('hex');
+    const created = await apiPost(
+      baseURL,
+      '/api/project/automation/create',
+      {
+        configuration: {
+          name: `审核验证${id}`,
+          goal: '核对负责人的审核与阻塞跟进流程',
+          description: '隔离验证',
+          repository: 'yeying-community/project',
+          mode: 'continuous',
+          columns: ['研发'],
+          milestones: ['首轮交付'],
+          acceptance: ['能够核验当前版本的测试结果'],
+        },
+      },
+      owner.token,
+    );
+    expect(created.ret, created.msg).toBe(1);
+    projectId = Number(created.data.id);
+    const members = await apiPost(
+      baseURL,
+      '/api/project/user',
+      {
+        project_id: projectId,
+        userid: [owner.userid, member.userid],
+      },
+      owner.token,
+    );
+    expect(members.ret, members.msg).toBe(1);
+    const name = `审核本轮交付 ${id}`;
+    const task = await apiPost(
+      baseURL,
+      '/api/project/task/add',
+      {
+        project_id: projectId,
+        column_id: await firstColumnId(baseURL, owner.token, projectId),
+        name,
+        owner: [owner.userid],
+      },
+      owner.token,
+    );
+    expect(task.ret, task.msg).toBe(1);
+    await run({ owner, member, projectId, taskId: Number(task.data.id), name });
+  } finally {
+    if (projectId) {
+      const removed = await withDeadlockRetry(() =>
+        apiGet(baseURL!, `/api/project/remove?project_id=${projectId}`, owner.token),
+      );
+      expect(removed.ret, removed.msg).toBe(1);
+    }
+  }
+}
+
+async function summary(f: Fixture, who = f.owner) {
+  const response = await apiGet(
+    baseURL!,
+    `/api/project/execution/one?task_id=${f.taskId}&view=review`,
+    who.token,
+  );
+  expect(response.ret, response.msg).toBe(1);
+  expect(Object.keys(response.data).sort()).toEqual(['budget', 'review', 'server_time']);
+  return response.data;
+}
+
+async function inbox(f: Fixture, who: RegisteredUser, filter: string) {
+  const response = await apiGet(
+    baseURL!,
+    `/api/project/execution/workbench?project_id=${f.projectId}&filter=${filter}`,
+    who.token,
+  );
+  expect(response.ret, response.msg).toBe(1);
+  return response.data;
+}
+
+async function setHighRisk(f: Fixture) {
+  const plan = await apiPost(
+    baseURL!,
+    '/api/project/execution/plan',
+    {
+      task_id: f.taskId,
+      revision: 1,
+      proposal: { risk_level: 'high', reason: '评审回滚条件' },
+    },
+    f.owner.token,
+  );
+  expect(plan.ret, plan.msg).toBe(1);
+}
+
+async function taskPanel(page: Page, f: Fixture) {
+  await page.goto(`/manage/project/${f.projectId}`, { waitUntil: 'domcontentloaded' });
+  const row = page
+    .locator('.task-item')
+    .filter({ hasText: `#${f.taskId} ${f.name}` })
+    .first();
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.locator('.item-title, .task-head').first().click();
+  const panel = page.locator('.common-task-modal:visible .task-agent-execution');
+  await expect(panel.getByText('自动化已启用')).toBeVisible({ timeout: 15_000 });
+  return panel;
+}
+
+const followUp = (owner: number) => ({
+  action: 'set',
+  owner_id: owner,
+  reason: '缺少回归环境',
+  next_action: '恢复回归环境',
+  resume_when: '健康检查通过',
+  review_at: new Date(Date.now() + 3600000).toISOString(),
+});
+
+test.describe(
+  localizedTitle('任务审核与跟进 API 集成', 'Task review and follow-up API integration'),
+  () => {
+    test(
+      localizedTitle(
+        'PJ-AUTO-014 非参与审核人收件、退回、重发与权限回收',
+        'PJ-AUTO-014 assigned reviewer inbox, return, reopen and revoked membership',
+      ),
+      async () => {
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          const initial = await summary(f);
+          expect(initial.review.risk).toMatchObject({
+            previous: 'medium',
+            level: 'high',
+            reason: '评审回滚条件',
+          });
+          expect(initial.review.gates.acceptance).toMatchObject({
+            can_approve: false,
+            blocker: 'evidence',
+          });
+          expect((await inbox(f, f.owner, 'waiting')).total).toBe(0);
+          expect((await inbox(f, f.member, 'all')).total).toBe(0);
+          const save = (who: RegisteredUser, revision: number) =>
+            apiPost(
+              baseURL!,
+              '/api/project/gates/save',
+              {
+                task_id: f.taskId,
+                kind: 'solution',
+                reviewer_id: f.member.userid,
+                revision,
+              },
+              who.token,
+            );
+          const assigned = await save(f.owner, initial.review.gates.solution.revision);
+          expect(assigned.ret, assigned.msg).toBe(1);
+          const workbench = await inbox(f, f.member, 'auto');
+          expect(workbench).toMatchObject({ filter: 'review', total: 1 });
+          expect(workbench.items[0]).toMatchObject({
+            task: { id: f.taskId },
+            reviews: ['solution'],
+          });
+          const review = (await summary(f, f.member)).review;
+          expect(review.permissions).toMatchObject({ configure_gates: false, manage: false });
+          expect(review.gates.solution.can_approve).toBe(true);
+          const decide = () =>
+            apiPost(
+              baseURL!,
+              '/api/project/gates/decide',
+              {
+                task_id: f.taskId,
+                kind: 'solution',
+                revision: review.gates.solution.revision,
+                status: 'rejected',
+                evidence: '请补回滚步骤',
+              },
+              f.member.token,
+            );
+          const returned = await decide();
+          expect(returned.ret, returned.msg).toBe(1);
+          expect((await decide()).ret).toBe(0);
+          expect((await inbox(f, f.member, 'review')).total).toBe(0);
+          expect((await inbox(f, f.owner, 'waiting')).items[0].rejected).toEqual(['solution']);
+          const revision = (await summary(f)).review.gates.solution.revision;
+          expect((await save(f.member, revision)).ret).toBe(0);
+          const reopened = await save(f.owner, revision);
+          expect(reopened.ret, reopened.msg).toBe(1);
+          expect((await inbox(f, f.owner, 'waiting')).total).toBe(0);
+          expect((await inbox(f, f.member, 'review')).total).toBe(1);
+          const removed = await apiPost(
+            baseURL!,
+            '/api/project/user',
+            { project_id: f.projectId, userid: [f.owner.userid] },
+            f.owner.token,
+          );
+          expect(removed.ret, removed.msg).toBe(1);
+          const after = await apiGet(
+            baseURL!,
+            '/api/project/execution/workbench?filter=review',
+            f.member.token,
+          );
+          expect(after.ret, after.msg).toBe(1);
+          expect(after.data.total).toBe(0);
+          const hidden = await apiGet(
+            baseURL!,
+            `/api/project/execution/one?task_id=${f.taskId}&view=review`,
+            f.member.token,
+          );
+          expect(hidden.ret).not.toBe(1);
+          const reassignment = (await summary(f)).review;
+          expect(reassignment.gates.solution.needs_reassignment).toBe(true);
+          expect(reassignment.next_step).toMatchObject({
+            action: 'reassign_reviewer',
+            owner_ids: [f.owner.userid],
+          });
+          expect((await inbox(f, f.owner, 'waiting')).items[0].reviewer_left).toBe(true);
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-015 跟进并发写入、版本复核和暂停保护',
+        'PJ-AUTO-015 follow-up compare and swap, revision changes and pause protection',
+      ),
+      async () => {
+        await withTask(async (f) => {
+          const write = (
+            change: Record<string, unknown>,
+            version = 0,
+            revision = 1,
+            who = f.owner,
+          ) =>
+            apiPost(
+              baseURL!,
+              '/api/project/execution/followup',
+              {
+                task_id: f.taskId,
+                revision,
+                follow_up_version: version,
+                change,
+              },
+              who.token,
+            );
+          const change = followUp(f.member.userid);
+          expect((await write({ ...change, review_at: 'tomorrow' })).ret).toBe(0);
+          expect((await write(change, 0, 1, f.member)).ret).toBe(0);
+          const saved = await Promise.all([
+            write(change),
+            write({ ...change, reason: '测试依赖恢复中' }),
+          ]);
+          expect(saved.map((item) => item.ret).sort()).toEqual([0, 1]);
+          expect(saved.find((item) => item.ret === 0)?.msg).toContain('跟进已更新');
+          const current = (await summary(f, f.member)).review;
+          expect(current).toMatchObject({
+            revision: 1,
+            follow_up_version: 1,
+            permissions: { set_follow_up: false, resolve_follow_up: true },
+          });
+          expect(current.follow_up).toMatchObject({
+            stale: false,
+            overdue: false,
+            owner_id: f.member.userid,
+            next_action: change.next_action,
+          });
+          expect(
+            Math.abs(Date.parse(current.follow_up.review_at) - Date.parse(change.review_at)),
+          ).toBeLessThan(1000);
+          expect((await inbox(f, f.member, 'waiting')).total).toBe(1);
+          const pause = await apiPost(
+            baseURL!,
+            '/api/project/execution/pause',
+            {
+              task_id: f.taskId,
+              revision: 1,
+              paused: true,
+              reason: '人工核对',
+            },
+            f.owner.token,
+          );
+          expect(pause.ret, pause.msg).toBe(1);
+          expect((await summary(f)).review.follow_up.stale).toBe(true);
+          const resolve = { action: 'resolve', result: '回归环境已恢复' };
+          expect((await write(resolve, 1, 1, f.member)).ret).toBe(0);
+          const done = await write(resolve, 1, 2, f.member);
+          expect(done.ret, done.msg).toBe(1);
+          expect((await summary(f)).review).toMatchObject({
+            paused: true,
+            follow_up: null,
+            follow_up_version: 2,
+          });
+          expect((await inbox(f, f.member, 'waiting')).total).toBe(0);
+          const read = await apiGet(
+            baseURL!,
+            `/api/project/execution/one?task_id=${f.taskId}`,
+            f.owner.token,
+          );
+          expect(read.ret, read.msg).toBe(1);
+          expect(read.data.runs).toEqual([]);
+          expect(
+            read.data.events.filter((e: { kind: string }) => e.kind === 'followup.set'),
+          ).toHaveLength(1);
+          expect(read.data.events[0]).toMatchObject({
+            kind: 'followup.resolved',
+            actor_id: f.member.userid,
+            payload: { result: resolve.result },
+          });
+        });
+      },
+    );
+  },
+);
+
+test.describe(
+  localizedTitle('任务审核与跟进浏览器验收', 'Review and follow-up browser acceptance'),
+  () => {
+    test(
+      localizedTitle(
+        'PJ-AUTO-016 预算编辑、微美元精度、清空上限与旧版本保护',
+        'PJ-AUTO-016 budget editing, exact microdollars, clearing limits and stale versions',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          await uiLogin(page, f.owner.email, f.owner.password);
+          const panel = await taskPanel(page, f);
+          const edit = panel.getByRole('button', { name: '调整执行预算', exact: true });
+          const modal = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ has: page.locator('form.budget-form') });
+          const save = modal.getByRole('button', { name: '保存', exact: true });
+          const amount = modal.getByLabel('费用上限（美元）');
+          const reason = modal.getByLabel('操作理由');
+          await edit.click();
+          await expect(save).toBeDisabled();
+          await reason.fill('核对微美元精度');
+          await amount.fill('0.0000001');
+          await expect(save).toBeDisabled();
+          await amount.fill('0.000001');
+          await modal.getByLabel('运行请求次数上限').fill('2');
+          await expect(save).toBeEnabled();
+          await modal.screenshot({ path: testInfo.outputPath('pj-auto-016-amount.png') });
+          await save.click();
+          await expect(modal).toHaveCount(0);
+          expect((await summary(f)).budget.limits).toMatchObject({
+            max_cost_microusd: 1,
+            max_runs: 2,
+          });
+          await edit.click();
+          await expect(amount).toHaveValue('0.000001');
+          await amount.clear();
+          await reason.fill('过期窗口不能解除上限');
+          const updated = await apiPost(
+            baseURL!,
+            '/api/project/execution/plan',
+            {
+              task_id: f.taskId,
+              revision: 2,
+              proposal: { budget: { max_runs: 3 }, reason: '其他窗口调整运行次数' },
+            },
+            f.owner.token,
+          );
+          expect(updated.ret, updated.msg).toBe(1);
+          await save.click();
+          await expect(modal.getByText('任务版本已更新，请刷新后重试')).toBeVisible();
+          await expect(save).toBeDisabled();
+          expect((await summary(f)).budget.limits).toMatchObject({
+            max_cost_microusd: 1,
+            max_runs: 3,
+          });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          const refreshed = await taskPanel(page, f);
+          await refreshed.getByRole('button', { name: '调整执行预算', exact: true }).click();
+          await amount.clear();
+          await reason.fill('负责人确认清空费用上限');
+          await save.click();
+          await expect(modal).toHaveCount(0);
+          expect((await summary(f)).budget.limits).toMatchObject({
+            max_cost_microusd: null,
+            max_runs: 3,
+          });
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-017 从工作台退回方案并完成跟进',
+        'PJ-AUTO-017 reject a solution and close a follow-up from the workbench',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          await uiLogin(page, f.owner.email, f.owner.password);
+          const workbench = page.locator('.agent-workbench');
+          const row = workbench.locator('li').filter({ hasText: f.name });
+          await expect(row.getByText('方案评审', { exact: true })).toBeVisible();
+          const open = row.getByRole('button', { name: '查看摘要', exact: true });
+          await open.focus();
+          await page.keyboard.press('Enter');
+          const summaryPanel = page.locator('.task-review-summary:visible');
+          await expect(summaryPanel.getByText('能够核验当前版本的测试结果')).toBeVisible();
+          await expect(summaryPanel.getByText('待当前版本的必需证据全部通过')).toBeVisible();
+          await summaryPanel.getByRole('button', { name: '记录关卡结论', exact: true }).click();
+          const decision = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ has: page.locator('.decision-target') });
+          await expect(decision.getByRole('button', { name: '提交结论' })).toBeDisabled();
+          await decision.getByText('退回', { exact: true }).click();
+          const reject = decision.getByRole('button', { name: '确认退回' });
+          await expect(reject).toBeDisabled();
+          await decision.getByLabel('结论与证据').fill('请说明失败时的回滚步骤');
+          await reject.click();
+          await expect(summaryPanel.getByText('请说明失败时的回滚步骤')).toBeVisible();
+          expect((await summary(f)).review.gates.solution.status).toBe('rejected');
+          await expect(row.getByText('方案评审已退回')).toBeVisible();
+          await summaryPanel.getByRole('button', { name: '安排跟进' }).click();
+          const follow = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ has: page.locator('form.follow-form') });
+          const save = follow.getByRole('button', { name: '保存跟进' });
+          await expect(save).toBeDisabled();
+          await follow.getByLabel('跟进原因').fill('需要补充回滚依据');
+          await follow.getByLabel('下一步').fill('补充回滚演练记录');
+          await follow.getByLabel('恢复条件').fill('演练通过并重新审核');
+          await save.click();
+          await expect(summaryPanel.getByText('补充回滚演练记录')).toBeVisible();
+          await expect(summaryPanel.getByText('演练通过并重新审核')).toBeVisible();
+          await expect(follow).toHaveCount(0);
+          await summaryPanel.screenshot({ path: testInfo.outputPath('pj-auto-017-follow-up.png') });
+          expect((await summary(f)).review.follow_up.owner_id).toBe(f.owner.userid);
+          await summaryPanel.getByRole('button', { name: '记录处理结果' }).click();
+          await follow.getByLabel('处理结果').fill('已补演练记录，等待复审');
+          await follow.getByRole('button', { name: '结束跟进' }).click();
+          await expect(summaryPanel.getByText('补充回滚演练记录')).toHaveCount(0);
+          const current = (await summary(f)).review;
+          expect(current.follow_up).toBeNull();
+          expect(current.gates.solution.status).toBe('rejected');
+          await summaryPanel.getByRole('button', { name: '重新发起' }).click();
+          const reopen = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ hasText: '重新发起会保留历史日志' });
+          await reopen.getByRole('button', { name: '保存', exact: true }).click();
+          await summaryPanel.getByRole('button', { name: '记录关卡结论' }).click();
+          await decision.getByText('通过', { exact: true }).click();
+          const approve = decision.getByRole('button', { name: '确认通过' });
+          await expect(approve).toBeDisabled();
+          await decision.getByLabel('结论与证据').fill('回滚演练记录已核实');
+          await approve.click();
+          await expect(summaryPanel.getByText('回滚演练记录已核实')).toBeVisible();
+          const reviewed = (await summary(f)).review;
+          expect(reviewed.gates.solution.status).toBe('approved');
+          expect(reviewed.gates.acceptance.status).toBe('pending');
+          expect(reviewed.revision).toBe(current.revision);
+          expect((await inbox(f, f.owner, 'review')).total).toBe(0);
+          expect((await inbox(f, f.owner, 'waiting')).total).toBe(0);
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-018 窄屏普通成员只读查看审核摘要',
+        'PJ-AUTO-018 a member sees a read-only review summary on a narrow screen',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          await uiLogin(page, f.member.email, f.member.password);
+          const panel = await taskPanel(page, f);
+          await page.setViewportSize({ width: 390, height: 844 });
+          await expect(panel.getByText('能够核验当前版本的测试结果')).toBeVisible();
+          await expect(
+            panel.getByRole('button', {
+              name: /记录关卡结论|退回|重新发起|更换确认人|调整执行预算|暂停自动化|安排跟进|请求 Agent 执行/,
+            }),
+          ).toHaveCount(0);
+          const section = panel.locator('.task-review-summary');
+          expect(
+            await section.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
+          ).toBe(true);
+          await section.screenshot({ path: testInfo.outputPath('pj-auto-018-read-only.png') });
+          const read = await summary(f, f.member);
+          expect(read.review.permissions).toMatchObject({
+            manage: false,
+            configure_gates: false,
+            set_follow_up: false,
+          });
+        });
+      },
+    );
+  },
+);

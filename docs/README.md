@@ -30,7 +30,7 @@
 | `openapi/` | HTTP API 使用说明和机器可读契约 |
 | `operations/` | 配置、部署、报告、测试环境和执行手册 |
 | `test-cases/` | 各项目测试范围与测试编号索引 |
-| `reports/` | 专项回归与运行故障的日期、范围和证据，例如 [Project 人工审核](reports/project-automation-2026-12-17.md)、[执行预算与停止观察](reports/project-execution-budget-2026-12-25.md)及 [2026-12-19 全量批次未生成报告](reports/full-run-incident-2026-12-19.md) |
+| `reports/` | 专项回归与运行故障的日期、范围和证据，例如 [Project 审核与跟进](reports/project-review-2026-12-26.md)、[Project 人工审核](reports/project-automation-2026-12-17.md)、[执行预算与停止观察](reports/project-execution-budget-2026-12-25.md)及 [2026-12-19 全量批次未生成报告](reports/full-run-incident-2026-12-19.md) |
 
 ## 权威来源与状态
 
