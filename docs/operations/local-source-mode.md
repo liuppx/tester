@@ -42,11 +42,11 @@ T -> M : 删除 Router 临时 DB / 恢复本地回调配置
 
 运行器会先 fetch 每个依赖仓库，再只在私有运行目录创建 detached worktree；不会切换或清理 `/root/code` 原工作树。启动期间的运行端口、环境覆盖、日志和 source commit manifest 保存在 `TESTER_LOCAL_RUNTIME_DIR`。测试结束后自动停止本轮产品服务。
 
-Router 使用命名形如 `tester_router_e2e_<随机后缀>` 的独立 PostgreSQL 数据库，Warehouse 使用 `tester_warehouse_e2e_<随机后缀>`，退出时删除，不连接产品业务库。每个需要 Node API 的源码运行批次也创建独立 Node 数据库和临时 vault，Node API 自动执行迁移。Router 运行会在该 Node 数据库中创建最小 identity client fixture，并把 callback 指向本轮隔离 Router API。结束时停止服务、删除 fixture 和临时数据库，不写入共享 Node 测试库。Warehouse 在 worktree 的 `data/<批次数据库名>` 存放文件。Web 的 `/api` 和 `/dav` 由 Vite 同源代理到批次后端，S3 凭证使用批次密钥加密。运行 Warehouse 套件的主机需提供支持 bcrypt 的 `htpasswd`。启动器在私有后端配置中授权本轮随机地址，并在迁移后创建对应的口令账号。普通用户和分享接收方用独立钱包登录。若进程被 `SIGKILL` 或主机掉电打断，自动清理可能来不及完成；先检查私有运行状态文件，再用 `local-source-services.py stop` 清理。
+Router 使用命名形如 `tester_router_e2e_<随机后缀>` 的独立 PostgreSQL 数据库，Warehouse 使用 `tester_warehouse_e2e_<随机后缀>`，退出时删除，不连接产品业务库。每个需要 Node API 的源码运行批次也创建独立 Node 数据库和临时 vault，Node API 自动执行迁移。Router 运行会在该 Node 数据库中创建最小 identity client fixture，并把 callback 指向本轮隔离 Router API。结束时停止服务、删除 fixture 和临时数据库，不写入共享 Node 测试库。Warehouse 在 worktree 的 `data/<批次数据库名>` 存放文件。Web 的 `/api` 和 `/dav` 由 Vite 同源代理到批次后端，启动器在私有 `config.yaml` 中为每个临时数据库生成独立的 `s3.credential_master_key`，存在 `integrations` 段时另行生成 `exchange_master_key`。复用工作树时重新生成，两者均不回写原始配置。运行 Warehouse 套件的主机需提供支持 bcrypt 的 `htpasswd`。启动器在私有后端配置中授权本轮随机地址，并在迁移后创建对应的口令账号。普通用户和分享接收方用独立钱包登录。若进程被 `SIGKILL` 或主机掉电打断，自动清理可能来不及完成；先检查私有运行状态文件，再用 `local-source-services.py stop` 清理。
 
 Router 源码测试为每批启动一个绑定回环随机端口的临时 Redis 容器。跨实例用例的主实例和对等实例共用同一 PostgreSQL 临时库和 Redis 逻辑库 0。对等实例通过 `ROUTER_PEER_BASE_URL` 访问，使用 `api` 模式并启用渠道元数据内存缓存，缓存仍以共享数据库和 Redis 为依据。启动配置不包含已移除的 `node.type` 主从角色。入口通用限流实例使用独立 PostgreSQL 测试库和 Redis 逻辑库 1。模型 API 准入与输出速度实例使用主实例的临时 PostgreSQL 库和 Redis 逻辑库 2，两个 API 进程均配置用户 RPM、并发、估算输出 TPS 及 Token 默认上限。启动失败或批次结束时，启动器回收这个容器。默认测试镜像为 `redis:7.2.6-alpine`，可用 `TESTER_ROUTER_REDIS_IMAGE` 指定本机可用的兼容镜像。
 
-主 Router E2E 实例仅绑定回环地址，其通用 API 请求额度设为每 180 秒 10,000 次，关键接口额度设为每 2 秒 10,000 次，避免整轮 Playwright 页面与真实钱包身份流程的请求突发互相干扰。产品关键接口和模型 API 的专用限流行为仍由隔离实例验证。该覆盖只写入本批次私有源码配置，不更改产品默认值或部署配置。Router 必须支持 `rate_limit.critical_rate_limit` 和 `rate_limit.critical_rate_limit_duration_seconds` 两个字段。
+主 Router E2E 实例仅绑定回环地址，其通用 API 请求额度设为每 180 秒 10,000 次，关键接口额度设为每 2 秒 10,000 次，避免整轮 Playwright 页面与真实钱包身份流程的请求突发互相干扰。RT-API-015 使用独立限制实例验证每 30 秒 20 次的阈值。RT-API-083 在共享 Redis 逻辑库 2 的两台准入实例上验证每 2 秒合计 20 次的限制和窗口恢复。该覆盖只写入本批次私有源码配置，不更改产品默认值或部署配置。Router 必须支持 `rate_limit.critical_rate_limit` 和 `rate_limit.critical_rate_limit_duration_seconds` 两个字段。
 
 Codex CLI 用例为每次会话创建独立的 `HOME` 和 `CODEX_HOME`。在 Linux 和 macOS 上，每次 CLI 调用还使用独立进程组。命令完成、失败或超时后，夹具先终止本次调用遗留的子进程，再回收临时目录，避免插件后台下载与目录删除并发。目录删除使用有界重试，清理失败仍应使测试失败。
 

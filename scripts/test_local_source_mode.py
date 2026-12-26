@@ -1,4 +1,5 @@
 import argparse
+import base64
 import contextlib
 import json
 import importlib.util
@@ -521,6 +522,8 @@ class LocalSourceModeTests(unittest.TestCase):
             runtime_config = (root / "configs/router-admission-a.yaml").read_text()
             self.assertIn('address: "127.0.0.1"', runtime_config)
             self.assertIn('conn_string: "redis://router:secret@127.0.0.1:6379/2"', runtime_config)
+            self.assertIn("critical_rate_limit: 20", runtime_config)
+            self.assertIn("critical_rate_limit_duration_seconds: 2", runtime_config)
             self.assertIn("model_api_user_rpm: 6", runtime_config)
             self.assertIn("model_api_user_concurrency: 2", runtime_config)
             self.assertIn("model_api_user_output_tps: 24", runtime_config)
@@ -593,13 +596,31 @@ class LocalSourceModeTests(unittest.TestCase):
             repo = Path(folder) / "warehouse"
             repo.mkdir()
             sources = {"warehouse": repo}
-            master_key = "a" * 43 + "="
-            cwd, command, env = manager.command_for("warehouse-api", sources, manager.DEFAULT_PORTS, master_key)
+            original = Path(folder) / "source"
+            original.mkdir()
+            source = original / "config.yaml"
+            legacy = ("server:\n  port: 6065\ns3:\n  enabled: false\n  credential_master_key: old\n"
+                      "webdav:\n  directory: /data/files\nnode:\n  role: active\n"
+                      "database:\n  host: localhost\nintegrations:\n  exchange_master_key: old\n")
+            source.write_text(legacy)
+            keys = set()
+            for batch in ("batch1", "batch2"):
+                manager.overlay_runtime_configuration("warehouse", original, repo, manager.DEFAULT_PORTS, {"warehouse": batch})
+                config = repo / "config.yaml"
+                self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(manager.yaml_scalar(config, "s3", "enabled"), "true")
+                for section, key in (("s3", "credential_master_key"), ("integrations", "exchange_master_key")):
+                    value = manager.yaml_scalar(config, section, key)
+                    self.assertEqual(len(base64.b64decode(value, validate=True)), 32)
+                    keys.add(value)
+            self.assertEqual(len(keys), 4)
+            self.assertEqual(source.read_text(), legacy)
+            cwd, command, env = manager.command_for("warehouse-api", sources, manager.DEFAULT_PORTS)
 
         self.assertEqual(cwd, repo)
         self.assertEqual(command[0], "bin/warehouse")
         self.assertEqual(env["WAREHOUSE_S3_ENABLED"], "true")
-        self.assertEqual(env["WAREHOUSE_S3_CREDENTIAL_MASTER_KEY"], master_key)
+        self.assertNotIn("WAREHOUSE_S3_CREDENTIAL_MASTER_KEY", env)
         self.assertEqual(env["WEBDAV_NODE_ROLE"], "standalone")
         self.assertEqual(env["WEBDAV_NODE_REPLICA_DIRECTORY"], "")
 

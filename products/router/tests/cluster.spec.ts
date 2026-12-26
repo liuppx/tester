@@ -54,8 +54,20 @@ test('RT-API-082 跨实例签发和消费钱包挑战', async () => {
 test('RT-API-083 两个实例共享同一客户端的限流窗口', async () => {
   const bytes = randomBytes(2);
   const headers = { 'X-Forwarded-For': `198.19.${bytes[0]}.${bytes[1]}` };
-  const a = await apiContext(primary!, headers);
-  const b = await apiContext(peer!, headers);
+  // The admission pair shares an isolated Redis database and a 20-request
+  // window. Main instances serve unrelated login traffic during full runs.
+  const first = process.env.ROUTER_ADMISSION_BASE_URL;
+  const second = process.env.ROUTER_ADMISSION_PEER_BASE_URL;
+  if (first || second || process.env.TESTER_LOCAL_SOURCE_MODE === '1') {
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    for (const url of [first!, second!]) {
+      expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(url).hostname);
+    }
+    expect(new URL(first!).origin).not.toBe(new URL(second!).origin);
+  }
+  const a = await apiContext(first || primary!, headers);
+  const b = await apiContext(second || peer!, headers);
   // Empty challenge requests exercise the limiter without creating accounts.
   const issue = (api: typeof a) => api.post(challengePath, { data: {} }).then(r => r.status());
   try {

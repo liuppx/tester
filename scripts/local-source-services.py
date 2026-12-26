@@ -821,10 +821,15 @@ def overlay_runtime_configuration(project: str, original: Path, worktree: Path, 
     if project == "warehouse" and (original / "config.yaml").is_file():
         updates = {
             "server": {"address": "127.0.0.1", "port": ports["WAREHOUSE_WEBDAV_URL"]},
-            "s3": {"address": "127.0.0.1", "port": ports["WAREHOUSE_ADMIN_URL"]},
+            # Warehouse reads the encryption key only from YAML. Each disposable
+            # database gets fresh keys, including on reuse of a cached worktree.
+            "s3": {"enabled": True, "address": "127.0.0.1", "port": ports["WAREHOUSE_ADMIN_URL"],
+                   "credential_master_key": base64.b64encode(secrets.token_bytes(32)).decode("ascii")},
             "webdav": {"directory": str(worktree / "data" / database_names.get("warehouse", ""))},
             "node": {"role": "standalone", "replica_directory": ""},
         }
+        if re.search(r"^integrations:\s*(?:#.*)?$", (original / "config.yaml").read_text(), re.MULTILINE):
+            updates["integrations"] = {"exchange_master_key": base64.b64encode(secrets.token_bytes(32)).decode("ascii")}
         if re.search(r"^replication:\s*(?:#.*)?$", (original / "config.yaml").read_text(), re.MULTILINE):
             updates["replication"] = {"enabled": False}
         if database_names.get("warehouse"):
@@ -1003,7 +1008,7 @@ def start_chat_access_code_instance(primary: Path, source_root: Path, runtime: P
     return {"CHAT_ACCESS_CODE_BASE_URL": gated_url, "CHAT_ACCESS_CODE": code}
 
 
-def command_for(name: str, sources: dict[str, Path], ports: dict[str, int], warehouse_s3_master_key: str | None = None) -> tuple[Path, list[str], dict[str, str]] | None:
+def command_for(name: str, sources: dict[str, Path], ports: dict[str, int]) -> tuple[Path, list[str], dict[str, str]] | None:
     repo = lambda project: sources[project]
     if name == "node-api":
         return repo("node"), ["scripts/starter.sh", "start"], {"APP_PORT": str(ports["NODE_API_URL"]), "RUN_DIR": str(repo("node") / "run"), "LOG_DIR": str(repo("node") / "logs")}
@@ -1020,19 +1025,10 @@ def command_for(name: str, sources: dict[str, Path], ports: dict[str, int], ware
     if name == "router-web":
         return repo("router") / "web", ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(ports["ROUTER_WEB_URL"])], {"VITE_SERVER": f"http://127.0.0.1:{ports['ROUTER_BASE_URL']}"}
     if name in {"warehouse-api", "warehouse-webdav", "warehouse-admin"}:
-        # S3 credentials and SigV4 cases exercise the product's local S3
-        # endpoint. Give this disposable service an ephemeral encryption key.
-        try:
-            decoded_key = base64.b64decode(warehouse_s3_master_key or "", validate=True)
-        except ValueError:
-            decoded_key = b""
-        if len(decoded_key) != 32:
-            raise RuntimeError("Warehouse local-source mode requires an ephemeral 32-byte S3 credential key")
         return repo("warehouse"), ["bin/warehouse", "--config", str(repo("warehouse") / "config.yaml")], {
             "WEBDAV_NODE_ROLE": "standalone",
             "WEBDAV_NODE_REPLICA_DIRECTORY": "",
             "WAREHOUSE_S3_ENABLED": "true",
-            "WAREHOUSE_S3_CREDENTIAL_MASTER_KEY": warehouse_s3_master_key,
         }
     if name == "warehouse-web":
         return repo("warehouse") / "web", ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(ports["WAREHOUSE_BASE_URL"])], {"VITE_API_BASE": ""}
@@ -1338,6 +1334,8 @@ def start_router_admission_instance(
         "server": {"address": "127.0.0.1", "port": port, "log_dir": str(logs / f"router-admission-{name}")},
         "redis": {"conn_string": admission_redis, "master_name": "", "password": ""},
         "rate_limit": {
+            "critical_rate_limit": 20,
+            "critical_rate_limit_duration_seconds": 2,
             "model_api_user_rpm": 6,
             "model_api_user_concurrency": 2,
             "model_api_user_output_tps": 24,
@@ -1498,7 +1496,6 @@ def start(args: argparse.Namespace) -> int:
     node_redirect_updates: list[dict[str, str | bool]] = []
     node_config = None
     node_database = None
-    warehouse_s3_master_key = base64.b64encode(secrets.token_bytes(32)).decode("ascii") if "warehouse-api" in services else None
     node_test_env = {}
     router_test_env = {}
     chat_test_env = {}
@@ -1569,7 +1566,7 @@ def start(args: argparse.Namespace) -> int:
                 continue
             if name in {"warehouse-webdav", "warehouse-admin"} and "warehouse" in started_groups:
                 continue
-            info = command_for(name, sources, ports, warehouse_s3_master_key)
+            info = command_for(name, sources, ports)
             if info is None:
                 raise RuntimeError(f"no local-source adapter for {name}")
             cwd, command, extra_env = info
@@ -1720,7 +1717,7 @@ def start(args: argparse.Namespace) -> int:
                     "auth": {"auto_register_enabled": False},
                     "redis": {"conn_string": router_redis + "/1"},
                     "feature": {"disable_openai_compat": True, "debug": False},
-                    "rate_limit": {"critical_rate_limit_duration_seconds": 30},
+                    "rate_limit": {"critical_rate_limit": 20, "critical_rate_limit_duration_seconds": 30},
                     "database": {"sql_dsn": dsn_with_database(yaml_scalar(router_config, "database", "sql_dsn"), restricted_db)},
                 })
                 run_router_migrations(sources["router"], restricted_config, logs)

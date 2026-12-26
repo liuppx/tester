@@ -307,7 +307,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 优先级:P2
 - 类型:API
 - 状态:✅ 已实现 — products/router/tests/auth-negative.spec.ts
-- 源码批次使用 `ROUTER_RESTRICTED_BASE_URL` 指向单独开启限流的实例，25 次请求必须包含 429。普通部署未配置受限实例且观察不到 429 时仍明确跳过，不能据此声称鉴权限流已生效。
+- 源码批次使用 `ROUTER_RESTRICTED_BASE_URL` 指向独立受限实例，阈值固定为每 30 秒 20 次，25 次请求必须包含 429。普通部署未配置受限实例且观察不到 429 时仍明确跳过，不能据此声称鉴权限流已生效。
 - 前置条件:服务可达。
 - 步骤:
   1. 在短时间内高频调用 `/auth/challenge`(超过限流阈值)。
@@ -1813,7 +1813,7 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
 - 优先级:P0
 - 类型:API
 - 状态:✅ 已实现 — products/router/tests/cluster.spec.ts
-- 步骤:同一测试 IP 并发向两个实例提交共 24 个空钱包挑战请求。源码环境设置 2 秒关键接口限流窗口。
+- 步骤:源码环境使用 `ROUTER_ADMISSION_BASE_URL` 和 `ROUTER_ADMISSION_PEER_BASE_URL` 指向两个共享独立 Redis 逻辑库的实例。使用同一测试 IP 并发提交共 24 个空钱包挑战请求，关键接口阈值为每 2 秒 20 次。
 - 预期结果:20 个请求通过限流到达参数校验，4 个收到 HTTP 429，窗口到期后恢复。
 
 ### RT-E2E-011 分组优先级跨实例生效，Responses 续聊仍使用原上游
