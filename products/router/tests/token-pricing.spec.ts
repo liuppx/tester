@@ -24,14 +24,29 @@ async function installPriceFixtures(page: Page) {
     input_price_micros: 300_000,
     output_price_micros: 1_200_000,
   };
+  const catalog = [offer, { ...offer, offer_id: 'second', service_name: 'Second Channel' }];
+  const writes: unknown[] = [];
+  let pinned: { model: string; offer_id: string } | undefined;
+  const pinsPath = '/api/v1/public/community-offer-routing/model-routes';
   await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = [];
     if (path.endsWith('/status'))
-      data = { system_name: 'Router', wallet_login: true, quota_per_unit: 500_000 };
+      data = { system_name: 'Router', wallet_login: true, logo: '/logo.png', footer_html: '' };
     if (path.endsWith('/user/self')) data = user;
-    if (path.endsWith('/model-services/offers') || path.endsWith('/publisher/offers'))
-      data = [offer];
+    if (path.endsWith('/model-services/offers')) data = catalog;
+    if (path.endsWith('/publisher/offers')) data = [offer];
+    if (path === pinsPath) {
+      if (route.request().method() === 'PUT') {
+        pinned = route.request().postDataJSON();
+        writes.push(pinned);
+      }
+      data = pinned ? [pinned] : [];
+    }
+    if (path.startsWith(`${pinsPath}/`) && route.request().method() === 'DELETE') {
+      writes.push(path);
+      pinned = undefined;
+    }
     if (path.endsWith('/publisher/profile'))
       data = { id: 'publisher', status: 'active', display_name: 'Fixture Publisher' };
     if (path.endsWith('/publisher/services'))
@@ -45,24 +60,47 @@ async function installPriceFixtures(page: Page) {
       ];
     await route.fulfill({ json: { success: true, data } });
   });
+  return { catalog, writes, pinsPath };
 }
 
 test(
   localizedTitle(
-    '【Token 计价 / UI】 PRC-UI-001 目录按美元每百万 Token 展示微美元报价',
-    'PRC-UI-001 offer discovery displays USD per million tokens',
+    '【模型计价 / UI】 PRC-UI-001 比较每百万词元报价，固定、更换和解除来源',
+    'PRC-UI-001 compare USD per million tokens, pin, replace and unpin offers',
   ),
   async ({ page, baseURL }) => {
     test.skip(!routerWebURLFor(), 'Router web URL not configured');
-    await installPriceFixtures(page);
-    await page.goto(`${baseURL}/workspace/community-services`);
-    const row = page.getByRole('row').filter({ hasText: 'fixture-text-model' });
-    await expect(
-      row.getByRole('cell', { name: '0.3 USD / 百万 Token', exact: true }),
-    ).toBeVisible();
-    await expect(
-      row.getByRole('cell', { name: '1.2 USD / 百万 Token', exact: true }),
-    ).toBeVisible();
+    const { catalog, writes, pinsPath } = await installPriceFixtures(page);
+    await page.goto(`${baseURL}/workspace/channels?tab=routes`);
+    await page.getByRole('button', { name: '比较报价' }).click();
+    await expect(page.getByText('美元 / 百万词元', { exact: true })).toBeVisible();
+    const row = page.getByRole('row').filter({ hasText: 'Fixture Channel' });
+    await expect(row.getByRole('cell', { name: '0.3', exact: true })).toBeVisible();
+    await expect(row.getByRole('cell', { name: '1.2', exact: true })).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    const pin = row.getByRole('button', { name: '固定来源' });
+    await pin.click();
+    await expect(dialog).toContainText('账户余额');
+    await expect(dialog).toContainText('不会自动切换');
+    await dialog.getByRole('button', { name: /取\s*消/ }).click();
+    await expect(dialog).not.toBeVisible();
+    expect(writes).toHaveLength(0);
+    await pin.click();
+    await dialog.getByRole('button', { name: '固定来源' }).click();
+    await expect(row.getByText('已固定')).toBeVisible();
+    expect(writes).toEqual([{ model: 'fixture-text-model', offer_id: 'offer-fixture' }]);
+    const second = page.getByRole('row').filter({ hasText: 'Second Channel' });
+    await second.getByRole('button', { name: '更换来源' }).click();
+    await dialog.getByRole('button', { name: '更换来源' }).click();
+    await expect(second.getByText('已固定')).toBeVisible();
+    expect(writes[1]).toEqual({ model: 'fixture-text-model', offer_id: 'second' });
+    catalog.length = 0;
+    await page.getByRole('button', { name: '路由策略' }).click();
+    const unpin = page.getByRole('button', { name: '解除固定' });
+    await unpin.click();
+    await dialog.getByRole('button', { name: '解除固定' }).click();
+    await expect(unpin).toHaveCount(0);
+    expect(writes[2]).toBe(`${pinsPath}/fixture-text-model`);
   },
 );
 

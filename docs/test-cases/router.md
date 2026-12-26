@@ -493,7 +493,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:已注入钱包会话(`seedWalletSession`)。
 - 步骤:
   1. 打开任一 `/workspace/*` 页。
-- 预期结果：个人区侧栏可达模型中心、令牌、我的渠道和额度，账户与日志从头像菜单进入。
+- 预期结果：个人区侧栏可达模型中心、令牌、我的渠道和额度。比较报价从我的渠道下的路由策略进入。
 
 ### RT-UI-012 语言切换(中文/English)
 
@@ -503,7 +503,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:已进入后台任意页。
 - 步骤:
   1. 点击 Header 语言下拉 `.router-header-dropdown`,选择另一语言。
-- 预期结果:界面语言切换后，模型中心的菜单文案随之切换，API Token 名称保留。
+- 预期结果:模型中心和令牌菜单随语言切换，中文显示“令牌”，英文显示“API Tokens”。
 
 ### RT-UI-013 用户下拉“退出/Logout”登出并清理会话
 
@@ -626,7 +626,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 ## 五、工作台只读页面
 
-### RT-UI-016 额度总览页渲染统计卡
+### RT-UI-016 额度总览页展示额度统计
 
 - 优先级:P1
 - 类型:UI
@@ -634,7 +634,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:已注入钱包会话。
 - 步骤:
   1. 打开 `/workspace/topup?tab=quota`。
-- 预期结果:`.router-topup-statistic` 至少 3 个统计卡可见(总额度/已用额度/剩余额度等);当前页面还展示令牌数与近期请求统计。
+- 预期结果：展示剩余、已用、总额度、账户余额和今日套餐剩余，另有令牌数与近期请求统计。
 
 ### RT-UI-017 令牌列表页渲染表格与新增按钮
 
@@ -644,7 +644,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:已注入钱包会话。
 - 步骤:
   1. 打开 `/workspace/token`。
-- 预期结果:`.router-list-table` 可见;“新增 API Token / Add API Token”按钮可见。
+- 预期结果:`.router-list-table` 和“新增令牌 / Add API Token”按钮可见。
 
 ### RT-UI-018 日志页渲染“路由异常概览”标题
 
@@ -719,9 +719,9 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 状态:✅ 已实现 — products/router/tests/token-lifecycle.spec.ts
 - 前置条件:配置钱包私钥;stub `GET /user/models/available` 返回非空以启用“确认”按钮。
 - 步骤:
-  1. 注入会话,打开 `/workspace/token`,点“新增 API Token”。
+  1. 注入会话,打开 `/workspace/token`,点“新增令牌”。
   2. 确认剩余消费限额默认使用 YYC，填写 `812345` 和名称 `e2e-tok-<ts>`，点“确认”触发真实 `POST /token/`。
-  3. 有可用模型:断言“API Token 已创建”卡片、列表出现该行,`finally` 用 Bearer 调 `DELETE /token/:id/` 清理;无可用模型:断言到达后端门槛消息。
+  3. 有可用模型时断言“令牌已创建”、列表出现该行，`finally` 用 Bearer 调 `DELETE /token/:id/` 清理。无可用模型时断言到达后端门槛消息。
 - 预期结果:请求体中的 `name` 和 `remain_quota` 与输入一致，`unlimited_quota` 为 false。账号有套餐权益时走「创建→列表可见→删除」完整闭环,无权益时断言到达后端模型门槛。该用例不创建付费资源。
 
 ### RT-API-024 POST /token/ 创建令牌返回 key
@@ -915,9 +915,13 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 优先级:P2
 - 类型:UI
 - 状态:✅ 已实现 — products/router/tests/pricing-ui.spec.ts
-- 优先级 P2。实现见 `products/router/tests/pricing-ui.spec.ts`。
-- 使用已登录的钱包打开 `/workspace/topup`，保留旧的 USD 显示偏好，验证主金额仍按整数 YYC 展示。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、数值和单位。账户余额（Credits）单独显示 `balance.current_amount`，与套餐合计的剩余额度分开。
+- 使用已登录的钱包打开 `/workspace/topup`，保留 USD 显示偏好，切换到完整数值。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、整数数值和 YYC 单位。账户余额单独显示 `balance.current_amount`，与套餐合计的剩余额度分开。
 - 充值、兑换和赠送三类余额的 API 契约见 RT-API-038。
+
+### RT-UI-046 中文额度简写与精确查看
+
+- 在 `products/router/tests/pricing-ui.spec.ts` 中通过 `ROUTER_WEB_URL` 打开实际页面并模拟额度接口，无需钱包。
+- 桌面和手机宽度下，剩余 `2,699,129,301 YYC` 默认显示 `26.99亿 YYC`，切换完整数值后核对概览、额度卡和消费日历。次数套餐仍按次显示。确认侧栏中文令牌名称，检查手机页面没有横向溢出。
 
 ### RT-E2E-003 从工作台提交无效兑换码并显示错误
 
@@ -2036,7 +2040,7 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
 | 用例 | 场景 | 业务断言 |
 | --- | --- | --- |
 | PRC-E2E-001 | GR-E2E-009 的失败候选切换与成功结算 | 采用每百万 Token 报价，输入和输出各 1 Token 的金额为 0.002 CNY，成功分组只扣一次，预占全部释放，账单保留单位及最终实扣 |
-| PRC-UI-001 | 用户浏览公开模型报价 | 300000、1200000 微美元分别显示为 0.3、1.2 USD / 百万 Token |
+| PRC-UI-001 | 在路由策略中比较报价并固定来源 | 每百万词元的输入、输出报价分别为 0.3、1.2 美元。取消不写入，确认后可更换来源，报价下架后仍能解除固定 |
 | PRC-UI-002 | 发布者编辑报价 | 原始微美元回显为美元，输入 0.000001 与 1.234567 后分别提交 1 与 1234567 微美元 |
 
 PRC-E2E-001 位于 `products/router/tests/group-route-order.spec.ts`，采用该套件已有的一次性数据库和 stub 配置。PRC-UI-001、002 位于 `products/router/tests/token-pricing.spec.ts`，使用真实 Router 页面和拦截的确定性 API 数据，运行时使用 `ROUTER_WEB_URL` 指向待验收前端，单地址部署可使用 `ROUTER_BASE_URL`。

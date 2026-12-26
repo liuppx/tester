@@ -21,9 +21,7 @@
  * models gate independently of that stub.
  *
  * Selectors verified against router `web/src/pages/Token/**` +
- * `web/src/components/TokensTable.jsx`. The success card title `API Token 已创建`
- * is hardcoded (not i18n), so it is asserted verbatim; other labels follow
- * the browser locale and are matched zh|en.
+ * `web/src/components/TokensTable.jsx`. Labels follow the browser locale.
  */
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
@@ -66,9 +64,7 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
   try {
     // --- Open the create-token page ----------------------------------------
     await page.goto(`${baseURL}/workspace/token`, { waitUntil: 'domcontentloaded' });
-    // Two "新增 API Token/Add API Token" buttons exist (page header + empty-table CTA);
-    // the page-level one is first in the DOM.
-    await page.getByRole('button', { name: /新增 API Token|Add API Token/ }).first().click();
+    await page.getByRole('button', { name: /新增令牌|Add API Token/ }).click();
 
     const nameInput = page.getByPlaceholder(/请输入名称|Please enter name/);
     await nameInput.waitFor({ state: 'visible', timeout: 15_000 });
@@ -111,9 +107,9 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
       // The one-time key card (title from token.created.title, i18n-driven → follows
       // the app language, so match zh/en) confirms the create.
       await expect(
-        page.getByRole('heading', { name: /API Token 已创建|API Token created/ }),
+        page.getByRole('heading', { name: /令牌已创建|API Token created/ }),
       ).toBeVisible({ timeout: 15_000 });
-      await recorder.step(page, 'API Token 已创建');
+      await recorder.step(page, '令牌已创建');
 
       // Back to the list → the new token row is present.
       await page.goto(`${baseURL}/workspace/token`, { waitUntil: 'domcontentloaded' });
