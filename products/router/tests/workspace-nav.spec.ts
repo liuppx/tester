@@ -43,15 +43,16 @@ test(
     const nav = page.locator('.router-admin-nav-menu');
     await expect(nav).toBeVisible({ timeout: 15_000 });
     // A normal-user session renders the flat workspace menu (buildUserWorkspaceMenuItems):
-    // 模型中心 / API Token / 我的渠道 / 额度. Account & log moved to the header avatar dropdown.
+    // 模型中心 / 令牌 / 我的渠道 / 额度.
     for (const label of [
       /模型中心|Model Center/,
-      /API Tokens?/,
+      /令牌|API Tokens/,
       /我的渠道|My channels/,
       /额度|Quota/,
     ]) {
       await expect(nav.getByText(label).first()).toBeVisible();
     }
+    await expect(nav.getByText(/模型报价|比较报价|Model offers|Compare offers/i)).toHaveCount(0);
     await recorder.step(page, '已鉴权侧栏导航分组');
   },
 );
@@ -89,7 +90,9 @@ test(
       .click();
 
     await expect(modelItem).toHaveText(switchToChinese ? '模型中心' : 'Model Center');
-    await expect(nav.getByText(/API Tokens?/).first()).toBeVisible();
+    await expect(
+      nav.getByText(switchToChinese ? '令牌' : 'API Tokens', { exact: true }),
+    ).toBeVisible();
     await recorder.step(page, '语言切换生效');
   },
 );

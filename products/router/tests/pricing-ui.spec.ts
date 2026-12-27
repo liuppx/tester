@@ -1,5 +1,5 @@
 import { localizedTitle } from '../../../shared/title';
-import { test, expect, baseURLFor, envFor } from '../fixtures';
+import { test, expect, baseURLFor, envFor, routerWebURLFor } from '../fixtures';
 import { seedWalletSession } from '../helpers/session';
 
 function skipIfNoService() {
@@ -54,6 +54,7 @@ test(localizedTitle(
   ]);
   const body = await overview.json();
   expect(body.success).toBe(true);
+  await page.getByText(/^(完整数值|Exact)$/).click();
   for (const [value, label] of [
     [body.data.total_amount, /总额度|Total Quota/i],
     [body.data.used_amount, /已用额度|Used Quota/i],
@@ -66,3 +67,83 @@ test(localizedTitle(
     await expect(card.locator('.router-topup-amount-trigger')).toHaveText(amount + 'YYC');
   }
 });
+
+test(
+  localizedTitle(
+    '【额度 / UI】 RT-UI-046 中文额度简写与精确查看',
+    'RT-UI-046 Chinese quota display toggles compact and exact amounts',
+  ),
+  async ({ page }) => {
+    test.skip(!routerWebURLFor(), 'Router web URL not configured');
+    const user = { id: 'demo', username: 'demo', role: 1, token: 'fixture' };
+    await page.addInitScript((value) => {
+      localStorage.setItem('user', JSON.stringify(value));
+      localStorage.setItem('i18nextLng', 'zh');
+    }, user);
+    const amounts = {
+      total_amount: 3_000_000_000,
+      used_amount: 300_870_699,
+      remaining_amount: 2_699_129_301,
+    };
+    const today = await page.evaluate(() => new Date().toLocaleDateString('sv-SE'));
+    await page.route('**/api/v1/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      let data: unknown = [];
+      if (path.endsWith('/status'))
+        data = { system_name: 'Router', logo: '/logo.png', footer_html: '' };
+      if (path.endsWith('/user/self')) data = user;
+      if (path.endsWith('/quota/overview'))
+        data = {
+          ...amounts,
+          balance: { current_amount: amounts.remaining_amount },
+          package: { remaining_amount: 0 },
+        };
+      if (path.endsWith('/quota/cards'))
+        data = {
+          items: [
+            { ...amounts, id: 'balance', kind: 'topup', status: 'active', name: '测试充值' },
+            {
+              id: 'count',
+              kind: 'package',
+              status: 'active',
+              metric: 'request_count',
+              name: '次数套餐',
+              package: { period_limit: 20000 },
+              total_amount: 20000,
+              used_amount: 5000,
+              remaining_amount: 15000,
+            },
+          ],
+        };
+      if (path.endsWith('/user/dashboard'))
+        data = [{ Day: today, charge_amount: amounts.remaining_amount }];
+      await route.fulfill({ json: { success: true, data } });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/workspace/topup');
+    const nav = page.locator('.router-admin-nav-menu');
+    await expect(nav.getByText('令牌', { exact: true })).toBeVisible();
+    await expect(nav.getByText(/API Token|模型报价|比较报价/i)).toHaveCount(0);
+    const remaining = page.locator('.router-quota-summary-item').filter({ hasText: '剩余额度' });
+    const balance = page.locator('.router-quota-card').filter({ hasText: '测试充值' });
+    const count = page.locator('.router-quota-card').filter({ hasText: '次数套餐' });
+    const total = page.locator('.quota-calendar-total');
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const [mode, amount] of [
+        ['简写', '26.99亿'],
+        ['完整数值', '2,699,129,301'],
+      ] as const) {
+        await page.getByText(mode, { exact: true }).click();
+        await expect(remaining.locator('.router-topup-amount-trigger')).toHaveText(`${amount}YYC`);
+        await expect(balance).toContainText(amount);
+        await expect(total).toContainText(`${amount} YYC`);
+        await expect(count).toContainText(/15,?000 次/);
+        await expect(count).not.toContainText('YYC');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width,
+        );
+      }
+    }
+  },
+);
