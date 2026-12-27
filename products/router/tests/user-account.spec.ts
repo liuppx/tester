@@ -56,11 +56,12 @@ test(localizedTitle("【个人中心与账户设置 / API】 RT-API-041 用户�
     // /user/quota/summary → per-user daily quota block.
     const qs = (await (await ctx.get('/api/v1/public/user/quota/summary')).json()) as {
       success?: boolean;
-      data?: { user_id?: string; daily?: { remaining_quota?: number } };
+      data?: { user_id?: string; daily?: { remaining_amount?: number; remaining_quota?: number } };
     };
     expect(qs.success).toBe(true);
     expect(qs.data?.user_id?.trim()).toBeTruthy();
-    expect(typeof qs.data?.daily?.remaining_quota).toBe('number');
+    expect(typeof qs.data?.daily?.remaining_amount).toBe('number');
+    expect(qs.data?.daily?.remaining_quota).toBeUndefined();
 
     // /user/quota/overview → package + balance breakdown.
     const qo = (await (await ctx.get('/api/v1/public/user/quota/overview')).json()) as {

@@ -29,7 +29,7 @@ interface AvailableModels extends Envelope<string[]> {
 }
 
 interface UserLogRow {
-  quota?: number;
+  charge_amount?: number;
   id?: string;
   type?: number;
   token_name?: string;
@@ -553,7 +553,7 @@ async function requestWithGroupOrder(
     await ctx.post(`${USER_TOKEN}/`, {
       data: {
         name: tokenName,
-        remain_quota: options.remainQuota ?? 0,
+        remaining_amount: options.remainQuota ?? 0,
         unlimited_quota: options.unlimitedQuota ?? options.remainQuota === undefined,
         unlimited_request_count: true,
         expired_time: -1,
@@ -707,7 +707,7 @@ async function createTokenWithGroupOrder(
     await ctx.post(`${USER_TOKEN}/`, {
       data: {
         name,
-        remain_quota: options.remainQuota ?? 0,
+        remaining_amount: options.remainQuota ?? 0,
         unlimited_quota: options.remainQuota === undefined,
         unlimited_request_count: true,
         expired_time: -1,
@@ -1457,7 +1457,8 @@ routeTest(
     expect.soft(decision.price_unit).toBe('per_1m_tokens');
     expect.soft(decision.currency).toBe('CNY');
     expect.soft(decision.amount).toBeCloseTo(0.002, 10);
-    const charge = Number(successRows[0]?.quota);
+    const charge = Number(successRows[0]?.charge_amount);
+    expect.soft(successRows[0]).not.toHaveProperty('quota');
     expect.soft(decision.charge_amount).toBe(charge);
     expect.soft(charge).toBeGreaterThan(0);
     const settledCounters = groupCounters(userID, [firstGroup, preferredGroup], 'consumed_quota');
@@ -1709,7 +1710,8 @@ routeTest(
       expect(successes).toHaveLength(1);
       expect(successes[0]?.group_id?.trim()).toBe(preferredGroup);
       expect(successes[0]?.fallback_count).toBeGreaterThan(0);
-      const debit = Number(successes[0]?.quota);
+      const debit = Number(successes[0]?.charge_amount);
+      expect(successes[0]).not.toHaveProperty('quota');
       expect(debit).toBeGreaterThan(0);
       const after = await balance();
       expect(after.total_balance_amount).toBe(2 * credit - debit);

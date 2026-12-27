@@ -115,9 +115,22 @@ test(localizedTitle("【令牌、充值与余额 / API】 GET /token/ 返回格�
     expect(listed).toBeTruthy();
     const detail = await ctx.get(`/api/v1/public/token/${owned.id}`);
     expect(detail.status()).toBe(200);
-    const detailBody = (await detail.json()) as { success?: boolean; data?: { id?: unknown } };
+    const detailBody = (await detail.json()) as {
+      success?: boolean;
+      data?: {
+        id?: unknown;
+        remaining_amount?: number;
+        used_amount?: number;
+        remain_quota?: number;
+        used_quota?: number;
+      };
+    };
     expect(detailBody.success).toBe(true);
     expect(String(detailBody.data?.id).trim()).toBe(owned.id);
+    expect(typeof detailBody.data?.remaining_amount).toBe('number');
+    expect(typeof detailBody.data?.used_amount).toBe('number');
+    expect(detailBody.data?.remain_quota).toBeUndefined();
+    expect(detailBody.data?.used_quota).toBeUndefined();
   } finally {
     await owned.cleanup();
   }
@@ -260,6 +273,12 @@ test(localizedTitle("【令牌(Token)生命周期 / API】 RT-API-031 token/stat
       remaining_amount: expect.any(Number),
       remaining_request_count: expect.any(Number),
     });
+    expect(body.data).not.toHaveProperty('total_granted');
+    expect(body.data).not.toHaveProperty('total_used');
+    expect(body.data).not.toHaveProperty('total_available');
+    expect(body.data).not.toHaveProperty('total_request_count_granted');
+    expect(body.data).not.toHaveProperty('total_request_count_used');
+    expect(body.data).not.toHaveProperty('total_request_count_available');
   } finally {
     await keyCtx.dispose();
     await owned.cleanup();
