@@ -191,7 +191,10 @@ class PublicationTests(unittest.TestCase):
         fake_key = 'sk-' + 'syntheticcredential123456789'
         fake_ak = 'yyak_' + 'syntheticaccesskey123456789'
         fake_sk = 'yysk_' + 'syntheticsecretkey123456789'
-        secret_text = ' '.join((fake_key, fake_ak, fake_sk))
+        password = 'E2E-password-2099'
+        recipient = 'wallet-e2e-0123456789abcdefabcd@example.test'
+        values = (fake_key, fake_ak, fake_sk, password, recipient, recipient.replace('@', '%40'))
+        secret_text = ' '.join(values[:-1]) + ' /search?q=to%3A' + values[-1]
         source = self.root / 'input.html'
         target = self.root / 'public.html'
         source.write_text(html_fixture(secret_text), encoding='utf-8')
@@ -203,7 +206,7 @@ class PublicationTests(unittest.TestCase):
         match = re.search(rb'data:application/zip;base64,([A-Za-z0-9+/=]+)', rendered)
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(match.group(1)))) as archive:
             embedded = archive.read('report.json')
-        for value in (fake_key, fake_ak, fake_sk):
+        for value in values:
             self.assertNotIn(value.encode(), rendered)
             self.assertNotIn(value.encode(), embedded)
         source.write_text('invalid report', encoding='utf-8')

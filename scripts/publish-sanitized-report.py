@@ -27,6 +27,10 @@ ENV_FILES = [
 EMBEDDED_ZIP = re.compile(rb'data:application/zip;base64,([A-Za-z0-9+/=]+)')
 SECRET_NAME = re.compile(r'(KEY|PASS|TOKEN|PRIVATE|SECRET|AUTH)', re.I)
 SECRET_SHAPES = [
+    # Playwright includes filled values in action titles, locators and snippets
+    # even with screenshots and tracing disabled. Also cover Mailpit search URLs.
+    re.compile(rb'\bE2E-password-\d{4}\b'),
+    re.compile(rb'wallet-e2e-[0-9a-f]+(?:@|%40)example\.test\b', re.I),
     re.compile(rb'sk-[A-Za-z0-9_-]{12,}'),
     re.compile(rb'(?:yyak_|yysk_)[A-Za-z0-9_-]{12,}'),
     re.compile(rb'https://open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9_-]+'),
