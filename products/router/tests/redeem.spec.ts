@@ -18,7 +18,12 @@ test(
     await seedWalletSession(page, baseURL!);
     await page.goto('/workspace/topup');
     await expect(page.locator('.router-topup-quota-layout')).toBeVisible({ timeout: 20_000 });
-    const redeemButton = page.getByRole('button', { name: /^(兑换码|redeem code)$/i });
+    // The decorative gift icon can prefix the accessible name. Match the
+    // visible label within the quota actions, keeping the button role strict.
+    const redeemButton = page
+      .locator('.quota-actions')
+      .getByRole('button')
+      .filter({ hasText: /^\s*(兑换码|redeem code)\s*$/i });
     await expect(redeemButton).toBeVisible({ timeout: 5_000 });
     await redeemButton.click();
     const dialog = page.getByRole('dialog');
