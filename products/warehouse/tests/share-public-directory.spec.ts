@@ -102,7 +102,8 @@ test(
 
       await page.goto(`/share/${share.token}`);
       await expect(page.getByRole('heading', { name: dirName })).toBeVisible();
-      await page.getByRole('button', { name: nestedName, exact: true }).click();
+      await page.getByRole('link', { name: nestedName, exact: true }).click();
+      await expect(page).toHaveURL(`/share/${share.token}?path=${nestedName}`);
       await expect(page.getByText(fileName, { exact: true })).toBeVisible();
       const [download] = await Promise.all([
         page.waitForEvent('download'),
