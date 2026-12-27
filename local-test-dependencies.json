@@ -49,7 +49,8 @@
     },
     "project": {
       "repositories": ["project", "warehouse", "node"],
-      "services": ["mysql", "redis", "postgresql", "mailpit", "node-api", "node-web", "project-ai", "project-api", "warehouse-api"]
+      "optional_services": ["onlyoffice"],
+      "services": ["mysql", "redis", "postgresql", "mailpit", "node-api", "node-web", "project-ai", "project-api", "warehouse-api", "warehouse-admin"]
     },
     "orchestrator": {
       "repositories": ["orchestrator", "node", "wallet", "router", "warehouse"],
@@ -85,7 +86,7 @@
     "router-web": {"url_key": "ROUTER_WEB_URL", "default_port": 5181},
     "warehouse-api": {"url_key": "WAREHOUSE_WEBDAV_URL", "default_port": 6065},
     "warehouse-webdav": {"url_key": "WAREHOUSE_WEBDAV_URL", "default_port": 6065},
-    "warehouse-admin": {"url_key": "WAREHOUSE_ADMIN_URL", "default_port": 6066},
+    "warehouse-admin": {"url_key": "WAREHOUSE_ADMIN_URL", "default_port": 6066, "kind": "product-service"},
     "warehouse-web": {"url_key": "WAREHOUSE_BASE_URL", "default_port": 5125},
     "chat-web": {"url_key": "CHAT_BASE_URL", "default_port": 3020},
     "marketplace-static": {"url_key": "MARKETPLACE_LOCAL_BASE_URL", "default_port": 5080, "kind": "source-only"},
@@ -94,6 +95,7 @@
     "social-rtc": {"port": 8890, "kind": "product-service"},
     "social-identity": {"url_key": "SOCIAL_IDENTITY_URL", "default_port": 8901},
     "social-web": {"url_key": "SOCIAL_WEB_URL", "default_port": 8053},
+    "onlyoffice": {"kind": "middleware", "default_port": 18088, "enabled_by": "PROJECT_ONLYOFFICE_E2E", "url_key": "PROJECT_ONLYOFFICE_URL"},
     "project-api": {"url_key": "PROJECT_BASE_URL", "default_port": 2222},
     "project-ai": {"kind": "fixture", "image": "dootask/ai:0.5.4"},
     "orchestrator-api": {"url_key": "ORCHESTRATOR_API_URL", "default_port": 3900},

@@ -135,6 +135,11 @@ def plan(
         service
         for project in projects
         for service in config["projects"][project]["services"]
+    } | {
+        service
+        for project in projects
+        for service in config["projects"][project].get("optional_services", [])
+        if env.get(config["services"][service]["enabled_by"]) == "1"
     })
     repositories = [
         repository_status(
@@ -215,12 +220,19 @@ def main() -> int:
         if env_file is None:
             candidate = ROOT / ".env.local"
             env_file = candidate if candidate.exists() else None
+        settings = read_env(env_file)
+        # Explicit environment overrides should enable the same optional services as Playwright.
+        for service in config["services"].values():
+            if service.get("enabled_by"):
+                for key in (service["enabled_by"], service.get("url_key")):
+                    if key and key in os.environ:
+                        settings[key] = os.environ[key]
         offset = int(os.environ.get("TESTER_LOCAL_PORT_OFFSET", "10000")) if args.local_source else 0
         result = plan(
             config,
             args.source_root,
             projects,
-            read_env(env_file),
+            settings,
             args.require_services,
             offset,
             args.local_source,
