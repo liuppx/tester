@@ -34,8 +34,14 @@ def model_provider(env: dict[str, str]) -> dict[str, str]:
         raise RuntimeError("Project AI upstream must be an HTTP(S) URL without embedded credentials")
     if parsed.query or parsed.fragment:
         raise RuntimeError("Project AI upstream must not contain query parameters or a fragment")
+    # Router BYOK accepts a service origin. Project appends /chat/completions
+    # directly to the API base, so supply /v1 only for a bare origin. Preserve
+    # explicit provider paths (e.g. /v1beta/openai) and the shared BYOK setting.
+    base_url = values[keys[0]].rstrip("/")
+    if not parsed.path.strip("/"):
+        base_url += "/v1"
     return {
-        "openai_base_url": values[keys[0]].rstrip("/"),
+        "openai_base_url": base_url,
         "openai_key": values[keys[1]],
         "openai_model": values[keys[2]],
         "openai_models": values[keys[2]],

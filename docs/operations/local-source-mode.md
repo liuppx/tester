@@ -107,6 +107,8 @@ Project 的 Vite 构建生成 `public/manifest.json`，供 Laravel 加载界面�
 
 模型配置复用私有 `.env.local` 中已有的 `ROUTER_PERSONAL_UPSTREAM_BASE_URL`、`ROUTER_PERSONAL_UPSTREAM_KEY` 和 `ROUTER_PERSONAL_UPSTREAM_MODEL`，三项必须完整。启动器使用本轮管理员测试成员登录、进入管理员模式，再通过 Project 设置 API 保存配置，随后退出会话。密钥仅写入本轮可销毁数据库，不进入公开报告或源码。同步生成由 Project 后端直接请求已配置的真实模型提供商。
 
+Project 会在 API 基址后追加 `/chat/completions`。如果共用配置只填写服务根地址，Tester 在写入临时 Project 配置时补上 `/v1`。已有的 `/v1` 或其他供应商路径会保留，Router 和 Chat 继续读取原配置。遇到 `PJ-050` 的 `invalid_response` 时，先核对请求路径、HTTP 状态和返回类型，再检查模型生成内容。该错误可能发生在读取响应阶段，此时尚未开始校验项目配置。
+
 ```plantuml
 @startuml
 title Project 新建项目向导的真实依赖
@@ -124,7 +126,7 @@ AI --> Runner : healthy / redis connected
 Runner -> Project : 登录、切换管理员模式、保存模型配置
 Project -> DB : 保存本轮私有设置
 Browser -> Project : 填写目标并提交创建项目
-Project -> Provider : chat/completions
+Project -> Provider : POST <API base>/chat/completions
 Provider --> Project : 生成配置
 Project -> DB : 创建项目
 Project --> Browser : 返回项目并跳转面板

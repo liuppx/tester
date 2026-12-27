@@ -27,6 +27,19 @@ class ProjectAIFixtureTests(unittest.TestCase):
             "openai_models": "real-model",
         })
 
+    def test_project_chat_completions_path_for_router_origins_and_explicit_api_bases(self):
+        for path, expected in (
+            ("", "/v1"), ("/", "/v1"), ("/v1/", "/v1"),
+            ("/gateway/v1/", "/gateway/v1"), ("/v1beta/openai", "/v1beta/openai"),
+        ):
+            with self.subTest(path=path):
+                origin = "https://provider.example:8443"
+                env = {**self.provider_env(), "ROUTER_PERSONAL_UPSTREAM_BASE_URL": origin + path}
+                result = fixture.model_provider(env)
+                self.assertEqual(result["openai_base_url"] + "/chat/completions",
+                                 origin + expected + "/chat/completions")
+                self.assertEqual(env["ROUTER_PERSONAL_UPSTREAM_BASE_URL"], origin + path)
+
     def test_provider_rejects_missing_credentials_and_unsafe_urls(self):
         for key in self.provider_env():
             env = self.provider_env()
