@@ -131,7 +131,35 @@ function renderReport(item) {
     reportUrl.searchParams.set('from', returnTo);
     link.href = `${reportUrl.pathname}${reportUrl.search}${reportUrl.hash}`;
     link.textContent = '打开报告';
-    row.append(link);
+    const actions = document.createElement('div');
+    actions.className = 'report-actions';
+    const stats = item.screenshots;
+    if (stats && (stats.total || stats.missed)) {
+      const shots = document.createElement('a');
+      shots.className = 'report-shots';
+      reportUrl.hash = 'screenshots';
+      shots.href = reportUrl.pathname + reportUrl.search + reportUrl.hash;
+      const restricted = stats.total - stats.shared;
+      const note = [
+        stats.cases + ' 条用例',
+        stats.shared + ' 张可分享',
+        restricted && restricted + ' 张受限',
+        stats.missed && stats.missed + ' 次采集失败',
+      ].filter(Boolean).join(' · ');
+      shots.title = note;
+      shots.setAttribute('aria-label', '查看截图，' + note);
+      shots.textContent = stats.total ? '截图 ' + stats.total : '采集失败';
+      if (restricted) shots.textContent += ' · 受限 ' + restricted;
+      actions.append(shots);
+    } else {
+      const status = document.createElement('span');
+      status.className = 'report-shots empty';
+      status.textContent = stats ? '未采集' : '历史报告';
+      status.title = stats ? '本批次未采集截图' : '此批次尚无截图索引，可在详细报告中查看附件';
+      actions.append(status);
+    }
+    actions.append(link);
+    row.append(actions);
   }
   return row;
 }
@@ -221,26 +249,22 @@ function preserveFilters() {
   window.history.replaceState(null, '', query ? `${window.location.pathname}?${query}` : window.location.pathname);
 }
 
-search.addEventListener('input', () => {
-  render();
+function applyFilters() {
+  // Each report link captures the current URL for the return trip.
   preserveFilters();
-});
-projectFilter.addEventListener('change', () => {
   render();
-  preserveFilters();
-});
-statusFilter.addEventListener('change', () => {
-  render();
-  preserveFilters();
-});
+}
+
+search.addEventListener('input', applyFilters);
+projectFilter.addEventListener('change', applyFilters);
+statusFilter.addEventListener('change', applyFilters);
 resetButton.addEventListener('click', () => {
   search.value = '';
   projectFilter.value = '';
   statusFilter.value = '';
   projectSelect.refresh();
   statusSelect.refresh();
-  render();
-  preserveFilters();
+  applyFilters();
   search.focus();
 });
 document.querySelector('#filters').addEventListener('submit', (event) => event.preventDefault());

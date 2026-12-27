@@ -8,12 +8,15 @@ from dataclasses import dataclass
 from datetime import datetime
 import html
 import io
+import json
 import os
 from pathlib import Path
 import re
 from string import Template
 import tempfile
 import xml.etree.ElementTree as ET
+
+from report_screenshots import gallery_button, screenshots
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -120,6 +123,7 @@ class CaseResult:
     name: str
     skip_kind: str = ''
     skip_reason: str = ''
+    source: str = ''
 
 
 def configured_secrets() -> list[bytes]:
@@ -351,7 +355,9 @@ def failure_groups(groups, secrets) -> str:
             + ''.join(blocks) + '</section>')
 
 
-def render(junit: Path, stamp: str) -> str:
+def render(junit: Path, stamp: str, directory: Path | None = None) -> str:
+    images = screenshots(directory / 'full.html') if directory else {}
+    stats = dict(total=0, shared=0, cases=0, missed=0)
     secrets = configured_secrets()
     groups: dict[str, list[CaseResult]] = defaultdict(list)
     skipped: dict[str, list[tuple[str, CaseResult]]] = defaultdict(list)
@@ -360,7 +366,8 @@ def render(junit: Path, stamp: str) -> str:
         match = PROJECT_FROM_CLASS.search(case.attrib.get('classname', ''))
         project = match.group(1) if match else 'other'
         kind, reason = skip_info(case)
-        result = CaseResult(status_of(case), case.attrib.get('name', 'Unnamed test'), kind, reason)
+        result = CaseResult(status_of(case), case.attrib.get('name', 'Unnamed test'), kind, reason,
+                            case.attrib.get('classname', ''))
         groups[project].append(result)
         if result.status == 'failed':
             failures[(project, *failure_hint(case))].append(result.name)
@@ -394,6 +401,7 @@ def render(junit: Path, stamp: str) -> str:
         cases = groups[project]
         counts = {status: sum(c.status == status for c in cases) for status in STATUS_LABELS}
         rows = []
+        previous = stats['total']
         for case in sorted(cases, key=lambda item: ('failed', 'passed', 'skipped').index(item.status)):
             detail = (
                 f'<small class="skip-detail">{public_text(SKIP_LABELS[case.skip_kind], secrets)}'
@@ -401,9 +409,11 @@ def render(junit: Path, stamp: str) -> str:
                 + '</small>'
                 if case.skip_kind else ''
             )
+            key = (case.source, redact_text(case.name, secrets))
+            shots = gallery_button(images.get(key) or [], stats)
             rows.append(
                 f'<li><span class="case-status {case.status}">{STATUS_LABELS[case.status]}</span>'
-                f'<span>{public_text(case.name, secrets)}{detail}</span></li>'
+                f'<span class="case-name">{public_text(case.name, secrets)}{detail}</span>{shots}</li>'
             )
         project_name = public_text(project, secrets)
         run_prefix = f'runs/{stamp}/'
@@ -418,6 +428,8 @@ def render(junit: Path, stamp: str) -> str:
             export_links.append(
                 f'<a class="export project-error-export" href="{run_prefix}errors/{project}.csv" '
                 f'data-export="errors/{project}.csv" download>导出失败项 CSV</a>')
+        shot_count = stats['total'] - previous
+        shot_badge = f'<span class="shot-count">{shot_count} 张截图</span>' if shot_count else ''
         blocks.append(
             f'<details class="project" id="project-{project}">'
             '<summary>'
@@ -425,7 +437,7 @@ def render(junit: Path, stamp: str) -> str:
             f'<span class="project-total">共 {len(cases)} 条</span>'
             f'<span class="count passed">{counts["passed"]} 通过</span>'
             f'<span class="count failed">{counts["failed"]} 失败</span>'
-            f'<span class="count skipped">{counts["skipped"]} 跳过</span>'
+            f'<span class="count skipped">{counts["skipped"]} 跳过</span>{shot_badge}'
             '</summary><div class="project-actions">' + ''.join(export_links) + '</div><ul class="cases">'
             + ''.join(rows)
             + '</ul></details>'
@@ -479,13 +491,23 @@ def render(junit: Path, stamp: str) -> str:
 .skip-group .cases{padding:0 18px 12px}.case-project{flex:0 0 105px;color:#5f6b7a;text-transform:capitalize}
 .skip-detail{display:block;color:#69778a;font-size:12px;margin-top:3px;overflow-wrap:anywhere}
 @media(max-width:650px){main{padding:22px 12px}.project summary{padding:14px}.project-name{min-width:90px}.cases{padding:0 14px 10px}.total{min-width:calc(50% - 6px);flex:1}}
+$gallery_css
 </style></head><body><main>
 <div class="top"><div><h1>Tester 测试环境报告</h1><p class="subtitle">运行时间：$run_time（北京时间） · $project_count 个项目$version_line</p></div><div class="actions"><label class="log-language" for="log-language">项目日志语言 <select id="log-language"><option value="zh">中文</option><option value="en">English</option></select></label><a class="detail report-center-return" href="/report/">返回报告中心</a><a class="detail" href="/">手动测试</a><a class="detail" href="full.html">查看 Playwright 详细报告 →</a></div></div>
 <div class="totals"><div class="total"><span>用例总数</span><b>$total</b></div><div class="total"><span>通过</span><b>$passed</b></div><div class="total"><span>失败</span><b>$failed</b></div><div class="total"><span>跳过</span><b>$skipped</b></div></div>
 ${failure_groups}
 <section class="skip-breakdown"><h2>跳过分类</h2><p class="hint">按跳过原因归类；即使代码调用了 skip，也可能是环境或测试前提不足。这些用例均不计入通过。</p>
 ${skip_groups}</section>
-<p class="hint">按项目查看结果，点击项目名称展开用例；错误步骤和附件请打开详细报告。</p>
+<section id="screenshots">
+<strong>操作截图 · $shot_cases 条用例 · $shot_total 张图</strong>
+<label><input type="checkbox" id="shots-only" $disabled>只看有截图或采集失败的用例</label>
+</section>
+<p class="hint">可分享 $shared 张，受限 $restricted 张，采集失败 $missed 次。本批次未录制视频。</p>
+<dialog id="gallery" aria-labelledby="gallery-title" data-run="$stamp">
+<header><h2 id="gallery-title"></h2><form method="dialog"><button autofocus>关闭</button></form></header>
+<div id="gallery-body"><div id="gallery-steps"></div><div id="gallery-view" aria-live="polite"></div></div>
+<footer><button type="button" id="gallery-prev">← 上一张</button><span id="gallery-counter" aria-live="polite"></span><button type="button" id="gallery-next">下一张 →</button></footer>
+</dialog>
 ${projects}
 </main><script>
 (() => {
@@ -510,9 +532,14 @@ ${projects}
   picker.addEventListener('change', () => choose(picker.value));
   choose(saved);
 })();
-</script></body></html>
+</script><script>$gallery_js</script></body></html>
 ''').substitute(
         stamp=stamp,
+        gallery_js=Path(__file__).with_name('report-gallery.js').read_text(encoding='utf-8'),
+        gallery_css=Path(__file__).with_name('report-gallery.css').read_text(encoding='utf-8'),
+        shot_total=stats['total'], shot_cases=stats['cases'], shared=stats['shared'],
+        restricted=stats['total'] - stats['shared'], missed=stats['missed'],
+        disabled='' if stats['total'] or stats['missed'] else 'disabled',
         run_time=public_text(run_time, secrets),
         version_line=public_text(version_line, secrets),
         project_count=len(groups),
@@ -529,6 +556,8 @@ ${projects}
         raise ValueError('Configured secret remains in project report')
     if any(pattern.search(encoded) for pattern in SECRET_SHAPES):
         raise ValueError('Key-shaped value remains in project report')
+    if directory is not None:
+        (directory / 'screenshots.json').write_text(json.dumps(stats), encoding='utf-8')
     return page
 
 
@@ -538,8 +567,8 @@ def main() -> None:
     parser.add_argument('--stamp', required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    page = render(args.junit, args.stamp)
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    page = render(args.junit, args.stamp, args.output.parent)
     write_error_exports(args.junit, args.output.parent / 'errors')
     write_project_logs(args.junit, args.stamp, args.output.parent / 'logs')
     fd, temporary = tempfile.mkstemp(prefix='.project-index.', dir=args.output.parent)

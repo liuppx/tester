@@ -11,6 +11,7 @@
  * layout renders AdminSidebar), Header language dropdown, UserWorkspaceEntryRedirect,
  * WorkspaceModels, and TopUp/QuotaPage.
  */
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 import { seedWalletSession } from '../helpers/session';
@@ -54,6 +55,7 @@ test(
     }
     await expect(nav.getByText(/模型报价|比较报价|Model offers|Compare offers/i)).toHaveCount(0);
     await recorder.step(page, '已鉴权侧栏导航分组');
+    await captureStep(nav, '工作台菜单分组');
   },
 );
 
@@ -84,6 +86,7 @@ test(
     const modelItem = nav.getByText(/模型中心|Model Center/).first();
     await expect(modelItem).toBeVisible();
     const switchToChinese = /Model Center/.test(await modelItem.innerText());
+    await captureStep(nav, '切换语言前的导航');
     await page
       .getByText(switchToChinese ? '中文' : 'English', { exact: true })
       .first()
@@ -94,6 +97,7 @@ test(
       nav.getByText(switchToChinese ? '令牌' : 'API Tokens', { exact: true }),
     ).toBeVisible();
     await recorder.step(page, '语言切换生效');
+    await captureStep(nav, '切换语言后的导航');
   },
 );
 

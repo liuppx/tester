@@ -1137,6 +1137,15 @@ components:
             project: {$ref: '#/components/schemas/Scope'}
             started_at: {$ref: '#/components/schemas/NullableString'}
             report: {type: string, format: uri-reference}
+            screenshots:
+              type: object
+              description: 发布时的截图记录统计。历史批次没有索引时省略。图片沿用本批次的附件权限。
+              required: [total, shared, cases, missed]
+              properties:
+                total: {type: integer, minimum: 0, description: 已采集截图数，重试分开计算}
+                shared: {type: integer, minimum: 0, description: 可通过本批次分享链接查看的截图数}
+                cases: {type: integer, minimum: 0, description: 有截图的用例数}
+                missed: {type: integer, minimum: 0, description: 关键步骤截图采集失败次数}
     TaskRecord:
       type: object
       properties:

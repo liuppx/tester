@@ -21,6 +21,7 @@ import xml.etree.ElementTree as ET
 
 
 SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
 STAMP = '2026-10-13_03-00-01+0800'
 FINISHED = '2026-10-13T03:10:01+08:00'
 REPORT_URL = 'https://tester.example.com/report/'
@@ -267,6 +268,69 @@ class PublicationTests(unittest.TestCase):
                 self.assertNotIn('description', shared.info)
                 self.assertEqual(shared.getpixel((0, 0))[1:], (20, 30))
 
+    def test_step_screenshots_require_matching_attempt_and_reviewed_spec(self):
+        from PIL import Image
+
+        tests = []
+        for i in range(7):
+            buffer = io.BytesIO()
+            Image.new('RGB', (12, 9), (i, 30, 60)).save(buffer, format='PNG')
+            image = self.file_attachment('步骤 · 保存成功', 'image/png', 'png', buffer.getvalue())
+            annotations = [{'type': 'step-screenshot', 'description': '保存成功'}]
+            test = {'projectName': 'project', 'title': str(i),
+                    'location': {'file': 'products/project/tests/project-ui.spec.ts'},
+                    'results': [{'status': 'passed', 'attachments': [image], 'annotations': annotations}]}
+            if i == 1:
+                test['tags'] = ['@private-screenshot']
+            if i == 2:
+                annotations[0]['description'] = '其他步骤'
+            if i == 3:
+                test['location']['file'] = 'products/project/tests/unknown.spec.ts'
+            if i == 4:
+                annotations.append({'type': 'private-screenshot'})
+            if i == 5:
+                del test['results'][0]['status']
+            if i == 6:
+                annotations.append({'type': 'custom-screenshot-mask'})
+            tests.append(test)
+        # Only the cropped and masked step can be shared. Playwright's later
+        # automatic failure image does not inherit any of its locator masks.
+        attempt = tests[0]['results'][0]
+        attempt['status'] = 'failed'
+        attempt['annotations'].append({'type': 'step-requires-mask'})
+        buffer = io.BytesIO()
+        Image.new('RGB', (12, 9), 'white').save(buffer, format='PNG')
+        attempt['attachments'].append(self.file_attachment('screenshot', 'image/png', 'png', buffer.getvalue()))
+        result = self.publish_fixture([], tests=tests, policy='masked-v1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public = self.root / 'public/runs' / STAMP
+        self.assertEqual(len(list((self.root / 'private' / STAMP / 'data').glob('*.png'))), 8)
+        self.assertEqual(list((public / 'data').glob('*.png')),
+                         [public / tests[0]['results'][0]['attachments'][0]['path']])
+
+    def test_gallery_distinguishes_retries_restrictions_missing_and_failed_capture(self):
+        from PIL import Image
+        def image(color):
+            buf = io.BytesIO()
+            Image.new('RGB', (10, 9), color).save(buf, format='PNG')
+            return self.file_attachment('screenshot', 'image/png', 'png', buf.getvalue())
+        allowed, private = image('red'), image('blue')
+        tests = [{'projectName': 'chat', 'title': 'first', 'location': {'file': 'products/chat/tests/a.spec.ts'},
+                  'results': [{'status': 'failed', 'attachments': [allowed, allowed]},
+                              {'status': 'passed', 'attachments': [private], 'annotations': [
+                                  {'type': 'step-capture-failed', 'description': '<unexpected>'}]}]}]
+        result = self.publish_fixture([], tests=tests, policy='masked-v1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        directory = self.root / 'public/runs' / STAMP
+        page = project_report.render(self.junit, STAMP, directory)
+        self.assertEqual(json.loads((directory / 'screenshots.json').read_text()),
+                         {'total': 2, 'shared': 1, 'cases': 1, 'missed': 1})
+        self.assertIn('截图 2 · 1 受限 · 1 采集失败', page)
+        self.assertIn('未采集', page)
+        self.assertNotIn('<unexpected>', page)
+        self.assertIn('&quot;attempt&quot;:2', page)
+        self.assertNotIn(str(self.root), page)
+
     def test_screenshots_archived_once_reviewed_after_publication_and_context_redacted(self):
         from PIL import Image
         buffer = io.BytesIO()
@@ -445,7 +509,8 @@ class RunnerTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         for source in SCRIPTS.glob('*.py'):
             shutil.copyfile(source, scripts / source.name)
-        shutil.copyfile(SCRIPTS / 'report-language.js', scripts / 'report-language.js')
+        for asset in ('report-language.js', 'report-gallery.js', 'report-gallery.css'):
+            shutil.copyfile(SCRIPTS / asset, scripts / asset)
         # The real translator is exercised above; this fixture checks the runner's
         # publication sequence without running Playwright test collection.
         (scripts / 'publish-bilingual-report.py').write_text('''

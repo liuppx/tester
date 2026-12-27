@@ -531,7 +531,7 @@ def latest_summary(project: str) -> dict | None:
 
 
 def load_report_history(limit: int = 30) -> list[dict]:
-    """Index published summaries in SQLite and return safe API-backed links."""
+    """Index published summaries in PostgreSQL and return safe API-backed links."""
     sources = [(FULL, PUBLIC / "runs")]
     sources.extend((project, PUBLIC / "projects" / project / "runs") for project in PROJECTS)
     fields = ("status", "started_at", "finished_at", "tests", "passed", "failed", "skipped")
@@ -583,6 +583,18 @@ def load_report_history(limit: int = 30) -> list[dict]:
         record["project"] = project
         record["run"] = run
         record["report"] = f"/report/{storage_path}/index.html"
+        # Older publications have no screenshot index. Absence is not zero.
+        stats_file = published_report_file(f"{storage_path}/screenshots.json")
+        if stats_file:
+            try:
+                counts = json.loads(stats_file.read_text(encoding="utf-8"))
+                keys = ("total", "shared", "cases", "missed")
+                if (isinstance(counts, dict)
+                        and all(type(counts.get(key)) is int and counts[key] >= 0 for key in keys)
+                        and max(counts["cases"], counts["shared"]) <= counts["total"]):
+                    record["screenshots"] = {key: counts[key] for key in keys}
+            except (OSError, ValueError):
+                pass
         entries.append(record)
     return entries
 

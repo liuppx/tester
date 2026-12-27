@@ -19,6 +19,7 @@
  * command) and components/FilePreviewDialog.vue (class file-preview-dialog,
  * .preview-textarea for text mode).
  */
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import type { Page } from '@playwright/test';
@@ -79,6 +80,7 @@ test(localizedTitle("【文件管理 UI / UI】 WH-UI-010 文件预览对话框"
       timeout: 20_000,
     });
     await recorder.step(page, `上传文件 ${fileName}`);
+    await captureStep(rowByName(page, fileName).first(), '上传待预览的测试文件');
 
     await rowMenuAction(page, fileName, '预览');
     const dialog = page.locator('.file-preview-dialog');
@@ -88,6 +90,7 @@ test(localizedTitle("【文件管理 UI / UI】 WH-UI-010 文件预览对话框"
       timeout: 15_000,
     });
     await recorder.step(page, '文件预览对话框显示内容');
+    await captureStep(dialog, '预览内容与上传文件一致');
   } finally {
     await cleanup(page, [fileName]);
   }
@@ -125,6 +128,7 @@ test(localizedTitle("【文件管理 UI / UI】 WH-UI-011 文件表视图/排序
       .poll(orderOfOurFiles, { timeout: 10_000 })
       .toEqual([names[0], names[1], names[2]]);
     await recorder.step(page, '按名称升序排序');
+    await captureStep(page.locator('.el-table').first(), '按名称升序展示文件');
 
     await nameHeader.locator('.cell').click();
     await expect(nameHeader).toHaveClass(/descending/, { timeout: 10_000 });
@@ -132,6 +136,7 @@ test(localizedTitle("【文件管理 UI / UI】 WH-UI-011 文件表视图/排序
       .poll(orderOfOurFiles, { timeout: 10_000 })
       .toEqual([names[2], names[1], names[0]]);
     await recorder.step(page, '按名称降序排序');
+    await captureStep(page.locator('.el-table').first(), '按名称降序展示文件');
   } finally {
     await cleanup(page, names);
   }
@@ -160,6 +165,7 @@ test(localizedTitle("【文件管理 UI / UI】 WH-UI-013 上传重名文件的�
       timeout: 20_000,
     });
     await recorder.step(page, '首次上传');
+    await captureStep(rowByName(page, fileName).first(), '首次上传的文件');
 
     // second upload, same name, different content
     await fileInput.setInputFiles({
@@ -175,6 +181,7 @@ test(localizedTitle("【文件管理 UI / UI】 WH-UI-013 上传重名文件的�
 
     // conflict handling = overwrite in place: exactly one row for that name.
     await expect(rowByName(page, fileName)).toHaveCount(1, { timeout: 15_000 });
+    await captureStep(page.locator('.el-table').first(), '同名上传后只有一条记录');
 
     // and the stored content is the latest upload.
     const content = await page.evaluate(async (file: string) => {

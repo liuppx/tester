@@ -16,6 +16,7 @@
  * restore state from chrome.storage.local. If this fails, a real user
  * could lose their wallet on a browser restart.
  */
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect } from '../fixtures';
 
@@ -39,6 +40,7 @@ test(localizedTitle("【安全与备份恢复 / UI】 WL-UI-023 锁定 + 解锁 
     // -- Step 2: lock from the header menu ------------------------------
     await byId(popup, 'walletHeaderMenuBtn').click();
     await expect(byId(popup, 'walletHeaderMenuBtn')).toHaveAttribute('aria-expanded', 'true');
+    await captureStep(byId(popup, 'lockWalletBtn'), '钱包菜单中的锁屏入口');
     await recorder.step(popup, '钱包菜单展开（点锁屏）', {
       note: '右上角三点菜单；点击"锁屏钱包"立即锁住。',
     });
@@ -48,6 +50,7 @@ test(localizedTitle("【安全与备份恢复 / UI】 WL-UI-023 锁定 + 解锁 
     await popup.close();
     const locked = await openPopup(ctx.context, ctx.extensionId);
     await byId(locked, 'unlockPage').waitFor({ state: 'visible', timeout: 15_000 });
+    await captureStep(byId(locked, 'unlockPage'), '重新打开钱包后需要解锁', [byId(locked, 'unlockPassword')]);
     await recorder.step(locked, '解锁页（重新打开弹窗）', {
       note: '锁屏后弹窗需输入密码。',
     });
@@ -56,6 +59,7 @@ test(localizedTitle("【安全与备份恢复 / UI】 WL-UI-023 锁定 + 解锁 
     await byId(locked, 'unlockPassword').fill('incorrect-password');
     await byId(locked, 'unlockBtn').click();
     await expect(byId(locked, 'globalToast')).toContainText('密码错误', { timeout: 10_000 });
+    await captureStep(byId(locked, 'globalToast'), '错误密码提示');
     await recorder.step(locked, '输错密码 → 红色 toast "密码错误"', {
       note: '错误输入只提示，不清空密码框，方便用户直接改正。',
     });
@@ -106,6 +110,7 @@ test(localizedTitle("【安全与备份恢复 / UI】 WL-UI-023 锁定 + 解锁 
     // And the global waiting overlay should not be stuck — if it is, the
     // background never finished re-hydrating.
     await expect(byId(afterKill, 'globalWaitingOverlay')).toBeHidden();
+    await captureStep(byId(afterKill, 'walletPage'), '重启扩展并解锁后恢复原账户', [byId(afterKill, 'accountAddress')]);
   } finally {
     await teardownWalletContext(ctx);
   }
@@ -141,6 +146,7 @@ test(localizedTitle("【错误、异常与安全边界 / UI】 WL-UI-034 连续�
       await expect(byId(locked, 'globalToast')).toContainText('密码错误', { timeout: 10_000 });
       // The input is NOT cleared — the user can correct their typo in place.
       await expect(byId(locked, 'unlockPassword')).toHaveValue(wrong);
+      await captureStep(byId(locked, 'unlockPage'), '密码错误后保留解锁页面', [byId(locked, 'unlockPassword')]);
       // Still locked — no leak into the wallet page.
       await expect(byId(locked, 'walletPage')).toBeHidden();
       await expect(byId(locked, 'unlockPage')).toBeVisible();
@@ -152,6 +158,7 @@ test(localizedTitle("【错误、异常与安全边界 / UI】 WL-UI-034 连续�
     await byId(locked, 'unlockBtn').click();
     await byId(locked, 'walletPage').waitFor({ state: 'visible', timeout: 15_000 });
     await recorder.step(locked, '多次失败后正确密码仍可解锁');
+    await captureStep(byId(locked, 'walletPage'), '使用正确密码后恢复钱包', [byId(locked, 'accountAddress')]);
   } finally {
     await teardownWalletContext(ctx);
   }

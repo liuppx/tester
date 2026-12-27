@@ -44,6 +44,22 @@ test('订单详情展示归属', async ({ page }, info) => {
 
 新增规则时用合成数据验证一次失败路径，分别检查管理员报告和分享报告，确认预期遮挡、普通页面证据与受限附件的可见性。详见[报告运维手册](../operations/reports.md#自动分享规则)。
 
+### 关键步骤截图
+
+第一阶段仅在 Wallet、Warehouse、Router、Project 中使用 `shared/screenshots.ts` 的 `captureStep`。优先记录用户能看到的状态变化，例如上传后的文件行、排序结果或重新打开弹窗后的状态。保留业务断言，选择能说明结果的最小可见区域。使用固定短标签，不要拼接文件内容、账号或地址。
+
+```ts
+import { captureStep } from '../../../shared/screenshots';
+
+await expect(dialog).toBeVisible();
+await expect(dialog.getByRole('button', { name: '保存' })).toBeEnabled();
+await captureStep(dialog, '确认保存前的设置', [dialog.getByLabel('邮箱')]);
+```
+
+第三个参数可省略。传入的遮挡元素必须可见，定位或截图失败时记录 `step-capture-failed`，不会退回整页截图。同一次执行的自动失败截图不会继承额外的遮挡，发布时只供管理员查看。若敏感内容可能在调用前出现，应提前禁用自动截图。标有 `@private-screenshot` 的用例跳过步骤采集。
+
+新增试点文件时，先检查成功、失败、重试三种画面及遮挡效果，再按需将文件登记到 `scripts/publish-sanitized-report.py` 的 `STEP_SPECS`。未登记的步骤图只做私有归档。不要为截图增加固定等待时间，也不要用截图替代业务断言。采集截图不改变用例的真实度分类。
+
 ## 脑图解析格式
 
 控制服务从产品 Markdown 读取二级标题作为功能模块，读取以下格式的三级标题作为用例节点：

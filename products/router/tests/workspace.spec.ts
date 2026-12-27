@@ -14,6 +14,7 @@
  *
  * Selectors verified against router `web/src/pages/**` + `web/src/App.jsx`.
  */
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 
@@ -47,6 +48,7 @@ test(localizedTitle("【管理后台与工作台 / UI】 为经过身份验证�
   await expect(page.locator('.router-list-table')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: /新增令牌|Add API Token/ })).toBeVisible();
   await recorder.step(page, '工作台 · 令牌列表');
+  await captureStep(page.getByRole('button', { name: /新增令牌|Add API Token/ }), '令牌创建入口');
 
   // --- 日志 (logs) ---------------------------------------------------------
   await page.goto(`${baseURL}/workspace/log`, { waitUntil: 'domcontentloaded' });
@@ -54,6 +56,7 @@ test(localizedTitle("【管理后台与工作台 / UI】 为经过身份验证�
   // hidden; the page renders the user's own call log (LogsTable → `.router-log-table`).
   await expect(page.locator('.router-log-table').first()).toBeVisible({ timeout: 15_000 });
   await recorder.step(page, '工作台 · 个人调用日志');
+  await captureStep(page.locator('.router-log-table').first().locator('thead').first(), '个人调用日志表头');
 });
 
 // RT-UI-021 (P1) — service-purchase page renders the package + balance sections.
@@ -79,4 +82,5 @@ test(localizedTitle("【管理后台与工作台 / UI】 服务购买页面呈�
     page.getByRole('tab', { name: /支付记录|Payment Records/ }).first(),
   ).toBeVisible();
   await recorder.step(page, '服务购买页 · 套餐区与余额充值区');
+  await captureStep(page.locator('#pricing-package-section'), '服务购买页的可选套餐');
 });

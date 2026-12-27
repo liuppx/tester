@@ -1,3 +1,4 @@
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect } from '../fixtures';
 import { loadWalletContext, teardownWalletContext } from '../helpers/extension';
@@ -9,7 +10,7 @@ test(
     '【钱包身份 / UI】 WL-UI-152 通行密钥列表可进入简化的添加页',
     'WL-UI-152: open simplified passkey registration from the list',
   ),
-  async ({}, testInfo) => {
+  async () => {
     const ctx = await loadWalletContext();
     try {
       await stubPublicEndpoints(ctx.context);
@@ -25,6 +26,7 @@ test(
       await expect(list.locator('#walletIdentityPasskeyListPage')).toHaveCount(1);
       await expect(list.locator('#refreshWalletIdentityPasskeysBtn')).toBeVisible();
       await expect(form).toBeHidden();
+      await captureStep(list.locator('.page-header'), '通行密钥管理入口');
       await add.click();
       await expect(list).toBeHidden();
       await expect(form).toBeVisible();
@@ -48,15 +50,14 @@ test(
       expect(hintBounds!.y + hintBounds!.height).toBeLessThanOrEqual(submitBounds!.y);
       expect(submitBounds!.y + submitBounds!.height).toBeLessThanOrEqual(600);
       expect(await form.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      await testInfo.attach('passkey-add-380x600', {
-        body: await popup.screenshot(), contentType: 'image/png',
-      });
+      await captureStep(form, '添加通行密钥的说明和按钮', [name]);
 
       await form.locator('.back-btn').click();
       await expect(list).toBeVisible();
       await expect(form).toBeHidden();
       await add.click();
       await expect(name).toHaveValue('');
+      await captureStep(form, '再次进入后名称已清空');
     } finally {
       await teardownWalletContext(ctx);
     }
