@@ -15,6 +15,7 @@ import secrets
 import tester_database
 import report_shares
 import report_attachments
+import report_videos
 import subprocess
 import sys
 import tempfile
@@ -530,7 +531,7 @@ def latest_summary(project: str) -> dict | None:
         return None
 
 
-def load_report_history(limit: int = 30) -> list[dict]:
+def load_report_history(limit: int = 30, *, include_videos: bool = False) -> list[dict]:
     """Index published summaries in PostgreSQL and return safe API-backed links."""
     sources = [(FULL, PUBLIC / "runs")]
     sources.extend((project, PUBLIC / "projects" / project / "runs") for project in PROJECTS)
@@ -595,12 +596,18 @@ def load_report_history(limit: int = 30) -> list[dict]:
                     record["screenshots"] = {key: counts[key] for key in keys}
             except (OSError, ValueError):
                 pass
+        if include_videos and published_report_file(f"{storage_path}/summary.json"):
+            clips = report_videos.list_videos(PRIVATE.parent, storage_path)
+            if clips:
+                record["videos"] = clips
         entries.append(record)
     return entries
 
 
 def published_report_file(relative_path: str) -> Path | None:
     """Resolve a published report file without permitting traversal or symlinks."""
+    if relative_path.lower().endswith(".webm"):
+        return None  # Video access always goes through the admin-only endpoint.
     if not relative_path or "\\" in relative_path or "\x00" in relative_path:
         return None
     parts = relative_path.split("/")
@@ -1126,11 +1133,21 @@ class Handler(BaseHTTPRequestHandler):
             topology = json.loads((REPO / "docs/project-dependency-map.json").read_text(encoding="utf-8"))
             self.json_reply(200, topology)
             return
-        if path == "/api/reports":
-            if not self.current_session():
+        if path == "/api/reports" or path.startswith("/api/reports/videos/"):
+            current = self.current_session()
+            if not current:
                 self.json_reply(401, {"error": "需要钱包身份登录"})
                 return
-            self.json_reply(200, {"reports": load_report_history(limit=200)})
+            admin = current[2]["role"] == "admin"
+            if path == "/api/reports":
+                self.json_reply(200, {"reports": load_report_history(limit=200, include_videos=admin)})
+                return
+            scope, _, name = path.removeprefix("/api/reports/videos/").rpartition("/")
+            clip = report_videos.video_file(PRIVATE.parent, scope, name) if admin else None
+            if clip is None or not published_report_file(scope + "/summary.json"):
+                self.json_reply(404, {"error": "录像不存在或已过期"})
+                return
+            self.send_video(clip)
             return
         if path.startswith("/api/reports/files/"):
             current = self.current_session()
@@ -1507,6 +1524,46 @@ class Handler(BaseHTTPRequestHandler):
             self.json_reply(404, {"error": "报告文件不存在"})
             return
         self.send_report_file(target)
+
+    def send_video(self, target: Path) -> None:
+        try:
+            stream = target.open("rb")
+        except OSError:
+            self.json_reply(404, {"error": "录像不存在或已过期"})
+            return
+        with stream:
+            size = os.fstat(stream.fileno()).st_size
+            requested = self.headers.get("Range")
+            start, end = 0, size - 1
+            if requested is not None:
+                try:
+                    start, end = report_videos.byte_range(requested, size)
+                except ValueError:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "private, no-store")
+                    self.end_headers()
+                    return
+            self.send_response(206 if requested is not None else 200)
+            if requested is not None:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", "video/webm")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Cache-Control", "private, no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            stream.seek(start)
+            remaining = end - start + 1
+            try:
+                while remaining and (chunk := stream.read(min(remaining, 64 * 1024))):
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # Normal when seeking or closing a video.
 
     def send_report_file(self, target: Path) -> None:
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"

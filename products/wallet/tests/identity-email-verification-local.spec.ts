@@ -4,7 +4,7 @@
  * receives Node's SMTP message in Mailpit, then resumes the actual extension popup.
  */
 import { randomBytes } from 'node:crypto';
-import type { APIRequestContext, BrowserContext, CDPSession } from '@playwright/test';
+import type { BrowserContext, CDPSession, Page } from '@playwright/test';
 import { localizedTitle } from '../../../shared/title';
 import { envFor, test, expect } from '../fixtures';
 import { loadWalletContext, teardownWalletContext } from '../helpers/extension';
@@ -170,36 +170,29 @@ function isLoopback(hostname: string): boolean {
   return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname.toLowerCase());
 }
 
-async function readLatestMailpitCode(
-  request: APIRequestContext,
-  mailpitUrl: string,
-  email: string,
-  sinceMs: number,
-): Promise<{ id: string; code: string }> {
-  const deadline = Date.now() + 30_000;
-  const query = encodeURIComponent(`to:${email}`);
-  while (Date.now() < deadline) {
-    const response = await request.get(`${mailpitUrl}/api/v1/search?query=${query}&limit=5`);
-    if (response.ok()) {
-      const body = (await response.json()) as {
-        messages?: Array<{ ID: string; Created?: string }>;
-      };
-      const messages = (body.messages ?? []).filter(
-        (message) => Date.parse(message.Created ?? '') >= sinceMs - 1000,
-      );
-      for (const message of messages) {
-        const detail = await request.get(`${mailpitUrl}/api/v1/message/${message.ID}`);
-        if (!detail.ok()) continue;
-        const content = (await detail.json()) as { Subject?: string; Text?: string; HTML?: string };
-        const code = `${content.Subject ?? ''}\n${content.Text ?? ''}\n${content.HTML ?? ''}`.match(
-          /\b\d{6}\b/,
-        )?.[0];
-        if (code) return { id: message.ID, code };
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`No new verification email for ${email} appeared in local Mailpit`);
+// Mailpit lists verification codes in subjects as well as message bodies.
+// Only retain named steps, never the inbox, an extension screen or a trace.
+test.use({ screenshot: 'off', trace: 'off', video: 'off' });
+
+async function readMailpitCode(inbox: Page, email: string): Promise<string> {
+  // The recipient is generated once per attempt. Never open an unrelated
+  // message, even if Mailpit is receiving mail from other tests concurrently.
+  const search = inbox.getByPlaceholder('Search mailbox');
+  await search.fill(`to:${email}`);
+  await search.press('Enter');
+  await inbox.waitForURL(
+    (url) => url.pathname.endsWith('/search') && url.searchParams.get('q') === `to:${email}`,
+  );
+  const message = inbox.locator('a.message').filter({ hasText: email });
+  await expect(message).toHaveCount(1, { timeout: 30_000 });
+  await message.click();
+  await inbox.locator('#nav-plain-text-tab').click();
+  const body = inbox.locator('#nav-plain-text .text-view');
+  await expect(body).toBeVisible();
+  // Do not include body text or the code in an assertion failure.
+  const code = (await body.innerText()).match(/\b\d{6}\b/)?.[0];
+  if (!code) throw new Error('The delivered email has no visible verification code');
+  return code;
 }
 
 test(
@@ -207,7 +200,7 @@ test(
     '【钱包身份 / 本地源码集成】 WL-ID-002 通过 Node SMTP 和 Mailpit 查收验证码后继续验证',
     'WL-ID-002: receive local Node email in Mailpit and resume verification in Wallet',
   ),
-  async ({ recorder }) => {
+  async () => {
     test.setTimeout(120_000);
     test.skip(process.env.TESTER_LOCAL_SOURCE_MODE !== '1', 'Requires Tester local-source mode');
     test.skip(process.env.TEST_ENV !== 'local', 'Requires TEST_ENV=local');
@@ -222,7 +215,7 @@ test(
 
     const api = await (await import('@playwright/test')).request.newContext({ baseURL: nodeUrl });
     let ctx: Awaited<ReturnType<typeof loadWalletContext>> | undefined;
-    let inbox: import('@playwright/test').Page | undefined;
+    let inbox: Page | undefined;
     let cdp: CDPSession | undefined;
     try {
       const health = await api.get('/api/v1/public/health').catch(() => null);
@@ -239,7 +232,6 @@ test(
 
       const setupPopup = await createAndUnlockWallet(ctx.context, ctx.extensionId, { password });
       await selectWalletLanguage(setupPopup, 'zh-CN');
-      await recorder.step(setupPopup, '使用真实钱包扩展创建并解锁一次性测试钱包');
       await setupPopup.close();
       let opened = await openToolbarPopup(ctx.context, ctx.extensionId);
       let popup = opened.popup;
@@ -272,7 +264,6 @@ test(
         'wallet password prompt',
       );
       await popupFill(popup, '#passwordPromptInput', password);
-      const requestedAt = Date.now();
       await popupClick(popup, '#passwordPromptConfirm');
       await waitFor(
         () => popupVisible(popup, '#identityInputModal'),
@@ -280,11 +271,8 @@ test(
         'Node verification request to complete',
       );
 
-      const message = await readLatestMailpitCode(api, mailpitUrl, email, requestedAt);
       inbox = await ctx.context.newPage();
-      await inbox.goto(`${mailpitUrl}/api/v1/message/${message.id}`);
-      await expect(inbox.locator('body')).toContainText(message.code);
-      await recorder.step(inbox, '在真实 Mailpit 收件箱中打开 Node 通过 SMTP 投递的本次验证码');
+      await inbox.goto(`${mailpitUrl}/`);
       await waitFor(
         async () => {
           const { targetInfos } = await cdp!.send('Target.getTargets');
@@ -293,6 +281,8 @@ test(
         Boolean,
         'Chrome to close the action popup when switching to Mailpit',
       );
+      const code = await test.step('在 Mailpit 搜索收件人并打开本次验证邮件', () =>
+        readMailpitCode(inbox!, email));
       await inbox.close();
       inbox = undefined;
       await cdp.detach().catch(() => {});
@@ -310,14 +300,14 @@ test(
         `(() => ({ button: document.querySelector('#walletIdentityVerifyBtn')?.textContent?.trim() || '', email: document.querySelector('#walletIdentityStatusText')?.textContent || '' }))()`,
       );
       expect(state.button).toBe('继续验证');
-      expect(state.email).toContain(email);
+      expect(state.email.includes(email)).toBe(true);
       await popupClick(popup, '#walletIdentityVerifyBtn');
       await waitFor(
         () => popupVisible(popup, '#identityInputModal'),
         Boolean,
         'resumed Node verification transaction',
       );
-      await popupFill(popup, '#identityInputValue', message.code);
+      await popupFill(popup, '#identityInputValue', code);
       await popupClick(popup, '#confirmIdentityInputBtn');
       await waitFor(
         () =>

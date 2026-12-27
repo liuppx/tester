@@ -268,6 +268,60 @@ class TesterControlTests(unittest.TestCase):
         self.assertIsNone(control.published_report_file("../private.html"))
         self.assertIsNone(control.published_report_file("private.html"))
 
+    def test_admin_private_video_metadata_access_and_seek(self):
+        control = self.module
+        run = "2026-12-27_18-17-27+0800"
+        scope = "runs/" + run
+        published = control.PUBLIC / scope
+        published.mkdir(parents=True)
+        video_dir = control.PRIVATE.parent / run / 'videos'
+        video_dir.mkdir(parents=True)
+        name = 'WH-UI-035-0.webm'
+        (video_dir / name).write_bytes(b'0123456789')
+        server = ThreadingHTTPServer(("127.0.0.1", 0), control.Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}/api/reports"
+        path = f"/videos/{scope}/{name}"
+
+        def get(suffix, status=200, byte_range=None):
+            headers = {"Range": byte_range} if byte_range else {}
+            try:
+                response = urlopen(Request(base + suffix, headers=headers), timeout=3)
+            except HTTPError as exc:
+                response = exc
+            with response:
+                self.assertEqual(response.status, status)
+                return response.read(), response.headers
+
+        with patch.object(control.Handler, 'current_session', return_value=None) as session, \
+             patch.object(control.report_shares, 'lookup_report_share', return_value={'storage_path': scope}):
+            get(path, 401)
+            session.return_value = ("id", {}, {"role": "admin"})
+            get(path, 404)
+            (published / 'summary.json').write_text(json.dumps({
+                'run': run, 'status': 'failed', 'tests': 1, 'failed': 1, 'passed': 0, 'skipped': 0,
+                'finished_at': '2026-12-27T19:47:38+08:00',
+            }))
+            self.assertNotIn('videos', control.load_report_history()[0])
+            self.assertEqual(json.loads(get('')[0])['reports'][0]['videos'][0]['url'], '/api/reports' + path)
+            self.assertEqual(get(path)[0], b'0123456789')
+            data, headers = get(path, 206, 'bytes=2-4')
+            self.assertEqual(data, b'234')
+            self.assertEqual(headers['Content-Range'], 'bytes 2-4/10')
+            self.assertEqual(headers['Content-Type'], 'video/webm')
+            self.assertIn('no-store', headers['Cache-Control'])
+            self.assertEqual(get(path, 416, 'bytes=15-')[1]['Content-Range'], 'bytes */10')
+            # Even misplaced raw clips must stay outside all ordinary file routes.
+            (published / 'videos').mkdir()
+            (published / 'videos' / name).write_bytes(b'private')
+            get('/shared/example/' + scope + '/videos/' + name, 404)
+            get('/files/' + scope + '/videos/' + name, 404)
+            session.return_value = ("id", {}, {"role": "member"})
+            get(path, 404)
+            self.assertNotIn('videos', json.loads(get('')[0])['reports'][0])
+
     def test_private_images_require_admin_and_share_reads_only_reviewed_copy(self):
         control = self.module
         run = "2026-12-16_16-24-34+0800"

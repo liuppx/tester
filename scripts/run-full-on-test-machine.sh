@@ -124,16 +124,31 @@ else
     write_attempt 'running: full Tester suite' running
 fi
 
+unset TESTER_FAILURE_VIDEO_DIR
+videos="$runner_home/scripts/report_videos.py"
+# The lock is held here, including during cleanup of interrupted captures.
+if ! python3 "$videos" "$private_root" --public "$public_root"; then
+    echo 'Warning: video cleanup failed; recording disabled for this run.' >&2
+elif [[ "$TESTER_LOCAL_SOURCE_MODE" == 1 && "${TESTER_FAILURE_VIDEO_ENABLED:-true}" == true ]]; then
+    if mkdir -m 700 "$run_dir/.video-staging"; then
+        export TESTER_FAILURE_VIDEO_DIR="$run_dir/.video-staging"
+    fi
+fi
+
 local_services_started=0
 local_state="$run_dir/local-source-state.json"
 local_env="$run_dir/local-source-env.sh"
 cleanup_local_services() {
+    if [[ -n "${TESTER_FAILURE_VIDEO_DIR:-}" ]]; then
+        rm -rf -- "$run_dir/.video-staging" || true
+    fi
     if (( local_services_started == 1 )); then
         python3 "$runner_home/scripts/local-source-services.py" stop all \
             --runtime "${TESTER_LOCAL_RUNTIME_DIR:-$private/control/local-source}" \
             --state "$local_state" --env-output "$local_env" || true
     fi
 }
+trap cleanup_local_services EXIT
 if [[ "$TESTER_LOCAL_SOURCE_MODE" == 1 ]]; then
     local_scope=${project:-all}
     local_args=(start "$local_scope" --source-root "${TESTER_PRODUCT_SOURCE_ROOT:-/root/code}" \
@@ -150,7 +165,6 @@ if [[ "$TESTER_LOCAL_SOURCE_MODE" == 1 ]]; then
     # shellcheck disable=SC1090
     source "$local_env"
     local_services_started=1
-    trap cleanup_local_services EXIT
 fi
 
 playwright_args=(test --config=playwright.safe.config.ts --workers=1)
@@ -325,5 +339,9 @@ for name in ('latest.json', f'runs/{stamp}/summary.json'):
             os.unlink(temp)
 PY
 
+if [[ -n "${TESTER_FAILURE_VIDEO_DIR:-}" ]]; then
+    python3 "$videos" "$private_root" --public "$public_root" --run "$stamp" --project "$project" ||
+        echo 'Warning: failure videos unavailable; test verdict unchanged.' >&2
+fi
 write_attempt "published: test runner exit code $test_rc" published
 exit "$test_rc"

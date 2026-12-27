@@ -672,11 +672,12 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 
 - 优先级:P2
 - 类型:UI
-- 状态:✅ 已实现 — products/router/tests/workspace-nav.spec.ts:99
+- 状态:✅ 已实现 — products/router/tests/workspace-nav.spec.ts
 - 前置条件:已注入钱包会话。
 - 步骤:
   1. 打开 `/workspace/service/models`。
-- 预期结果:刷新按钮 `.workspace-models-refresh` 渲染;可用模型以 `.router-tag` 标签展示(账号无模型时为 `.workspace-models-empty` 友好空态,两者取其一)。
+  2. 点击刷新按钮，检查模型状态请求成功且响应的 `success` 为真。
+- 模型搜索栏应显示刷新入口。至少一张模型卡片应显示状态标签，或页面显示模型目录的空状态。其他区域的标签、加载占位和请求错误提示均不能使检查通过。
 
 ### RT-UI-020 额度总览页展示消费日历
 
@@ -928,8 +929,7 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 优先级:P1
 - 类型:E2E
 - 状态:✅ 已实现 — products/router/tests/redeem.spec.ts
-- 优先级 P1。实现见 `products/router/tests/redeem.spec.ts`。
-- 从 `/workspace/topup` 点击“兑换码”，在弹窗中输入本次生成的无效码并确认。
+- 在 `/workspace/topup` 的额度操作区按可见文字找到「兑换码」或「Redeem code」按钮。点击后在弹窗中输入本次生成的无效码并确认。
 - 检查页面发往 `POST /api/v1/public/user/topup` 的兑换码与输入一致，接口返回兑换码无效，页面展示相同的错误提示。
 
 ### RT-API-038 GET /user/topup/balance/summary 返回余额汇总

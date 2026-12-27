@@ -345,6 +345,52 @@ paths:
                     items: {$ref: '#/components/schemas/Report'}
         '401':
           $ref: '#/components/responses/WalletRequired'
+  /api/reports/videos/{relative_path}:
+    get:
+      tags: [Administration]
+      x-category: admin
+      operationId: getPrivateFailureVideo
+      summary: 管理员读取本地源码批次的失败录像
+      description: |
+        仅管理员钱包会话可以读取报告列表返回的录像 URL。飞书分享和分析令牌不授予访问权。
+        普通成员访问时统一返回 404，不披露录像是否存在。
+        切换播放位置支持单个字节范围，响应禁止缓存。录像最长保留 7 天，空间不足时可能提前清理。
+      security:
+        - WalletSession: []
+      parameters:
+        - name: relative_path
+          in: path
+          required: true
+          description: 批次路径与录像文件名，保留路径中的斜杠。
+          schema: {type: string}
+          example: projects/warehouse/runs/2026-01-01_12-00-00+0800/WH-UI-035-0.webm
+        - name: Range
+          in: header
+          schema: {type: string}
+          example: bytes=0-4095
+      responses:
+        '200':
+          description: 完整录像
+          content:
+            video/webm:
+              schema: {type: string, format: binary}
+        '206':
+          description: 指定字节范围的录像
+          headers:
+            Content-Range:
+              schema: {type: string}
+          content:
+            video/webm:
+              schema: {type: string, format: binary}
+        '401':
+          $ref: '#/components/responses/WalletRequired'
+        '404':
+          $ref: '#/components/responses/ReportFileNotFound'
+        '416':
+          description: 无效、越界或多段范围
+          headers:
+            Content-Range:
+              schema: {type: string}
   /api/reports/files/:
     get:
       tags: [Console]
@@ -1137,6 +1183,17 @@ components:
             project: {$ref: '#/components/schemas/Scope'}
             started_at: {$ref: '#/components/schemas/NullableString'}
             report: {type: string, format: uri-reference}
+            videos:
+              type: array
+              description: 仅在管理员查询且存在可用的私有失败录像时返回。
+              items:
+                type: object
+                required: [case_id, retry, label, url]
+                properties:
+                  case_id: {type: string}
+                  retry: {type: integer, minimum: 0, description: 首次执行为 0}
+                  label: {type: string}
+                  url: {type: string, format: uri-reference}
             screenshots:
               type: object
               description: 发布时的截图记录统计。历史批次没有索引时省略。图片沿用本批次的附件权限。

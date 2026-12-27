@@ -1,3 +1,4 @@
+import { recordInteraction } from '../../../shared/failure-video';
 import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect } from '../fixtures';
@@ -27,10 +28,11 @@ test(
       await expect(list.locator('#refreshWalletIdentityPasskeysBtn')).toBeVisible();
       await expect(form).toBeHidden();
       await captureStep(list.locator('.page-header'), '通行密钥管理入口');
-      await add.click();
-      await expect(list).toBeHidden();
-      await expect(form).toBeVisible();
-
+      await recordInteraction(popup, 'WL-UI-152', async () => {
+        await add.click();
+        await expect(list).toBeHidden();
+        await expect(form).toBeVisible();
+      });
       const name = form.locator('#walletIdentityPasskeyDeviceNameInput');
       await expect(name).toHaveAttribute('type', 'text');
       await expect(form.locator('label[for="walletIdentityPasskeyDeviceNameInput"]')).toHaveText('通行密钥名称（选填）');

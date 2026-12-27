@@ -13,6 +13,8 @@ Tester 的运行配置模板、E2E 环境模板和源码测试依赖图统一放
 
 `TESTER_ENV_FILE` 只是 `runtime.json` 中指向 `.env.local` 的路径，不会重复定义 Playwright 环境变量。两类配置分别由控制服务和 Playwright 读取。
 
+`runtime.json` 的 `TESTER_FAILURE_VIDEO_ENABLED` 控制本地源码批次的[失败录像试点](reports.md#在报告中心查看失败录像)，默认值是字符串 `"true"`，设为 `"false"` 可停止新采集。只对列入试点的四段操作生效，不会给其他测试自动打开录像。
+
 ## 初始化
 
 本地 E2E 环境：

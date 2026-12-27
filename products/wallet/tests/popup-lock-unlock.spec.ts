@@ -68,6 +68,8 @@ test(localizedTitle("【安全与备份恢复 / UI】 WL-UI-023 锁定 + 解锁 
     await byId(locked, 'unlockPassword').fill(TEST_PASSWORD);
     await byId(locked, 'unlockBtn').click();
     await byId(locked, 'walletPage').waitFor({ state: 'visible', timeout: 10_000 });
+    await expect(byId(locked, 'accountAddress')).toBeVisible();
+    await captureStep(byId(locked, 'accountHeader'), '更正密码后回到钱包首页', [byId(locked, 'accountAddress')]);
 
     // -- Step 5: terminate the service worker, prove recovery -----------
     // We need a regular page to attach a CDP session to. Open the popup

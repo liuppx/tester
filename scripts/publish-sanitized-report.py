@@ -27,6 +27,10 @@ ENV_FILES = [
 EMBEDDED_ZIP = re.compile(rb'data:application/zip;base64,([A-Za-z0-9+/=]+)')
 SECRET_NAME = re.compile(r'(KEY|PASS|TOKEN|PRIVATE|SECRET|AUTH)', re.I)
 SECRET_SHAPES = [
+    # Playwright includes filled values in action titles, locators and snippets
+    # even with screenshots and tracing disabled. Also cover Mailpit search URLs.
+    re.compile(rb'\bE2E-password-\d{4}\b'),
+    re.compile(rb'wallet-e2e-[0-9a-f]+(?:@|%40)example\.test\b', re.I),
     re.compile(rb'sk-[A-Za-z0-9_-]{12,}'),
     re.compile(rb'(?:yyak_|yysk_)[A-Za-z0-9_-]{12,}'),
     re.compile(rb'https://open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9_-]+'),
@@ -72,7 +76,7 @@ def assert_clean(data: bytes, secrets: list[bytes]) -> None:
 # These flows can reveal secrets outside known DOM fields. The tag covers
 # individual cases and describe blocks without relying on translated titles.
 PRIVATE_SPEC = re.compile(
-    r'^(?:wallet/(?:custody-|mpc-|popup-(?:import|backup|security|account-detail|send-|token-|create-tron))'
+    r'^(?:wallet/(?:custody-|mpc-|identity-email-verification|popup-(?:import|backup|security|account-detail|send-|token-|create-tron))'
     r'|router/(?:admin-channel|admin-token|personal-|token-|login-ui|topup)'
     r'|warehouse/(?:access-keys|ui-s3|s3-credentials|password-change)'
     r'|chat/(?:router-token|central-passport)|project/(?:admin\.|tokens)'
@@ -83,7 +87,7 @@ PRIVATE_SPEC = re.compile(
 # unrelated attachments, and new specs private until explicitly enrolled.
 STEP_SPECS = {
     'wallet': {'popup-lock-unlock', 'popup-passkey-type-selector'},
-    'warehouse': {'ui-files', 'ui-preview-sort-conflict'},
+    'warehouse': {'ui-files', 'ui-preview-sort-conflict', 'ui-upload-retry'},
     'router': {'workspace-nav', 'workspace'},
     'project': {'dashboard-nav', 'project-ui'},
 }

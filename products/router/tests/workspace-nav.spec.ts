@@ -11,6 +11,7 @@
  * layout renders AdminSidebar), Header language dropdown, UserWorkspaceEntryRedirect,
  * WorkspaceModels, and TopUp/QuotaPage.
  */
+import { recordInteraction } from '../../../shared/failure-video';
 import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
@@ -148,8 +149,8 @@ test(
 // RT-UI-019 (P2)
 test(
   localizedTitle(
-    '【管理后台与工作台 / UI】 模型页面呈现可用模型标签（或空状态）',
-    'the models page renders available-model tags (or an empty state)',
+    '【管理后台与工作台 / UI】 RT-UI-019 模型页面呈现可用模型标签（或空状态）',
+    'RT-UI-019 the models page renders available-model tags (or an empty state)',
   ),
   async ({ page, baseURL, recorder }) => {
     skipIfNoService();
@@ -160,16 +161,27 @@ test(
     await seed(page, baseURL!);
 
     await page.goto(`${baseURL}/workspace/service/models`, { waitUntil: 'domcontentloaded' });
-    // The refresh button always renders (independent of the model fetch).
-    await expect(page.locator('.workspace-models-refresh')).toBeVisible({ timeout: 15_000 });
-    // Models are shown as `.router-tag` chips; when the catalogue is empty a
-    // friendly empty-state renders instead. Accept either.
-    const tags = page.locator('.router-tag');
-    const empty = page.locator('.workspace-models-empty');
-    await expect(async () => {
-      const [t, e] = await Promise.all([tags.count(), empty.count()]);
-      expect(t > 0 || e > 0).toBe(true);
-    }).toPass({ timeout: 15_000 });
+    const toolbar = page.locator('.workspace-models-search-row');
+    await expect(toolbar.locator('.workspace-models-refresh')).toBeVisible({ timeout: 15_000 });
+    await recordInteraction(page, 'RT-UI-019', async () => {
+      const [refresh] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === 'GET' &&
+          new URL(response.url()).pathname === '/api/v1/public/model/status'),
+        toolbar.locator('.workspace-models-refresh').click(),
+      ]);
+      expect(refresh.ok()).toBe(true);
+      expect((await refresh.json()).success).toBe(true);
+      // Tags in the sidebar and header say nothing about the actual catalogue.
+      const status = page.locator('.workspace-model-card-status .router-tag').first();
+      const empty = page.locator('.workspace-models-empty');
+      await expect(status.or(empty)).toBeVisible({ timeout: 15_000 });
+      await captureStep(toolbar, '模型目录刷新入口和数量');
+      if (await empty.isVisible()) {
+        await captureStep(empty, '模型目录为空');
+      } else {
+        await captureStep(status, '模型可用状态');
+      }
+    });
     await recorder.step(page, '模型页渲染可用模型标签');
   },
 );
