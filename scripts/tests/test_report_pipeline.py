@@ -255,18 +255,45 @@ class PublicationTests(unittest.TestCase):
         tests = [case(ordinary, mixed, arbitrary, unmarked), case(tagged, mixed, tags=['@private-screenshot']),
                  case(automatic, custom, annotations=[{'type': 'custom-screenshot-mask'}]),
                  case(imported, spec='popup-import-privatekey'),
+                 case(image(9), spec='identity-email-verification-local'),
                  case(channel, project='router', spec='personal-channel-ui')]
         result = self.publish_fixture([], tests=tests, policy='masked-v1')
         self.assertEqual(result.returncode, 0, result.stderr)
         public = self.root / 'public/runs' / STAMP
         private = self.root / 'private' / STAMP
-        self.assertEqual(len(list((private / 'data').iterdir())), 9)
+        self.assertEqual(len(list((private / 'data').iterdir())), 10)
         self.assertEqual({f.name for f in (public / 'data').iterdir()},
                          {Path(a['path']).name for a in [ordinary, custom]})
         for item in [ordinary, custom]:
             with Image.open(public / item['path']) as shared:
                 self.assertNotIn('description', shared.info)
                 self.assertEqual(shared.getpixel((0, 0))[1:], (20, 30))
+
+    def test_retry_panel_shares_only_the_step_image_not_recordings(self):
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new('RGB', (30, 12), 'white').save(buffer, format='PNG')
+        label = '断网后上传任务失败'
+        image = self.file_attachment('步骤 · ' + label, 'image/png', 'png', buffer.getvalue())
+        video = self.file_attachment('video', 'video/webm', 'webm', b'private-video')
+        trace = self.file_attachment('trace', 'application/zip', 'zip', b'private-trace')
+        case = {
+            'projectName': 'warehouse',
+            'location': {'file': 'products/warehouse/tests/ui-upload-retry.spec.ts'},
+            'results': [{'status': 'passed', 'attachments': [image, video, trace],
+                         'annotations': [{'type': 'step-screenshot', 'description': label}]}],
+        }
+        result = self.publish_fixture([], tests=[case], policy='masked-v1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public = self.root / 'public/runs' / STAMP
+        self.assertEqual(list((public / 'data').iterdir()), [public / image['path']])
+        match = re.search(rb'data:application/zip;base64,([A-Za-z0-9+/=]+)', (public / 'full.html').read_bytes())
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(match.group(1)))) as archive:
+            for name in archive.namelist():
+                raw = archive.read(name)
+                self.assertNotIn(video['path'].encode(), raw)
+                self.assertNotIn(trace['path'].encode(), raw)
 
     def test_step_screenshots_require_matching_attempt_and_reviewed_spec(self):
         from PIL import Image

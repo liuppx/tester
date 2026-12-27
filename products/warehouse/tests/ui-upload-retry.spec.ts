@@ -1,3 +1,4 @@
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { expect } from '../fixtures';
 import { test, readFile, row, upload, personal } from '../helpers/workspace';
@@ -25,12 +26,14 @@ test(
     await expect(task.locator('.task-error')).toHaveText(/.+/);
     await expect(panel.locator('.task-panel-summary')).toContainText('失败：1');
     expect((await account.client.get(personal + '/' + file)).status()).toBe(404);
+    await captureStep(panel.locator('.task-panel-summary'), '断网后上传任务失败');
     await task.locator('.task-actions button:not(.el-button--primary)').click();
     await expect(panel.locator('.task-panel-summary')).toContainText('已完成：1');
     await expect(panel.locator('.task-panel-summary')).toContainText('失败：0');
     await expect(task.locator('.task-error')).toHaveCount(0);
     await expect(row(page, file)).toBeVisible();
     expect(await readFile(account.client, file)).toBe('content-' + file);
+    await captureStep(panel.locator('.task-panel-summary'), '重试完成且文件内容一致');
   },
 );
 
@@ -77,6 +80,7 @@ test(
     await expect(row(other, second)).toBeVisible();
     expect(await readFile(account.client, first)).toBe('content-' + first);
     expect(await readFile(account.client, second)).toBe('content-' + second);
+    await captureStep(row(other, second), '第二个标签页上传成功');
     const [put] = await Promise.all([
       other.waitForResponse(
         (r) =>
@@ -93,5 +97,6 @@ test(
     await expect(row(page, first)).toHaveCount(1);
     expect(await readFile(account.client, first)).toBe('replacement');
     expect(await readFile(account.client, second)).toBe('content-' + second);
+    await captureStep(page.locator('.el-table').first(), '覆盖后刷新仍保留两个文件');
   },
 );

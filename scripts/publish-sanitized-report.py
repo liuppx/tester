@@ -72,7 +72,7 @@ def assert_clean(data: bytes, secrets: list[bytes]) -> None:
 # These flows can reveal secrets outside known DOM fields. The tag covers
 # individual cases and describe blocks without relying on translated titles.
 PRIVATE_SPEC = re.compile(
-    r'^(?:wallet/(?:custody-|mpc-|popup-(?:import|backup|security|account-detail|send-|token-|create-tron))'
+    r'^(?:wallet/(?:custody-|mpc-|identity-email-verification|popup-(?:import|backup|security|account-detail|send-|token-|create-tron))'
     r'|router/(?:admin-channel|admin-token|personal-|token-|login-ui|topup)'
     r'|warehouse/(?:access-keys|ui-s3|s3-credentials|password-change)'
     r'|chat/(?:router-token|central-passport)|project/(?:admin\.|tokens)'
@@ -83,7 +83,7 @@ PRIVATE_SPEC = re.compile(
 # unrelated attachments, and new specs private until explicitly enrolled.
 STEP_SPECS = {
     'wallet': {'popup-lock-unlock', 'popup-passkey-type-selector'},
-    'warehouse': {'ui-files', 'ui-preview-sort-conflict'},
+    'warehouse': {'ui-files', 'ui-preview-sort-conflict', 'ui-upload-retry'},
     'router': {'workspace-nav', 'workspace'},
     'project': {'dashboard-nav', 'project-ui'},
 }
