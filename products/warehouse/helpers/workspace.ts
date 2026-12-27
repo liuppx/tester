@@ -25,11 +25,16 @@ export async function confirm(page: Page) {
   await page.locator('.el-message-box').getByRole('button', { name: '确定', exact: true }).click();
 }
 
-export async function createFolder(page: Page, name: string, encrypted = false) {
+export async function createFolder(page: Page, name: string, encrypted = false, password?: string) {
   await page.locator('.action-cluster .el-button--primary').first().click();
   const dialog = page.getByRole('dialog', { name: '新建文件夹' });
   await dialog.getByPlaceholder('请输入文件夹名称').fill(name);
   if (encrypted) await dialog.getByText('创建为加密目录', { exact: true }).click();
+  if (password) {
+    await dialog.getByText('钱包密钥 + 额外密码', { exact: true }).click();
+    await dialog.getByPlaceholder('请输入额外密码').fill(password);
+    await dialog.getByPlaceholder('请再次输入额外密码').fill(password);
+  }
   await dialog.getByRole('button', { name: '创建', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(row(page, name)).toBeVisible();
