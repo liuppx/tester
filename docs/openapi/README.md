@@ -12,6 +12,7 @@
 | public | 飞书单次报告分享 | `/api/report-shares/exchange`、`/api/reports/shared/{share_id}/{relative_path}` | 首次通过分享 token 换取限路径 HttpOnly Cookie，此后只访问获授权的单次运行报告 |
 | public | Marketplace 的 `yeying-tester` Skill | `/api/v1/analysis/…` | 管理员签发的只读 Bearer Token |
 | admin | Tester 管理员 | `/api/auth/users…`、`/api/auth/analysis-tokens…` | 有效钱包会话及管理员角色。POST 同时校验 Origin 与 `X-Tester-CSRF` |
+| admin | 失败录像 | `/api/reports/videos/{relative_path}` | 仅管理员钱包会话，支持单段 Range，链接来自报告索引 |
 | internal | 本机 starter 和健康检查 | `/healthz` | 控制服务默认监听回环地址。项目的 HTTPS Nginx 片段只代理 `/api/` |
 
 ### 钱包会话与任务

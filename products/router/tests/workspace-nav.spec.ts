@@ -11,6 +11,7 @@
  * layout renders AdminSidebar), Header language dropdown, UserWorkspaceEntryRedirect,
  * WorkspaceModels, and TopUp/QuotaPage.
  */
+import { recordInteraction } from '../../../shared/failure-video';
 import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
@@ -162,16 +163,25 @@ test(
     await page.goto(`${baseURL}/workspace/service/models`, { waitUntil: 'domcontentloaded' });
     const toolbar = page.locator('.workspace-models-search-row');
     await expect(toolbar.locator('.workspace-models-refresh')).toBeVisible({ timeout: 15_000 });
-    // Tags in the sidebar and header say nothing about the actual catalogue.
-    const status = page.locator('.workspace-model-card-status .router-tag').first();
-    const empty = page.locator('.workspace-models-empty');
-    await expect(status.or(empty)).toBeVisible({ timeout: 15_000 });
-    await captureStep(toolbar, '模型目录刷新入口和数量');
-    if (await empty.isVisible()) {
-      await captureStep(empty, '模型目录为空');
-    } else {
-      await captureStep(status, '模型可用状态');
-    }
+    await recordInteraction(page, 'RT-UI-019', async () => {
+      const [refresh] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === 'GET' &&
+          new URL(response.url()).pathname === '/api/v1/public/model/status'),
+        toolbar.locator('.workspace-models-refresh').click(),
+      ]);
+      expect(refresh.ok()).toBe(true);
+      expect((await refresh.json()).success).toBe(true);
+      // Tags in the sidebar and header say nothing about the actual catalogue.
+      const status = page.locator('.workspace-model-card-status .router-tag').first();
+      const empty = page.locator('.workspace-models-empty');
+      await expect(status.or(empty)).toBeVisible({ timeout: 15_000 });
+      await captureStep(toolbar, '模型目录刷新入口和数量');
+      if (await empty.isVisible()) {
+        await captureStep(empty, '模型目录为空');
+      } else {
+        await captureStep(status, '模型可用状态');
+      }
+    });
     await recorder.step(page, '模型页渲染可用模型标签');
   },
 );

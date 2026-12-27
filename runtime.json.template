@@ -20,6 +20,7 @@
   "TESTER_WATCH_UPSTREAM_MAIN": "true",
   "TESTER_MAIN_POLL_SECONDS": "300",
   "TESTER_LOCAL_SOURCE_MODE": "false",
+  "TESTER_FAILURE_VIDEO_ENABLED": "true",
   "TESTER_FULL_PROJECTS": "",
   "TESTER_PRODUCT_SOURCE_ROOT": "/root/code",
   "TESTER_LOCAL_RUNTIME_DIR": "/data/test-results-private/control/local-source",

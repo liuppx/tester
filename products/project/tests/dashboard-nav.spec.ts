@@ -10,6 +10,7 @@
  * Env vars consumed:
  *   - PROJECT_BASE_URL
  */
+import { recordInteraction } from '../../../shared/failure-video';
 import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
@@ -111,16 +112,18 @@ test.describe(localizedTitle("【dashboard nav】项目仪表板和导航 (P1)�
     await expect(page.getByText('以下是你当前的任务统计数据')).toBeVisible({ timeout: 20_000 });
 
     // The browser deployment uses history routes. The desktop client uses hash routes.
-    await page.getByText('日历', { exact: true }).first().click();
-    await expect(page).toHaveURL(/\/manage\/calendar(?:[?#]|$)/, { timeout: 10_000 });
-    await expect(page.locator('.menu-base li.active').filter({ hasText: '日历' })).toBeVisible();
-    await captureStep(page.locator('.menu-base').first(), '日历入口高亮');
+    await recordInteraction(page, 'PJ-031', async () => {
+      await page.getByText('日历', { exact: true }).first().click();
+      await expect(page).toHaveURL(/\/manage\/calendar(?:[?#]|$)/, { timeout: 10_000 });
+      await expect(page.locator('.menu-base li.active').filter({ hasText: '日历' })).toBeVisible();
+      await captureStep(page.locator('.menu-base').first(), '日历入口高亮');
 
-    // Switching back to the dashboard is also in-place.
-    await page.getByText('仪表盘', { exact: true }).first().click();
-    await expect(page).toHaveURL(/\/manage\/dashboard(?:[?#]|$)/, { timeout: 10_000 });
-    await expect(page.locator('.menu-base li.active').filter({ hasText: '仪表盘' })).toBeVisible();
-    await captureStep(page.locator('.menu-base').first(), '返回仪表盘后导航更新');
+      // Switching back to the dashboard is also in-place.
+      await page.getByText('仪表盘', { exact: true }).first().click();
+      await expect(page).toHaveURL(/\/manage\/dashboard(?:[?#]|$)/, { timeout: 10_000 });
+      await expect(page.locator('.menu-base li.active').filter({ hasText: '仪表盘' })).toBeVisible();
+      await captureStep(page.locator('.menu-base').first(), '返回仪表盘后导航更新');
+    });
   });
 
   // PJ-032 侧栏项目列表渲染并可进入项目

@@ -1,0 +1,6 @@
+{
+  "WL-UI-152": { "spec": "products/wallet/tests/popup-passkey-type-selector.spec.ts", "label": "Wallet · 从空列表打开通行密钥添加页" },
+  "WH-UI-035": { "spec": "products/warehouse/tests/ui-upload-retry.spec.ts", "label": "Warehouse · 上传中断后重试" },
+  "RT-UI-019": { "spec": "products/router/tests/workspace-nav.spec.ts", "label": "Router · 刷新模型目录" },
+  "PJ-031": { "spec": "products/project/tests/dashboard-nav.spec.ts", "label": "Project · 日历与仪表盘切换" }
+}

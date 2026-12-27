@@ -1,3 +1,4 @@
+import { recordInteraction } from '../../../shared/failure-video';
 import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { expect } from '../fixtures';
@@ -21,19 +22,21 @@ test(
       },
       { times: 1 },
     );
-    await upload(page, file);
-    await page.locator('.task-button').click();
-    await expect(task.locator('.task-error')).toHaveText(/.+/);
-    await expect(panel.locator('.task-panel-summary')).toContainText('失败：1');
-    expect((await account.client.get(personal + '/' + file)).status()).toBe(404);
-    await captureStep(panel.locator('.task-panel-summary'), '断网后上传任务失败');
-    await task.locator('.task-actions button:not(.el-button--primary)').click();
-    await expect(panel.locator('.task-panel-summary')).toContainText('已完成：1');
-    await expect(panel.locator('.task-panel-summary')).toContainText('失败：0');
-    await expect(task.locator('.task-error')).toHaveCount(0);
-    await expect(row(page, file)).toBeVisible();
-    expect(await readFile(account.client, file)).toBe('content-' + file);
-    await captureStep(panel.locator('.task-panel-summary'), '重试完成且文件内容一致');
+    await recordInteraction(page, 'WH-UI-035', async () => {
+      await upload(page, file);
+      await page.locator('.task-button').click();
+      await expect(task.locator('.task-error')).toHaveText(/.+/);
+      await expect(panel.locator('.task-panel-summary')).toContainText('失败：1');
+      expect((await account.client.get(personal + '/' + file)).status()).toBe(404);
+      await captureStep(panel.locator('.task-panel-summary'), '断网后上传任务失败');
+      await task.locator('.task-actions button:not(.el-button--primary)').click();
+      await expect(panel.locator('.task-panel-summary')).toContainText('已完成：1');
+      await expect(panel.locator('.task-panel-summary')).toContainText('失败：0');
+      await expect(task.locator('.task-error')).toHaveCount(0);
+      await expect(row(page, file)).toBeVisible();
+      expect(await readFile(account.client, file)).toBe('content-' + file);
+      await captureStep(panel.locator('.task-panel-summary'), '重试完成且文件内容一致');
+    });
   },
 );
 

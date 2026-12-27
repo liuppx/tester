@@ -537,6 +537,8 @@ class RunnerTests(unittest.TestCase):
         repo = root / 'repo'
         scripts = repo / 'scripts'
         scripts.mkdir(parents=True)
+        (repo / 'shared').mkdir()
+        shutil.copyfile(SCRIPTS.parent / 'shared/failure-videos.json', repo / 'shared/failure-videos.json')
         for source in SCRIPTS.glob('*.py'):
             shutil.copyfile(source, scripts / source.name)
         for asset in ('report-language.js', 'report-gallery.js', 'report-gallery.css'):

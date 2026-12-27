@@ -94,6 +94,68 @@ function addCount(parent, label, count, className) {
   parent.append(item);
 }
 
+const replay = document.querySelector('#replay');
+const video = document.querySelector('#replay-video');
+const replayError = document.querySelector('#replay-error');
+const replayEnd = document.querySelector('#replay-end');
+const speeds = replay.querySelectorAll('[data-speed]');
+
+function setSpeed(speed) {
+  video.defaultPlaybackRate = speed;
+  video.playbackRate = speed;
+  speeds.forEach(button => button.setAttribute('aria-pressed', String(Number(button.dataset.speed) === speed)));
+}
+speeds.forEach(button => button.addEventListener('click', () => setSpeed(Number(button.dataset.speed))));
+video.addEventListener('ratechange', () => {
+  speeds.forEach(button => button.setAttribute('aria-pressed', String(Number(button.dataset.speed) === video.playbackRate)));
+});
+video.addEventListener('error', () => {
+  if (!video.hasAttribute('src')) return;
+  replayError.hidden = false;
+  replayEnd.disabled = true;
+});
+video.addEventListener('durationchange', () => {
+  replayEnd.disabled = !Number.isFinite(video.duration) || video.duration <= 0;
+});
+replayEnd.addEventListener('click', () => {
+  if (!Number.isFinite(video.duration)) return;
+  video.currentTime = Math.max(0, video.duration - 2);
+  video.play().catch(() => {});
+});
+replay.addEventListener('close', () => {
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+});
+
+function openReplay(item) {
+  const clips = document.querySelector('#replay-list');
+  clips.replaceChildren();
+  document.querySelector('#replay-run').textContent = projectName(item.project) + ' · ' + item.run;
+  setSpeed(1);
+  for (const clip of item.videos) {
+    if (typeof clip.url !== 'string' || !clip.url.startsWith('/api/reports/videos/')) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    const meta = document.createElement('span');
+    meta.textContent = clip.case_id + ' · ' + (clip.retry ? '重试 ' + clip.retry : '首次执行');
+    button.append(meta, clip.label);
+    button.addEventListener('click', () => {
+      for (const other of clips.children) other.setAttribute('aria-current', String(other === button));
+      replayError.hidden = true;
+      replayEnd.disabled = true;
+      video.setAttribute('aria-label', meta.textContent + ' · ' + clip.label);
+      video.src = clip.url;
+      video.play().catch(() => {});
+    });
+    clips.append(button);
+  }
+  if (clips.firstElementChild) {
+    replay.showModal();
+    clips.firstElementChild.click();
+  }
+}
+
 function renderReport(item) {
   const row = document.createElement('article');
   row.className = 'report-row';
@@ -157,6 +219,15 @@ function renderReport(item) {
       status.textContent = stats ? '未采集' : '历史报告';
       status.title = stats ? '本批次未采集截图' : '此批次尚无截图索引，可在详细报告中查看附件';
       actions.append(status);
+    }
+    if (Array.isArray(item.videos) && item.videos.length) {
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'report-video';
+      play.textContent = '录像 ' + item.videos.length;
+      play.setAttribute('aria-label', '查看失败录像，共 ' + item.videos.length + ' 段');
+      play.addEventListener('click', () => openReplay(item));
+      actions.append(play);
     }
     actions.append(link);
     row.append(actions);

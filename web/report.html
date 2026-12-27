@@ -89,6 +89,33 @@
         <div id="report-list" class="report-list" aria-live="polite"></div>
       </section>
     </main>
+    <dialog id="replay" aria-labelledby="replay-title">
+      <header>
+        <div>
+          <h2 id="replay-title">失败录像</h2>
+          <p id="replay-run"></p>
+        </div>
+        <form method="dialog"><button class="button button-secondary" autofocus>关闭</button></form>
+      </header>
+      <div class="replay-layout">
+        <div id="replay-list" role="group" aria-label="选择失败步骤"></div>
+        <div class="replay-stage">
+          <video id="replay-video" aria-label="失败操作回放" controls playsinline muted preload="metadata"></video>
+          <p id="replay-error" role="status" hidden>录像已过期、会话失效或浏览器无法播放 WebM。请刷新后重试。</p>
+        </div>
+      </div>
+      <footer>
+        <span>仅管理员可见 · 最多保留 7 天</span>
+        <div class="replay-controls">
+          <div role="group" aria-label="播放速度">
+            <button type="button" data-speed="0.5" aria-pressed="false">0.5×</button>
+            <button type="button" data-speed="1" aria-pressed="true">1×</button>
+            <button type="button" data-speed="2" aria-pressed="false">2×</button>
+          </div>
+          <button type="button" id="replay-end" disabled>回看最后 2 秒</button>
+        </div>
+      </footer>
+    </dialog>
     <script type="module" src="/assets/session.js"></script>
     <script type="module" src="/assets/navigation.js"></script>
     <script type="module" src="/assets/report.js"></script>
