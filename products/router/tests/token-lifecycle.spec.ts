@@ -87,11 +87,13 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
 
     // The UI must have wired the typed name into the request body regardless
     // of the backend's decision.
-    expect(createRes.request().postDataJSON()).toMatchObject({
+    const requestBody = createRes.request().postDataJSON();
+    expect(requestBody).toMatchObject({
       name: tokenName,
-      remain_quota: 812345,
+      remaining_amount: 812345,
       unlimited_quota: false,
     });
+    expect(requestBody).not.toHaveProperty('remain_quota');
 
     const createBody = (await createRes.json()) as {
       success?: boolean;
@@ -101,6 +103,8 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
 
     if (createBody.success) {
       // Funded account → full create → verify → delete loop.
+      expect(createBody.data).not.toHaveProperty('remain_quota');
+      expect(createBody.data).not.toHaveProperty('used_quota');
       createdId = String(createBody.data?.id ?? '');
       expect(createdId).not.toBe('');
 

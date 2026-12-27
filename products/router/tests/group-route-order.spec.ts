@@ -553,7 +553,7 @@ async function requestWithGroupOrder(
     await ctx.post(`${USER_TOKEN}/`, {
       data: {
         name: tokenName,
-        remain_quota: options.remainQuota ?? 0,
+        remaining_amount: options.remainQuota ?? 0,
         unlimited_quota: options.unlimitedQuota ?? options.remainQuota === undefined,
         unlimited_request_count: true,
         expired_time: -1,
@@ -707,7 +707,7 @@ async function createTokenWithGroupOrder(
     await ctx.post(`${USER_TOKEN}/`, {
       data: {
         name,
-        remain_quota: options.remainQuota ?? 0,
+        remaining_amount: options.remainQuota ?? 0,
         unlimited_quota: options.remainQuota === undefined,
         unlimited_request_count: true,
         expired_time: -1,
