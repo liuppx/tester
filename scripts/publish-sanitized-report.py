@@ -79,6 +79,15 @@ PRIVATE_SPEC = re.compile(
     r'|social/(?:passport-qr|spa-login)|node/(?:passkey|notification-delivery))'
 )
 
+# Only reviewed surfaces may publish successful steps. Keep manual captures,
+# unrelated attachments, and new specs private until explicitly enrolled.
+STEP_SPECS = {
+    'wallet': {'popup-lock-unlock', 'popup-passkey-type-selector'},
+    'warehouse': {'ui-files', 'ui-preview-sort-conflict'},
+    'router': {'workspace-nav', 'workspace'},
+    'project': {'dashboard-nav', 'project-ui'},
+}
+
 
 def allows_screenshot(test: dict, result: dict, item: dict) -> bool:
     project = test.get('projectName', '')
@@ -87,21 +96,34 @@ def allows_screenshot(test: dict, result: dict, item: dict) -> bool:
     if (not project or not location.startswith(prefix) or not location.endswith('.spec.ts')
             or '..' in Path(location).parts):
         return False
-    if '@private-screenshot' in test.get('tags', []):
+    if ('@private-screenshot' in test.get('tags', [])
+            or PRIVATE_SPEC.match(project + '/' + location.removeprefix(prefix))):
         return False
     annotations = {a.get('type') for a in [*test.get('annotations', []), *result.get('annotations', [])]}
     if 'private-screenshot' in annotations:
         return False
+    name = item.get('name', '')
+    if isinstance(name, str) and name.startswith('步骤 · '):
+        label = name.removeprefix('步骤 · ')
+        # Summary entries lack result annotations. Require a matching marker
+        # on the detailed attempt and fail closed for summary-only images.
+        return bool(item.get('contentType') == 'image/png'
+                    and location[len(prefix):-len('.spec.ts')] in STEP_SPECS.get(project, ())
+                    and re.fullmatch(r'[\w ·（）]{1,40}', label)
+                    and 'custom-screenshot-mask' not in annotations
+                    and ('status' not in result or any(
+                        a.get('type') == 'step-screenshot' and a.get('description') == label
+                        for a in result.get('annotations', []))))
     if item.get('name') == 'masked-screenshot':
         # The HTML summary omits result annotations. Check the helper marker
         # on the detailed result, which is the authority for each attachment.
         if 'status' in result and 'custom-screenshot-mask' not in annotations:
             return False
-    elif 'custom-screenshot-mask' in annotations or result.get('status') not in (None, 'failed', 'timedOut'):
+    elif (annotations & {'custom-screenshot-mask', 'step-requires-mask'}
+          or result.get('status') not in (None, 'failed', 'timedOut')):
         return False
     return (item.get('name') in ('screenshot', 'masked-screenshot')
-            and item.get('contentType') == 'image/png'
-            and not PRIVATE_SPEC.match(project + '/' + location.removeprefix(prefix)))
+            and item.get('contentType') == 'image/png')
 
 
 def sanitize_metadata(name: str, raw: bytes, seen: set[str], images: dict[str, bool], secrets: list[bytes]) -> bytes:
@@ -124,6 +146,10 @@ def sanitize_metadata(name: str, raw: bytes, seen: set[str], images: dict[str, b
                     if Path(path).suffix[1:] not in evidence.IMAGES[mime]:
                         raise ValueError('Unexpected attachment type')
                     images[path] = images.get(path, True) and allows_screenshot(test, result, item)
+                    if str(item.get('name', '')).startswith('步骤 · '):
+                        step_images.add(path)
+                        if name != 'report.json' and 'status' in result:
+                            detailed_steps.add(path)
                     item.pop('body', None)
                 elif item.get('name') == 'error-context' and mime == 'text/markdown' and path:
                     if path not in seen:
@@ -152,6 +178,8 @@ secrets = configured_secrets()
 archive_buffer = io.BytesIO()
 seen = set()
 images = {}
+step_images = set()
+detailed_steps = set()
 with zipfile.ZipFile(io.BytesIO(base64.b64decode(match.group(1)))) as original:
     # Old reports were captured without the automatic masking policy.
     policy = json.loads(original.read('report.json')).get('metadata', {}).get('screenshotPolicy')
@@ -175,7 +203,7 @@ if images:
         data = evidence.read_attachment(SOURCE.parent, path, (suffix,))
         pixels, fmt = evidence.decode_image(data, suffix)
         evidence.write_file(private / path, data)
-        if allowed and policy == 'masked-v1':
+        if allowed and (path not in step_images or path in detailed_steps) and policy == 'masked-v1':
             evidence.publish_pixels(TARGET.parent / path, pixels, fmt)
         seen.add(path)
 evidence.write_file(TARGET, clean_html)

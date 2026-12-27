@@ -121,6 +121,7 @@ runs/<run>/logs/<project>.log      Sanitized, project-only case log
 runs/<run>/logs/<project>.en.log   Same cases with English field labels
 runs/<run>/errors/<project>.csv   Failed cases only; absent when none failed
 runs/<run>/summary.json    Archived summary
+runs/<run>/screenshots.json    Screenshot counts at publication (new runs only)
 ```
 
 The overview offers project-specific LOG downloads and a failed-case CSV when
@@ -144,6 +145,22 @@ may not have an English page or per-project downloads.
 
 全量、增量、手动触发均由同一发布脚本处理。报告中心和最新详情页按批次访问附件，中文和英文报告共用附件。不要将运行时的 `reports/data` 直接映射到 Nginx，该目录会被下一轮覆盖。
 
+### 在报告中查看截图
+
+从报告中心点击批次旁的「截图」可直接展开有截图或采集失败的用例。点击用例右侧的截图按钮，按步骤和执行次数查看图片。左右方向键翻页，Esc 关闭。通过飞书打开 Playwright 详情后，也可以从「项目目录」进入「返回项目总览」查看同一批次的截图。打开报告时不会预先下载全部图片。
+
+第一阶段在 Wallet 的锁屏、解锁和通行密钥表单，Warehouse 的文件操作、预览、排序和同名上传，Router 的工作台导航、语言切换和服务购买，以及 Project 的导航、创建项目和新增任务中采集关键步骤。其他用例仍可查看原有的失败截图。默认关闭视频，首次重试可能产生私有 Trace，报告页面不提供回放。用于制作操作手册的 `manual/` 图片独立保存，不自动发布。
+
+| 页面状态 | 含义和处理方式 |
+| --- | --- |
+| 可分享 | 本批次发布时已有脱敏副本。可用当前批次的分享链接查看。 |
+| 受限 | 发布时仅保留私有原图。管理员从登录后的报告中心查看，分享链接不提供私有原图。 |
+| 未采集 | 没有匹配到图片。可能是用例未接入、步骤未执行或采集被禁用。 |
+| 采集失败 | 已执行采集，但定位器、遮挡或截图操作失败。检查对应步骤，不据此改判业务结果。 |
+| 历史报告 | 没有截图统计索引。可打开原详细报告查找附件，已有批次不自动回填。 |
+
+`GET /api/reports` 的可选字段 `screenshots` 来自批次中的 `screenshots.json`。其中 `total` 和 `shared` 统计截图记录和可分享记录，`cases` 统计至少有一张图的用例，`missed` 统计步骤采集失败次数。首次执行和重试分别保留，同一次执行重复引用的自动失败截图只计一次，多个步骤即使画面相同也各自保留。统计反映发布时的状态，后续单独补图不重写历史统计。
+
 | 文件 | 存储与访问 |
 | --- | --- |
 | 采集到的 PNG、JPEG、WebP 截图 | 自动归档到 `TESTER_PRIVATE_REPORT_DIR/<批次>/data/`，单项目在批次前增加 `projects/<项目>/`。文件权限为 0600。钱包管理员通过登录后的报告查看。 |
@@ -156,6 +173,8 @@ may not have an English page or per-project downloads.
 ### 自动分享规则
 
 新批次使用统一的 Playwright 截图样式。普通失败截图和通过专用函数生成的遮挡截图会自动发布到该批次的报告，打开飞书原链接即可查看。浏览器截图时隐藏已知敏感控件，服务端重新编码去除元数据。系统不会识别图片中任意位置的文字，测试用例作者需按[截图编写规范](../test-cases/README.md#截图与敏感场景)标注特殊场景。
+
+关键步骤图还需匹配 `STEP_SPECS` 中的项目和用例文件，且该次执行的明细里有与附件标签一致的 `step-screenshot` 标记。仅有附件名称或汇总记录时保持私有。发布脚本使用脱敏报告中的文件路径和完整用例标题与 JUnit 对应，无法唯一匹配时不挂接图片。
 
 以下图片只存入私有目录。旧报告不会被批量补发。
 
@@ -194,4 +213,6 @@ These checks use synthetic fixtures without product tests or group messages:
 ```bash
 python3 -m unittest discover -s scripts/tests -v
 bash -n scripts/run-full-on-test-machine.sh
+npm --prefix web run build
+bash scripts/browser-runtime.sh node --import tsx --test scripts/tests/report-center.test.ts
 ```

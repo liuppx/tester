@@ -10,6 +10,7 @@
  * Env vars consumed:
  *   - PROJECT_BASE_URL
  */
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import { seedUiSession } from '../helpers/session';
@@ -81,6 +82,7 @@ test.describe(localizedTitle("【project ui】项目 — 通过 UI 创建（proj
 
         const modal = page.locator('.ivu-modal-wrap', { hasText: '新建项目' }).last();
         await modal.locator('textarea').fill(goal);
+        await captureStep(modal.locator('textarea'), '在创建向导中填写项目目标');
 
         const createResponse = page.waitForResponse(
           (response) =>
@@ -144,6 +146,7 @@ test.describe(localizedTitle("【project ui】项目 — 通过 UI 创建（proj
         await expect(page.getByText(projectName, { exact: true }).first()).toBeVisible({
           timeout: 15_000,
         });
+        await captureStep(page.getByText(projectName, { exact: true }).first(), '项目创建完成并打开面板');
       } finally {
         if (projectId) {
           const removed = await apiGet(baseURL!, `/api/project/remove?project_id=${projectId}`, account.token);
@@ -171,9 +174,11 @@ test.describe(localizedTitle("【project ui】项目 — 通过 UI 创建（proj
     const composer = page.locator('.task-add-row textarea').first();
     await composer.waitFor({ state: 'visible', timeout: 10_000 });
     await composer.fill(taskName);
+    await captureStep(page.locator('.task-add-row').first(), '看板内填写新任务');
     await composer.press('Enter');
 
     // The new task card appears in the board.
     await expect(page.getByText(taskName).first()).toBeVisible({ timeout: 15_000 });
+    await captureStep(page.getByText(taskName).first(), '新任务出现在看板列中');
   });
 });

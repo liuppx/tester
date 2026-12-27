@@ -247,6 +247,14 @@ class TesterControlTests(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["report"], "/report/runs/2026-11-23_10-00-00+0800/index.html")
         self.assertNotIn("private_log", history[0])
+        self.assertNotIn("screenshots", history[0])
+        counts = {"total": 3, "shared": 2, "cases": 1, "missed": 0}
+        index = report_dir / "screenshots.json"
+        index.write_text(json.dumps({**counts, "private": "/private/path"}))
+        self.assertEqual(control.load_report_history()[0]["screenshots"], counts)
+        for invalid in ("{", "[]", json.dumps({**counts, "shared": 4})):
+            index.write_text(invalid)
+            self.assertNotIn("screenshots", control.load_report_history()[0])
 
     def test_report_file_resolution_rejects_traversal_and_symlinks(self):
         control = self.module

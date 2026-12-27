@@ -117,6 +117,150 @@ class LocalSourceModeTests(unittest.TestCase):
         self.assertEqual(manifest["services"]["project-ai"]["kind"], "fixture")
         self.assertEqual(manifest["services"]["project-ai"]["image"], "dootask/ai:0.5.4")
 
+    def test_project_uses_a_new_warehouse_s3_prefix_and_scoped_credential(self):
+        manager = load_manager()
+        config = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))
+        self.assertIn("warehouse-admin", config["projects"]["project"]["services"])
+        prefix = "project/e2e-" + "a" * 16
+        response = {"accessKeyId": "AK1234567890", "secret": "s" * 43, "rootPath": "/services/" + prefix}
+        with mock.patch.object(manager.secrets, "token_hex", return_value="a" * 16), \
+             mock.patch.object(manager, "urlopen", side_effect=[
+                 io.BytesIO(b'{"data":{"token":"fixture-session"}}'),
+                 io.BytesIO(json.dumps(response).encode()),
+             ]) as opened:
+            env = manager.project_warehouse_environment(
+                "http://127.0.0.1:16065", "http://127.0.0.1:16066", "project", "password",
+            )
+        self.assertEqual(env["S3_PREFIX"], prefix)
+        self.assertEqual(env["FILE_STORAGE_DISK"], "s3")
+        self.assertEqual(env["S3_ENDPOINT"], "http://127.0.0.1:16066")
+        self.assertEqual(env["S3_BUCKET"], "services")
+        self.assertEqual(env["S3_PATH_STYLE"], "true")
+        self.assertEqual(env["S3_URL"], "")
+        self.assertEqual(env["S3_ACCESS_KEY_ID"], response["accessKeyId"])
+        self.assertEqual(env["S3_SECRET_ACCESS_KEY"], response["secret"])
+        req = opened.call_args.args[0]
+        self.assertEqual(req.full_url, "http://127.0.0.1:16065/api/v1/public/s3/credentials/create")
+        self.assertEqual(json.loads(req.data)["rootPath"], "/services/" + env["S3_PREFIX"])
+        self.assertEqual(req.get_header("Authorization"), "Bearer fixture-session")
+
+    def test_project_disallows_remote_warehouse_and_unexpected_credential_scope(self):
+        manager = load_manager()
+        with mock.patch.object(manager, "urlopen") as opened:
+            for endpoint in ("https://s3.example.org", "http://user@localhost:6066", "http://localhost:6066/x"):
+                with self.assertRaises(RuntimeError):
+                    manager.project_warehouse_environment("http://127.0.0.1:16065", endpoint, "user", "password")
+            with self.assertRaises(RuntimeError):
+                manager.create_warehouse_s3_credential("http://127.0.0.1:16065", "user", "password", "/services/project")
+            opened.assert_not_called()
+        with mock.patch.object(manager, "urlopen", side_effect=[
+            io.BytesIO(b'{"data":{"token":"fixture-session"}}'),
+            io.BytesIO(b'{"rootPath":"/services"}'),
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "scope"):
+                manager.project_warehouse_environment(
+                    "http://127.0.0.1:16065", "http://127.0.0.1:16066", "user", "password",
+                )
+
+    def test_project_warehouse_probe_only_runs_inside_the_disposable_prefix(self):
+        manager = load_manager()
+        with mock.patch.object(manager, "create_warehouse_s3_credential", return_value=("AKfixture", "fixture-secret")):
+            env = manager.project_warehouse_environment("http://localhost:16065", "http://127.0.0.1:16066", "user", "pw")
+        repo = ROOT / "test-project"
+        with mock.patch.object(manager.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            for name, value in (
+                ("S3_ENDPOINT", "https://s3.example.org"), ("S3_ENDPOINT", "http://localhost:99999"),
+                ("S3_PREFIX", "project"), ("S3_PREFIX", env["S3_PREFIX"] + "/../"),
+                ("S3_BUCKET", "private"), ("S3_PATH_STYLE", "false"), ("FILE_STORAGE_DISK", "local"),
+                ("S3_ACCESS_KEY_ID", ""), ("S3_SECRET_ACCESS_KEY", ""),
+            ):
+                with self.subTest(setting=name, value=value), self.assertRaises(RuntimeError):
+                    manager.verify_project_warehouse(repo, {**env, name: value})
+            run.assert_not_called()
+            manager.verify_project_warehouse(repo, env)
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        options = run.call_args.kwargs
+        self.assertEqual(command[:3], ["./cmd", "php", "-r"])
+        self.assertEqual(options["cwd"], repo)
+        self.assertEqual(options["env"], env)
+        self.assertEqual(options["stdout"], subprocess.DEVNULL)
+        self.assertEqual(options["stderr"], subprocess.DEVNULL)
+        for key in ("S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"):
+            self.assertNotIn(env[key], command[-1])
+        for method in ("putContent", "size", "getContent", "listFiles", "delete", "exists"):
+            self.assertIn("Storage::" + method + "(", command[-1])
+
+    def test_project_warehouse_probe_hides_storage_errors_and_timeouts(self):
+        manager = load_manager()
+        with mock.patch.object(manager, "create_warehouse_s3_credential", return_value=("AKfixture", "fixture-secret")):
+            env = manager.project_warehouse_environment("http://localhost:16065", "http://127.0.0.1:16066", "user", "pw")
+        for result in (
+            subprocess.CompletedProcess([], 1, stderr=b"fixture-secret"),
+            subprocess.TimeoutExpired(["fixture-secret"], 60), OSError("fixture-secret"),
+        ):
+            with self.subTest(result=type(result).__name__), mock.patch.object(manager.subprocess, "run", side_effect=[result]):
+                with self.assertRaisesRegex(RuntimeError, "Project Warehouse S3 check") as error:
+                    manager.verify_project_warehouse(ROOT, env)
+                self.assertNotIn("fixture-secret", str(error.exception))
+
+    def test_office_uses_the_isolated_project_callback_port_and_original_secret(self):
+        manager = load_manager()
+        project = "http://127.0.0.1:12222"
+        self.assertEqual(manager.project_office_environment(project, {}), {})
+        settings = {"PROJECT_ONLYOFFICE_E2E": "1"}
+        env = manager.project_office_environment(project, settings)
+        self.assertEqual(env["OFFICE_INTERNAL_API_BASE"], "http://host.docker.internal:12222/api")
+        self.assertEqual(env["OFFICE_INTERNAL_DOCUMENT_BASE"], "http://127.0.0.1:18088")
+        self.assertNotIn("OFFICE_JWT_SECRET", env)
+        settings["PROJECT_ONLYOFFICE_URL"] = "http://127.0.0.1:18089/"
+        self.assertEqual(manager.project_office_environment(project, settings)["OFFICE_PUBLIC_API_URL"],
+                         "http://127.0.0.1:18089/web-apps/apps/api/documents/api.js")
+        settings["PROJECT_ONLYOFFICE_URL"] = "https://office.example.test"
+        with self.assertRaises(RuntimeError):
+            manager.project_office_environment(project, settings)
+
+    def test_local_warehouse_s3_is_a_separate_opt_in_service_port(self):
+        import local_test_readiness as readiness
+
+        config = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))
+        config["projects"]["project"].update({"repositories": [], "services": ["warehouse-admin"]})
+        env = {"WAREHOUSE_ADMIN_URL": "http://127.0.0.1:6066"}
+        with mock.patch.object(readiness, "tcp_ready", return_value=False) as ready:
+            result = readiness.plan(config, ROOT, ["project"], env, True, 10000, True)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["services"][0]["name"], "warehouse-admin")
+        self.assertEqual(result["services"][0]["detail"], "isolated local port is available")
+        ready.assert_called_once_with("127.0.0.1", 16066)
+
+    def test_office_is_a_real_opt_in_loopback_dependency(self):
+        import local_test_readiness as readiness
+
+        config = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))
+        config["projects"]["project"].update({"repositories": [], "services": []})
+        env = {"PROJECT_ONLYOFFICE_E2E": "1", "PROJECT_ONLYOFFICE_URL": "http://127.0.0.1:18089"}
+        with mock.patch.object(readiness, "tcp_ready", return_value=True) as ready:
+            def plan(settings):
+                return readiness.plan(config, ROOT, ["project"], settings, True, 10000, True)
+
+            self.assertEqual(plan({})["services"], [])
+            self.assertEqual(plan(env)["status"], "ready")
+            ready.assert_called_once_with("127.0.0.1", 18089)
+            env["PROJECT_ONLYOFFICE_URL"] = "https://office.example.test"
+            self.assertEqual(plan(env)["status"], "blocked")
+            self.assertEqual(ready.call_count, 1)
+
+    def test_office_preflight_honors_explicit_environment_like_playwright(self):
+        import local_test_readiness as readiness
+
+        env = {"PROJECT_ONLYOFFICE_E2E": "1", "PROJECT_ONLYOFFICE_URL": "http://127.0.0.1:18089"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys, "argv", ["readiness", "project", "--json"]), \
+             mock.patch.object(readiness, "read_env", return_value={"PROJECT_ONLYOFFICE_E2E": "0"}), \
+             mock.patch.object(readiness, "plan", return_value={"status": "ready"}) as run, \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(readiness.main(), 0)
+            self.assertEqual(run.call_args.args[3], env)
+
     def test_local_source_readiness_does_not_require_a_fixed_ai_fixture_port(self):
         from local_test_readiness import plan
         import local_test_readiness as readiness

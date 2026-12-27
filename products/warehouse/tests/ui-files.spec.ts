@@ -19,6 +19,7 @@
  * (tooltip-labeled), so folder-create is reached via the primary circle
  * button and uploads go straight to the hidden <input type=file>.
  */
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import type { Page } from '@playwright/test';
@@ -76,6 +77,7 @@ test(localizedTitle("【文件管理与导航界面 / E2E】 创建文件夹，�
       timeout: 15_000,
     });
     await recorder.step(page, `新建文件夹 ${folderName}`);
+    await captureStep(page.locator('.el-table').first(), '个人空间已创建文件夹');
 
     // --- 2) Upload a file ---------------------------------------------------
     // Only one non-directory file input is rendered at a time (v-if).
@@ -89,6 +91,7 @@ test(localizedTitle("【文件管理与导航界面 / E2E】 创建文件夹，�
       timeout: 20_000,
     });
     await recorder.step(page, `上传文件 ${fileName}`);
+    await captureStep(page.locator('.el-table').first(), '新上传的文件出现在列表');
 
     // --- 3) Download the file ----------------------------------------------
     const [download] = await Promise.all([
@@ -105,6 +108,7 @@ test(localizedTitle("【文件管理与导航界面 / E2E】 创建文件夹，�
     await confirm.getByRole('button', { name: '确定' }).click();
     await expect(rowByName(page, fileName)).toHaveCount(0, { timeout: 15_000 });
     await recorder.step(page, '删除文件');
+    await captureStep(page.locator('.el-table').first(), '删除文件后保留文件夹');
 
     // --- 5) Delete the folder ----------------------------------------------
     await rowMenuAction(page, folderName, '删除');
@@ -113,6 +117,7 @@ test(localizedTitle("【文件管理与导航界面 / E2E】 创建文件夹，�
     await confirm2.getByRole('button', { name: '确定' }).click();
     await expect(rowByName(page, folderName)).toHaveCount(0, { timeout: 15_000 });
     await recorder.step(page, '删除文件夹');
+    await captureStep(page.locator('.el-table').first(), '删除文件夹后个人空间已清空');
   } finally {
     // Best-effort residue cleanup if the flow aborted early. Uses the seeded
     // JWT against the WebDAV path the UI itself writes to (/dav/personal/...).

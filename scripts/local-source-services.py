@@ -466,16 +466,25 @@ def seed_warehouse_fixture_user(source_config: Path, database: str, username: st
         raise RuntimeError("could not seed the disposable Warehouse E2E user")
 
 
+def require_local_origin(url: str, label: str) -> None:
+    try:
+        parsed = urlparse(url)
+        valid = (parsed.scheme == "http" and parsed.hostname in LOOPBACK_HOSTS and parsed.port
+                 and parsed.username is None and parsed.password is None and not parsed.query
+                 and not parsed.fragment and not parsed.params and parsed.path in ("", "/"))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise RuntimeError(f"{label} must use a local loopback URL")
+
+
 def create_warehouse_s3_credential(base_url: str, username: str, password: str,
                                    root_path: str) -> tuple[str, str]:
     """Issue a disposable, path-scoped S3 credential through local Warehouse."""
-    parsed = urlparse(base_url)
-    if (parsed.scheme != "http" or parsed.hostname not in LOOPBACK_HOSTS or not parsed.port
-            or parsed.username or parsed.password or parsed.query or parsed.fragment
-            or parsed.path not in ("", "/")):
-        raise RuntimeError("Social attachment storage must use the local Warehouse API")
-    if not username or not password or root_path != "/services/social/attachments":
-        raise RuntimeError("invalid local Social Warehouse credential fixture")
+    require_local_origin(base_url, "Warehouse API")
+    project = re.fullmatch(r"/services/project/e2e-[a-f0-9]{16}", root_path)
+    if not username or not password or (not project and root_path != "/services/social/attachments"):
+        raise RuntimeError("invalid local Warehouse credential fixture")
 
     def post(path: str, payload: dict, token: str | None = None) -> dict:
         headers = {"Content-Type": "application/json"}
@@ -487,38 +496,106 @@ def create_warehouse_s3_credential(base_url: str, username: str, password: str,
             with urlopen(request, timeout=20) as response:
                 value = json.load(response)
         except (OSError, ValueError) as error:
-            raise RuntimeError("could not provision the local Social Warehouse credential") from error
+            raise RuntimeError("could not provision the local Warehouse credential") from error
         if not isinstance(value, dict):
-            raise RuntimeError("Warehouse returned an invalid Social credential response")
+            raise RuntimeError("Warehouse returned an invalid credential response")
         return value
 
     login = post("/api/v1/public/auth/password/login", {"username": username, "password": password})
     token = login.get("data", {}).get("token") if isinstance(login.get("data"), dict) else None
     if not isinstance(token, str) or not token:
-        raise RuntimeError("could not authenticate the isolated Social Warehouse fixture user")
+        raise RuntimeError("could not authenticate the isolated Warehouse fixture user")
     credential = post("/api/v1/public/s3/credentials/create", {
-        "name": "tester-social-e2e",
+        "name": "tester-project-e2e" if project else "tester-social-e2e",
         "rootPath": root_path,
         "permissions": ["read", "create", "update", "delete"],
     }, token)
     access_key = credential.get("accessKeyId")
     secret_key = credential.get("secret")
+    if project and credential.get("rootPath") != root_path:
+        raise RuntimeError("Warehouse returned an unexpected Project credential scope")
     if not isinstance(access_key, str) or not re.fullmatch(r"AK[A-Za-z0-9_-]{6,}", access_key):
-        raise RuntimeError("Warehouse returned an invalid Social S3 access key")
+        raise RuntimeError("Warehouse returned an invalid S3 access key")
     if not isinstance(secret_key, str) or len(secret_key) < 32:
-        raise RuntimeError("Warehouse returned an invalid Social S3 secret")
+        raise RuntimeError("Warehouse returned an invalid S3 secret")
     return access_key, secret_key
+
+
+def project_warehouse_environment(api_url: str, s3_endpoint: str,
+                                  username: str, password: str) -> dict[str, str]:
+    """Only the Project server receives these values, never the browser or run manifest."""
+    require_local_origin(s3_endpoint, "Warehouse S3")
+    prefix = "project/e2e-" + secrets.token_hex(8)
+    access, secret = create_warehouse_s3_credential(api_url, username, password, "/services/" + prefix)
+    return {
+        "FILE_STORAGE_DISK": "s3", "S3_ENDPOINT": s3_endpoint.rstrip("/"),
+        "S3_BUCKET": "services", "S3_PREFIX": prefix, "S3_REGION": "us-east-1",
+        "S3_ACCESS_KEY_ID": access, "S3_SECRET_ACCESS_KEY": secret,
+        "S3_PATH_STYLE": "true", "S3_URL": "",
+    }
+
+
+def verify_project_warehouse(repo: Path, env: dict[str, str]) -> None:
+    """Check the signed S3 path using Project's own storage adapter before running any cases."""
+    require_local_origin(env.get("S3_ENDPOINT", ""), "Warehouse S3")
+    if not re.fullmatch(r"project/e2e-[a-f0-9]{16}", env.get("S3_PREFIX", "")):
+        raise RuntimeError("Project requires a disposable Warehouse prefix")
+    if (env.get("FILE_STORAGE_DISK") != "s3" or env.get("S3_BUCKET") != "services"
+            or env.get("S3_PATH_STYLE") != "true" or not env.get("S3_ACCESS_KEY_ID")
+            or not env.get("S3_SECRET_ACCESS_KEY")):
+        raise RuntimeError("Project requires isolated Warehouse S3 configuration")
+    probe = r"""
+    use App\Services\PersistentStorage as Storage;
+    require 'vendor/autoload.php';
+    $app = require 'bootstrap/app.php';
+    $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+    $s3 = config('filesystems.disks.s3');
+    if (!Storage::usesS3() || $s3['bucket'] !== 'services' || !$s3['use_path_style_endpoint']
+        || $s3['endpoint'] !== getenv('S3_ENDPOINT') || $s3['root'] !== getenv('S3_PREFIX')
+        || $s3['key'] !== getenv('S3_ACCESS_KEY_ID') || $s3['secret'] !== getenv('S3_SECRET_ACCESS_KEY')) {
+        exit(1);
+    }
+    $key = 'uploads/file/probe-' . bin2hex(random_bytes(16));
+    $body = random_bytes(64);
+    Storage::putContent($key, $body);
+    try {
+        $ok = Storage::size($key) === strlen($body) && Storage::getContent($key) === $body
+            && in_array($key, Storage::listFiles('uploads/file/'), true);
+    } finally {
+        Storage::delete($key);
+    }
+    exit($ok && !Storage::exists($key) ? 0 : 1);
+    """
+    # SDK failures may include request details. Never copy them into public run output.
+    try:
+        result = subprocess.run(["./cmd", "php", "-r", probe], cwd=repo, env=env, timeout=60,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError("Project Warehouse S3 check could not complete within 60 seconds") from None
+    if result.returncode:
+        raise RuntimeError("Project Warehouse S3 check failed; verify path-style access, credential scope and storage settings")
+
+
+def project_office_environment(project_url: str, settings: dict[str, str]) -> dict[str, str]:
+    if settings.get("PROJECT_ONLYOFFICE_E2E") != "1":
+        return {}
+    require_local_origin(project_url, "Project")
+    office = settings.get("PROJECT_ONLYOFFICE_URL") or "http://127.0.0.1:18088"
+    require_local_origin(office, "ONLYOFFICE")
+    office = office.rstrip("/")
+    return {
+        "OFFICE_ENABLED": "true",
+        "OFFICE_PUBLIC_API_URL": office + "/web-apps/apps/api/documents/api.js",
+        "OFFICE_INTERNAL_DOCUMENT_BASE": office,
+        "OFFICE_INTERNAL_API_BASE": f"http://host.docker.internal:{urlparse(project_url).port}/api",
+    }
 
 
 def social_warehouse_environment(s3_endpoint: str, public_api_url: str,
                                  access_key: str, secret_key: str) -> dict[str, str]:
     """Build Social's local Warehouse S3 settings from batch-local endpoints."""
     for label, value in (("S3 endpoint", s3_endpoint), ("Social public API URL", public_api_url)):
-        parsed = urlparse(value)
-        if (parsed.scheme != "http" or parsed.hostname not in LOOPBACK_HOSTS or not parsed.port
-                or parsed.username or parsed.password or parsed.query or parsed.fragment
-                or parsed.path not in ("", "/")):
-            raise RuntimeError(f"Social {label} must use a local loopback URL")
+        require_local_origin(value, f"Social {label}")
     if not access_key or not secret_key:
         raise RuntimeError("Social Warehouse S3 credentials are missing")
     return {
@@ -1460,6 +1537,7 @@ def start(args: argparse.Namespace) -> int:
             "WAREHOUSE_USER": warehouse_fixture[0], "WAREHOUSE_PASS": warehouse_fixture[1], "WAREHOUSE_AUTH_TOKEN": "",
         }
     social_storage_env = {}
+    project_storage_env = {}
     if "book" in sources:
         overrides["BOOK_REPO_PATH"] = str(sources["book"])
     if "marketplace" in sources:
@@ -1589,8 +1667,12 @@ def start(args: argparse.Namespace) -> int:
                 if "social" in projects:
                     process_env.update(social_storage_env)
             if name == "project-api":
+                if not project_storage_env:
+                    raise RuntimeError("Project requires isolated Warehouse S3 credentials")
+                process_env.update(project_storage_env)
                 app_id = str(uuid4())
                 project_url = overrides["PROJECT_BASE_URL"]
+                process_env.update(project_office_environment(project_url, {**base, **os.environ}))
                 callback = project_url + "/api/passport/callback"
                 node_test_database(node_database, node_identity_application_insert_sql(app_id, callback, "project", {}), connect_to_fixture=True)
                 process_env.update({"APP_URL": project_url, "IDENTITY_NODE_URL": overrides["NODE_API_URL"], "IDENTITY_CLIENT_ID": app_id})
@@ -1652,15 +1734,16 @@ def start(args: argparse.Namespace) -> int:
                     )
             elif url_key:
                 wait_port(overrides[url_key], process=process, log_path=log_path)
-            if name == "warehouse-api" and "social" in projects:
+            if name == "warehouse-api" and "warehouse-admin" in services:
                 wait_port(overrides["WAREHOUSE_ADMIN_URL"], process=process, log_path=log_path)
             if name == "project-api":
                 with (logs / "project-seed.log").open("a", encoding="utf-8") as stream:
                     subprocess.run(
-                        ["php", "artisan", "db:seed", "--class=SettingsTableSeeder", "--force"],
+                        ["./cmd", "artisan", "db:seed", "--class=SettingsTableSeeder", "--force"],
                         cwd=cwd, env=process_env, stdout=stream, stderr=subprocess.STDOUT,
                         check=True, timeout=60,
                     )
+                verify_project_warehouse(cwd, process_env)
                 grant_project_test_role(cwd, process_env, overrides["PROJECT_BASE_URL"], project_test_env)
                 if project_ai_provider:
                     project_ai_fixture.configure_provider(overrides["PROJECT_BASE_URL"], project_test_env, project_ai_provider)
@@ -1672,6 +1755,11 @@ def start(args: argparse.Namespace) -> int:
                     warehouse_fixture[1],
                     warehouse_fixture[2],
                 )
+                if "project" in projects:
+                    project_storage_env = project_warehouse_environment(
+                        overrides["WAREHOUSE_WEBDAV_URL"], overrides["WAREHOUSE_ADMIN_URL"],
+                        warehouse_fixture[0], warehouse_fixture[1],
+                    )
                 if "social" in projects:
                     access_key, secret_key = create_warehouse_s3_credential(
                         overrides["WAREHOUSE_WEBDAV_URL"], warehouse_fixture[0],

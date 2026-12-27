@@ -10,6 +10,7 @@
  * Env vars consumed:
  *   - PROJECT_BASE_URL
  */
+import { captureStep } from '../../../shared/screenshots';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import { seedUiSession } from '../helpers/session';
@@ -71,7 +72,6 @@ test.describe(localizedTitle("【dashboard nav】项目仪表板和导航 (P1)�
     // Clicking the "待完成任务" statistic card scrolls to the matching task
     // group section (the group heading appears in the scrolled viewport).
     await page.getByText('待完成任务', { exact: true }).first().click();
-    await page.waitForTimeout(800);
     // The task we created is a to-do item; its group heading is now on screen.
     await expect(page.getByText('分组任务').first()).toBeVisible({ timeout: 10_000 });
   });
@@ -107,11 +107,13 @@ test.describe(localizedTitle("【dashboard nav】项目仪表板和导航 (P1)�
     await page.getByText('日历', { exact: true }).first().click();
     await expect(page).toHaveURL(/\/manage\/calendar(?:[?#]|$)/, { timeout: 10_000 });
     await expect(page.locator('.menu-base li.active').filter({ hasText: '日历' })).toBeVisible();
+    await captureStep(page.locator('.menu-base').first(), '日历入口高亮');
 
     // Switching back to the dashboard is also in-place.
     await page.getByText('仪表盘', { exact: true }).first().click();
     await expect(page).toHaveURL(/\/manage\/dashboard(?:[?#]|$)/, { timeout: 10_000 });
     await expect(page.locator('.menu-base li.active').filter({ hasText: '仪表盘' })).toBeVisible();
+    await captureStep(page.locator('.menu-base').first(), '返回仪表盘后导航更新');
   });
 
   // PJ-032 侧栏项目列表渲染并可进入项目
@@ -155,7 +157,6 @@ test.describe(localizedTitle("【dashboard nav】项目仪表板和导航 (P1)�
     await expect(page.getByText('请登录后继续')).toBeVisible({ timeout: 15_000 });
     const ok = page.getByRole('button', { name: '确定' });
     await ok.click();
-    await page.waitForTimeout(1500);
     // After confirming, the login form becomes reachable.
     await expect(page.locator('.email-login-toggle').first()).toBeVisible({ timeout: 15_000 });
   });

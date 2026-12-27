@@ -1,0 +1,36 @@
+[hidden]{display:none!important}
+#screenshots{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 0}
+#screenshots label{display:flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
+#shots-only{accent-color:#116b66;width:16px;height:16px}
+.project .cases li{align-items:center}
+.case-name{min-width:0;flex:1}
+.shots,.no-shot,.shot-count{font:500 12px system-ui;flex:none}
+.no-shot{color:#657489}
+.shots,.shot-count{color:#105f57;background:#e6f5f1;border-radius:7px;padding:5px 9px}
+.shots{cursor:pointer;border:1px solid #b5ded5}
+.shots:hover{background:#d4eee9}
+#gallery{color:#1b3240;width:min(1120px,96vw);padding:0;border:0;border-radius:16px;box-shadow:0 24px 80px #08253936}
+#gallery::backdrop{background:#102032ad}
+#gallery header,#gallery footer{display:flex;align-items:center;gap:12px;padding:14px 20px}
+#gallery header{justify-content:space-between;border-bottom:1px solid #dce5ea}
+#gallery footer{justify-content:center;border-top:1px solid #dce5ea}
+#gallery h2{font-size:15px;margin:0;overflow-wrap:anywhere}
+#gallery button{background:white;border:1px solid #ccd9df;color:#233e4a;border-radius:8px;padding:8px 12px;cursor:pointer;font:inherit;font-size:14px}
+#gallery button:hover:not(:disabled){background:#edf6f5}
+#gallery button:disabled{cursor:default;opacity:.45}
+#gallery-counter{min-width:72px;text-align:center;font-size:14px;font-variant-numeric:tabular-nums}
+#gallery-body{display:grid;grid-template-columns:240px minmax(0,1fr);height:clamp(240px,64vh,720px)}
+#gallery-steps{padding:12px;overflow:auto}
+#gallery-steps button{display:block;text-align:left;width:100%;margin-bottom:6px;border-color:transparent;overflow-wrap:anywhere}
+#gallery-steps button[aria-current=true]{border-color:#8dcac0;background:#e6f5f1;color:#075952}
+#gallery-steps span{display:block;color:#526d74;font-size:12px;margin-bottom:4px}
+#gallery-view{display:grid;place-items:center;background:#eaf0f3;min-height:0;padding:16px;color:#4c626e;grid-template:100% / 100%}
+#gallery-view img{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 2px 12px #10253518}
+@media(max-width:700px){
+  #gallery-body{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr)}
+  #gallery-steps{display:flex;padding:8px;gap:5px}
+  #gallery-steps button{min-width:168px;margin:0}
+  #gallery header,#gallery footer{padding:10px}
+  #gallery h2{font-size:13px;max-height:60px;overflow:auto}
+  .project .cases li{gap:6px}.shots{white-space:normal;max-width:90px}
+}
