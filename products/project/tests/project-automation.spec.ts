@@ -415,6 +415,46 @@ test.describe(localizedTitle('Agent 协作与配置版本', 'Agent collaboration
       persisted = await apiGet(baseURL!, '/api/project/execution/one?task_id=' + taskId, owner.token);
       expect(persisted.ret, persisted.msg).toBe(1);
       expect(persisted.data.runs.find((run: { id: number }) => Number(run.id) === runId).status).toBe('succeeded');
+
+      const inbox = await apiGet(baseURL!, `/api/project/execution/workbench?project_id=${projectId}&filter=auto`, owner.token);
+      expect(inbox.ret, inbox.msg).toBe(1);
+      expect(inbox.data.filter).toBe('waiting');
+      expect(inbox.data.items).toHaveLength(1);
+      expect(inbox.data.items[0]).toMatchObject({
+        task: { id: taskId }, state: 'running', run: { id: runId, status: 'succeeded' }, expired: false,
+        waiting_reason: expect.stringContaining('PR'), review_at: null, reviews: [],
+      });
+      const reviewPath = `/api/project/execution/one?task_id=${taskId}&view=review`;
+      const agentReview = await signedAgentGet<{ review: { revision: number } }>(reviewPath, token.data.access_key, token.data.secret_key);
+      expect(agentReview.ret, agentReview.msg).toBe(1);
+      expect(agentReview.data.review).toMatchObject({
+        next_step: { action: 'link_target', owner_ids: [Number(owner.userid)] },
+        gates: { acceptance: { status: 'pending', can_approve: false } },
+        permissions: { manage: false }, missing: ['pr', 'ci'],
+      });
+      const target = {
+        task_id: taskId, revision: agentReview.data.review.revision, reported_run_id: runId,
+        head_sha: randomBytes(20).toString('hex'), pull_number: 1,
+      };
+      const endpoint = '/api/project/execution/target';
+      const denied = await signedAgentPost(endpoint, target, token.data.access_key, token.data.secret_key);
+      expect(denied.ret).toBe(0);
+      const invalid = await apiPost(baseURL!, endpoint, { ...target, reported_run_id: null }, owner.token);
+      expect(invalid.ret).toBe(0);
+      const outdated = await apiPost(baseURL!, endpoint, { ...target, reported_run_id: claimed.data.run.id }, owner.token);
+      expect(outdated.ret).toBe(0);
+      const unchanged = await apiGet(baseURL!, reviewPath, owner.token);
+      expect(unchanged.ret, unchanged.msg).toBe(1);
+      expect(unchanged.data.review).toMatchObject({ revision: target.revision, head_sha: null, report: { run_id: runId } });
+      const linked = await apiPost(baseURL!, endpoint, target, owner.token);
+      expect(linked.ret, linked.msg).toBe(1);
+      const after = await apiGet(baseURL!, reviewPath, owner.token);
+      expect(after.ret, after.msg).toBe(1);
+      expect(after.data.review).toMatchObject({
+        revision: target.revision + 1, head_sha: target.head_sha, pull_number: 1, report: null,
+        gates: { acceptance: { status: 'pending', can_approve: false } },
+      });
+      expect(after.data.review.next_step?.action).not.toBe('link_target');
     } finally {
       try {
         const removedToken = agentTokenId
