@@ -844,8 +844,8 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:配置钱包私钥;stub `GET /user/topup/plans`(合成套餐)与 `POST /user/topup/orders`(返回 pending + `about:blank`)。
 - 步骤:
   1. 注入会话,打开 `/workspace/service/pricing`。
-  2. 在充值卡片核对支付金额和预计到账的 YYC，检查无法折算的档位不可购买，再点击可用档位的“立即充值”。
-- 预期结果:先打开支付弹窗,再触发 `POST /user/topup/orders`;请求体 `business_type='balance_topup'`、`plan_id` 正确;订单返回 pending。模拟订单查询返回 `paid`，仅显示支付成功。重新同步返回 `fulfilled` 后按订单 `quota` 展示实际到账的 YYC，即使其与档位预估值不同。所有支付请求均由测试拦截。
+  2. 在充值卡片核对付款金额 `CNY 10.00` 和预计到账 `Ɏ5,000,000`，检查无法折算的档位不可购买，再点击可用档位的“立即充值”。
+- 预期结果:先打开支付弹窗,再触发 `POST /user/topup/orders`;请求体 `business_type='balance_topup'`、`plan_id` 正确;订单返回 pending。模拟订单查询返回 `paid`，仅显示支付成功。重新同步返回 `fulfilled` 后，按订单 `display_credit_amount` 展示实际到账 `Ɏ4,750,002`，与档位预估值和原始 `quota` 区分。所有支付请求均由测试拦截。
 
 ### RT-API-032 POST /user/topup/orders 创建 balance_topup 订单
 
@@ -930,13 +930,13 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 优先级:P2
 - 类型:UI
 - 状态:✅ 已实现 — products/router/tests/pricing-ui.spec.ts
-- 使用已登录的钱包打开 `/workspace/topup`，保留 USD 显示偏好，切换到完整数值。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、整数数值和 YYC 单位。账户余额单独显示 `balance.current_amount`，与套餐合计的剩余额度分开。
+- 使用已登录的钱包打开 `/workspace/topup`，保留 USD 显示偏好，切换到完整数值。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、整数数值和夜莺币前缀 `Ɏ`。账户余额单独显示 `balance.current_amount`，与套餐合计的剩余额度分开。
 - 充值、兑换和赠送三类余额的 API 契约见 RT-API-038。
 
 ### RT-UI-046 中文额度简写与精确查看
 
 - 在 `products/router/tests/pricing-ui.spec.ts` 中通过 `ROUTER_WEB_URL` 打开实际页面并模拟额度接口，无需钱包。
-- 桌面和手机宽度下，剩余 `2,699,129,301 YYC` 默认显示 `26.99亿 YYC`，切换完整数值后核对概览、额度卡和消费日历。次数套餐仍按次显示。确认侧栏中文令牌名称，检查手机页面没有横向溢出。
+- 桌面和手机宽度下，核对概览、额度卡和消费日历的夜莺币金额，简写为 `Ɏ26.99亿`，完整数值为 `Ɏ2,699,129,301`，零余额显示 `Ɏ0`。次数套餐仍按次显示。日历单位选择保留 `YYC`，切换到美元或模型词元后核对对应数值和单位。确认侧栏中文令牌名称，检查手机页面没有横向溢出。
 
 ### RT-E2E-003 从工作台提交无效兑换码并显示错误
 
