@@ -424,9 +424,12 @@ def main():
     parser.add_argument("--config")
     parser.add_argument("--base-url")
     parser.add_argument("--project")
+    parser.add_argument("--project-review", type=Path, help="Pre-run Project review for a single local-source run")
     parser.add_argument("--list-cases", action="store_true")
     args = parser.parse_args()
     try:
+        if args.project_review is not None and (args.command != "run" or not args.project):
+            raise ValueError("Project review requires run --project")
         args.format = args.format or os.environ.get("TEST_FORMAT", "text")
         args.timeout = args.timeout if args.timeout is not None else number(os.environ.get("TEST_TIMEOUT", "120"))
         args.retries = args.retries if args.retries is not None else 0
@@ -457,8 +460,11 @@ def main():
             if (ROOT / "release.json").exists():
                 env["TESTER_SOURCE_SHA"] = json.loads((ROOT / "release.json").read_text())["source_commit"]
             env["TESTER_SOURCE_DIR"] = str(ROOT)
-            os.execve(str(ROOT / "scripts/run-full-on-test-machine.sh"),
-                      [str(ROOT / "scripts/run-full-on-test-machine.sh")] + ([args.project] if args.project else []), env)
+            runner = str(ROOT / "scripts/run-full-on-test-machine.sh")
+            command = [runner] + ([args.project] if args.project else [])
+            if args.project_review is not None:
+                command.extend(["--project-review", str(args.project_review.absolute())])
+            os.execve(runner, command, env)
         return checks(args, env)
     except (ValueError, argparse.ArgumentTypeError):
         print("Invalid Tester arguments, configuration or case selection.", file=sys.stderr)

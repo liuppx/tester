@@ -13,9 +13,23 @@ pyenv exec python3 ~/.codex/skills/yeying-project/scripts/project_api.py \
   execution-review --task-id 123 --profile project > "$HOME/review-123.json"
 ```
 
-3. 使用[本地源码模式](../operations/local-source-mode.md)进行单产品测试。发布完成后，核对报告授权访问、私有批次、公开摘要与原始源码清单。签发环境只接收可信运行器的资料，禁止采用由被测代码自行提供的报告和审核文件。
+3. 使用[本地源码模式](../operations/local-source-mode.md)进行单产品测试。需要验证已合并的 PR 头提交时，按下节显式传入审核快照。发布完成后，核对报告授权访问、私有批次、公开摘要与原始源码清单。签发环境只接收可信运行器的资料，禁止采用由被测代码自行提供的报告和审核文件。
 
 **提交必须完全一致。** 默认运行器取社区 `main`。合并提交与 PR 头提交可能不同。即使文件内容相同，也不能改写报告、重新标注提交或用批次结束后读取的任务摘要补签。缺少匹配批次时保留待验证状态。
+
+## 按已合并的 PR 头提交运行
+
+先确认 Project 的 `review.evidence.pr` 来源为 `github` 且状态为 `passed`。在备好隔离环境和运行配置的 Linux Tester 主机上执行。命令会启动该产品的整套测试，可能调用真实模型，需提前确认费用和通知范围。请使用包含此入口的 Tester 服务制品，确保 `release.json` 的 `source_commit` 等于任务约定的 `suite_revision`。从源码运行时使用干净的 Tester 工作树。
+
+```bash
+TESTER_LOCAL_SOURCE_MODE=1 scripts/run-tests.sh --project project \
+  --project-review "$HOME/review-123.json"
+```
+
+- 只支持手动单产品批次。日常全仓运行、控制器调度和部署触发沿用原来的取版规则。`TESTER_TARGET_SHA` 单独出现不会指定源码，显式传入快照时若目标冲突则停止。
+- 产品和依赖仓库的远端都须指向对应的 `github.com/yeying-community` 仓库。运行器先读取社区 `main` 与目标 `refs/pull/<编号>/head`，只拉取 `main`，要求 PR 引用匹配快照，头提交是主线第一父历史里某个双亲合并的第二父提交，且两者文件树相同。运行器实际检出该头提交。依赖仓库使用各自的社区 `main`。
+- 未合并、变基合并、压缩合并、合并时有额外改动、历史不全或远端版本变化均可能导致预检失败。检查私有批次的 `test.log`，重新核对任务和仓库。不要改用其他提交补签。运行器不在线读取 Project，开始前应获取最新快照，接收端仍会检查当前任务修订。
+- 私有 `source-commits.json` 的 `project_target` 记录任务、修订、PR、头提交、合并提交、社区主线和 Tester 版本。`batch.json` 与源码清单都记录审核快照摘要。公开报告只沿用原有版本字段。签发时使用同一份原始 JSON，回传器会重新核对快照和所有产品及依赖版本。
 
 ## 预览与发送
 

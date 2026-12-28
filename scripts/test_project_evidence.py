@@ -33,6 +33,7 @@ class ProjectEvidenceTest(unittest.TestCase):
         }
         self.batch = {"run": self.run, "project": "project", "stage": "published", "mode": "local-source",
                       "finished_at": "2026-01-02T03:35:01+00:00", "tester_sha": "b" * 40, "target_sha": None}
+        self.sources = {"projects": ["project"], "source_commits": {"project": "a" * 40}}
         self.cases = [
             {"id": str(i), "project": "project", "file": "products/project/tests/review.spec.ts",
              "case_ids": [f"PJ-00{i}"], "outcome": "expected", "expected_status": "passed",
@@ -53,7 +54,7 @@ class ProjectEvidenceTest(unittest.TestCase):
             (self.root / "snapshot.json", self.review),
             (self.private / "batch.json", self.batch),
             (self.private / "execution.json", {"cases": self.cases, "status": self.summary["status"]}),
-            (self.private / "source-commits.json", {"projects": ["project"], "source_commits": {"project": "a" * 40}}),
+            (self.private / "source-commits.json", self.sources),
             (self.public / "summary.json", self.summary),
         ]:
             path.write_text(json.dumps(data))
@@ -79,6 +80,34 @@ class ProjectEvidenceTest(unittest.TestCase):
         self.assertEqual(payload["status"], "passed")
         self.assertEqual(payload["details"]["passed"], 2)
         self.assertEqual(payload["revision"], 4)
+
+    def test_pinned_run_is_bound_to_its_original_review_and_all_sources(self):
+        review = self.review["review"]
+        review.update(pull_number=81, evidence={"pr": {"source": "github", "status": "passed"}})
+        target = evidence.reviewed_target(self.review, evidence.review_binding(self.review, "project", self.run))
+        self.sources["project_target"] = dict(target, main_sha="c" * 40, merge_sha="d" * 40)
+        self.sources["source_commits"]["node"] = "e" * 40
+        self.summary["source_commits"]["node"] = "e" * 40
+        self.batch.update(project_review_sha256=target["review_sha256"], target_sha=review["head_sha"])
+        self.write()
+        self.assertEqual(self.invoke()["evidence"]["status"], "passed")
+        for data, field, value in [
+            (review, "task_id", 20), (review, "revision", 5), (review, "pull_number", 82),
+            (review["tester_required"], "case_ids", ["PJ-001"]),
+            (self.review, "server_time", "2026-01-02T03:29:58Z"),
+            (self.sources["project_target"], "merge_sha", ""), (self.batch, "target_sha", None),
+            (self.summary["source_commits"], "node", "f" * 40),
+        ]:
+            with self.subTest(field=field):
+                old, data[field] = data[field], value
+                self.write()
+                self.invoke(ok=False)
+                data[field] = old
+        for data, key in [(self.sources, "project_target"), (self.batch, "project_review_sha256")]:
+            old = data.pop(key)
+            self.write()
+            self.invoke(ok=False)
+            data[key] = old
 
     def test_missing_required_case_is_explicit_failure(self):
         self.cases.pop()

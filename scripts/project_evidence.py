@@ -76,8 +76,8 @@ def verdict(cases, product, required):
     return dict(case_ids=sorted(observed), missing_case_ids=sorted(required - observed), **counts)
 
 
-def build_payload(snapshot, product, run, private, public, report_origin):
-    origin(report_origin)
+def review_binding(snapshot, product, run):
+    """Check the same contract before selecting source and before signing."""
     require(re.fullmatch(r"[a-z][a-z0-9-]*", product) and RUN_ID.fullmatch(run), "Invalid product or run")
     review = snapshot["review"]
     policy = review["tester_required"]
@@ -89,8 +89,29 @@ def build_payload(snapshot, product, run, private, public, report_origin):
     require(isinstance(ids, list) and 1 <= len(ids) <= 100
             and all(len(code) <= 100 and CASE_ID.fullmatch(code) for code in ids)
             and len(set(ids)) == len(ids), "Invalid required cases")
+    require(validated_commit(binding["head_sha"]) and validated_commit(policy["suite_revision"]),
+            "Expected full product and Tester commit IDs")
+    require(instant(snapshot["server_time"]) <= datetime.strptime(run, STAMP_FORMAT),
+            "Read Project before starting the run")
+    return binding
+
+
+def reviewed_target(snapshot, binding):
+    review = snapshot["review"]
+    number = review["pull_number"]
+    pr = review["evidence"]["pr"]
+    require(type(number) is int and number > 0 and pr["source"] == "github" and pr["status"] == "passed",
+            "Expected a merged PR verified by Project")
+    return dict(**binding, pull_number=number, tester_sha=review["tester_required"]["suite_revision"],
+                review_sha256=hashlib.sha256(encode(snapshot)).hexdigest())
+
+
+def build_payload(snapshot, product, run, private, public, report_origin):
+    origin(report_origin)
+    binding = review_binding(snapshot, product, run)
+    policy = snapshot["review"]["tester_required"]
+    ids = policy["case_ids"]
     started = datetime.strptime(run, STAMP_FORMAT)
-    require(instant(snapshot["server_time"]) <= started, "Read Project before starting the run")
 
     private_run = private / "projects" / product / run
     public_run = public / "projects" / product / "runs" / run
@@ -108,11 +129,20 @@ def build_payload(snapshot, product, run, private, public, report_origin):
             "Expected a published local-source product report")
     head = binding["head_sha"]
     suite = policy["suite_revision"]
-    require(validated_commit(head) and validated_commit(suite) and product in sources["projects"]
+    require(product in sources["projects"]
             and sources["source_commits"][product] == summary["source_commits"][product] == summary["target_sha"] == head
             and batch.get("target_sha") in (None, "", head)
             and batch["tester_sha"] == summary["tester_sha"] == suite,
             "Product or Tester SHA does not match the reviewed target")
+    if "project_target" in sources or "project_review_sha256" in batch:
+        target = sources["project_target"]
+        expected = reviewed_target(snapshot, binding)
+        require(all(target[key] == value for key, value in expected.items())
+                and validated_commit(target["main_sha"]) and validated_commit(target["merge_sha"])
+                and sources["projects"] == [product] and batch["target_sha"] == head
+                and batch["project_review_sha256"] == expected["review_sha256"]
+                and summary["source_commits"] == sources["source_commits"],
+                "Reviewed batch does not match the original Project snapshot or source manifest")
     finished = instant(summary["finished_at"])
     require(instant(summary["started_at"]) == started <= finished <= instant(batch["finished_at"])
             and finished.timestamp() <= time.time() + 300, "Inconsistent run times")
