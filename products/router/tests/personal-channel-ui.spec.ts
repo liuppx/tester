@@ -47,7 +47,11 @@ async function seedPersonalWorkspace(context: BrowserContext) {
     const data: Record<string, unknown> = {
       '/api/v1/public/status': { system_name: 'Router', version: 'v0.0.0' },
       '/api/v1/public/user/self': user,
-      '/api/v1/public/user/onboarding/progress': { has_api_call: false },
+      '/api/v1/public/user/onboarding/progress': {
+        has_available_models: true,
+        has_token: false,
+        has_api_call: false,
+      },
       '/api/v1/public/personal/channels/models/routes': [],
       '/api/v1/public/community-offer-routing/model-routes': [],
       '/api/v1/public/personal/channels/routing/quota': {},
