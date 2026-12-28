@@ -1,6 +1,6 @@
 /** Requires an isolated Project with the 2026-12-26 migration. No model or deployment. */
-import { randomBytes } from 'node:crypto';
-import type { Page } from '@playwright/test';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { request as playwrightRequest, type Page } from '@playwright/test';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import {
@@ -140,6 +140,108 @@ const followUp = (owner: number) => ({
   resume_when: '健康检查通过',
   review_at: new Date(Date.now() + 3600000).toISOString(),
 });
+
+function signedAgentHeaders(
+  method: string,
+  path: string,
+  body: string,
+  accessKey: string,
+  secretKey: string,
+) {
+  const timestamp = new Date().toISOString();
+  const nonce = randomBytes(16).toString('hex');
+  const canonical = [
+    method.toUpperCase(),
+    path,
+    '',
+    createHash('sha256').update(body).digest('hex'),
+    timestamp,
+    nonce,
+  ].join('\n');
+  const signingKey = createHash('sha256').update(secretKey).digest('hex');
+  return {
+    'Content-Type': 'application/json',
+    'X-YY-AK': accessKey,
+    'X-YY-Timestamp': timestamp,
+    'X-YY-Nonce': nonce,
+    'X-YY-Signature': createHmac('sha256', signingKey).update(canonical).digest('hex'),
+  };
+}
+
+async function signedAgentPost<T>(
+  path: string,
+  payload: Record<string, unknown>,
+  accessKey: string,
+  secretKey: string,
+  extraHeaders: Record<string, string> = {},
+) {
+  const body = JSON.stringify(payload);
+  const context = await playwrightRequest.newContext({ baseURL: baseURL! });
+  try {
+    const response = await context.post(path, {
+      data: body,
+      headers: { ...signedAgentHeaders('POST', path, body, accessKey, secretKey), ...extraHeaders },
+    });
+    return (await response.json()) as { ret: number; msg: string; data: T };
+  } finally {
+    await context.dispose();
+  }
+}
+
+async function reportSuccessfulRun(
+  f: Fixture,
+  accessKey: string,
+  secretKey: string,
+  summaryText: string,
+): Promise<number> {
+  const context = await apiGet(
+    baseURL!,
+    `/api/project/execution/one?task_id=${f.taskId}`,
+    f.owner.token,
+  );
+  expect(context.ret, context.msg).toBe(1);
+  const requested = await apiPost(
+    baseURL!,
+    '/api/project/execution/request',
+    { task_id: f.taskId, revision: Number(context.data.automation.revision) },
+    f.owner.token,
+  );
+  expect(requested.ret, requested.msg).toBe(1);
+  const runId = Number(requested.data.id);
+  const claimed = await signedAgentPost<{ run: { status: string }; run_secret: string }>(
+    '/api/project/execution/claim',
+    {
+      task_id: f.taskId,
+      run_id: runId,
+      claim_id: `tester-${randomBytes(12).toString('hex')}`,
+      identity: {
+        client: 'tester-e2e',
+        model: 'test-model',
+        session_id: `session-${randomBytes(12).toString('hex')}`,
+      },
+    },
+    accessKey,
+    secretKey,
+  );
+  expect(claimed.ret, claimed.msg).toBe(1);
+  expect(claimed.data.run.status).toBe('running');
+  const reported = await signedAgentPost<{ status: string }>(
+    '/api/project/execution/report',
+    {
+      task_id: f.taskId,
+      run_id: runId,
+      status: 'succeeded',
+      summary: summaryText,
+      event_key: `tester-report-${randomBytes(12).toString('hex')}`,
+    },
+    accessKey,
+    secretKey,
+    { 'X-YY-Run-Secret': claimed.data.run_secret },
+  );
+  expect(reported.ret, reported.msg).toBe(1);
+  expect(reported.data.status).toBe('succeeded');
+  return runId;
+}
 
 test.describe(
   localizedTitle('任务审核与跟进 API 集成', 'Task review and follow-up API integration'),
@@ -509,6 +611,129 @@ test.describe(
             configure_gates: false,
             set_follow_up: false,
           });
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-019 从工作台关联最新成功报告的 PR',
+        'PJ-AUTO-019 link a PR from the latest successful report in the workbench',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          const token = await apiPost(
+            baseURL!,
+            '/api/token/create',
+            {
+              name: `pj-auto-019-${randomBytes(6).toString('hex')}`,
+              project_ids: [f.projectId],
+              scopes: ['agent_execution'],
+            },
+            f.owner.token,
+          );
+          expect(token.ret, token.msg).toBe(1);
+          const agentTokenId = Number(token.data.id);
+          try {
+            const firstRun = await reportSuccessfulRun(
+              f,
+              token.data.access_key,
+              token.data.secret_key,
+              '首轮成功报告，等待负责人核对 PR',
+            );
+            await uiLogin(page, f.owner.email, f.owner.password);
+            const workbench = page.locator('.agent-workbench');
+            const row = workbench.locator('li').filter({ hasText: f.name });
+            await expect(row).toBeVisible({ timeout: 15_000 });
+            await expect(row.getByRole('button', { name: '查看摘要', exact: true })).toBeVisible();
+            await page.setViewportSize({ width: 390, height: 844 });
+            await row.getByRole('button', { name: '查看摘要', exact: true }).click();
+
+            const summaryPanel = page.locator('.task-review-summary:visible');
+            await expect(summaryPanel.locator('.run strong')).toContainText(`#${firstRun}`);
+            await expect(summaryPanel.locator('.run strong')).toContainText('执行成功');
+            await summaryPanel.getByRole('button', { name: '关联 PR', exact: true }).click();
+            const form = summaryPanel.locator('.delivery-target form');
+            const pull = form.getByLabel('PR 编号或当前仓库的 PR 链接');
+            const sha = form.getByLabel('PR 最新提交的完整 SHA');
+            const confirm = form.getByRole('button', { name: '确认关联', exact: true });
+            await expect(form.locator('strong')).toContainText(`运行 #${firstRun}`);
+            await expect(
+              form.getByText('关联会生成新的任务修订，原关卡需重新确认。系统将核验 PR 和 CI。'),
+            ).toBeVisible();
+
+            await pull.fill('https://github.com/yeying-community/warehouse/pull/80');
+            await expect(form.getByText('请核对 PR 编号和仓库地址')).toBeVisible();
+            await expect(confirm).toBeDisabled();
+            await pull.fill('https://github.com/yeying-community/project/pull/80');
+            await sha.fill('a'.repeat(39));
+            await expect(form.getByText('请填写 40 或 64 位十六进制提交编号')).toBeVisible();
+            await expect(confirm).toBeDisabled();
+            await sha.fill('a'.repeat(40));
+            await expect(confirm).toBeEnabled();
+
+            const latestRun = await reportSuccessfulRun(
+              f,
+              token.data.access_key,
+              token.data.secret_key,
+              '同一修订的新成功报告，旧表单需要刷新',
+            );
+            expect(latestRun).not.toBe(firstRun);
+            await confirm.click();
+            await expect(form.getByText('交付信息已变化，请刷新后重新核对执行报告')).toBeVisible();
+            expect((await summary(f)).review).toMatchObject({
+              revision: 1,
+              head_sha: null,
+              report: { run_id: latestRun, status: 'succeeded' },
+            });
+            await form.getByRole('button', { name: '重新读取', exact: true }).click();
+            await expect(summaryPanel.locator('.run strong')).toContainText(`#${latestRun}`);
+            await expect(
+              summaryPanel.getByRole('button', { name: '关联 PR', exact: true }),
+            ).toBeVisible();
+
+            await summaryPanel.getByRole('button', { name: '关联 PR', exact: true }).click();
+            const currentForm = summaryPanel.locator('.delivery-target form');
+            await expect(currentForm.locator('strong')).toContainText(`运行 #${latestRun}`);
+            await currentForm.getByLabel('PR 编号或当前仓库的 PR 链接').fill('80');
+            await currentForm.getByLabel('PR 最新提交的完整 SHA').fill('b'.repeat(40));
+            await currentForm.getByRole('button', { name: '确认关联', exact: true }).click();
+
+            await expect(summaryPanel.locator('.target a')).toHaveAttribute(
+              'href',
+              'https://github.com/yeying-community/project/pull/80',
+            );
+            await expect(summaryPanel.locator('.target code')).toHaveText('b'.repeat(40));
+            await expect(
+              summaryPanel.getByRole('button', { name: '关联 PR', exact: true }),
+            ).toHaveCount(0);
+            await expect(summaryPanel.locator('.run')).toHaveCount(0);
+            const linked = (await summary(f)).review;
+            expect(linked).toMatchObject({
+              revision: 2,
+              head_sha: 'b'.repeat(40),
+              pull_number: 80,
+              report: null,
+              gates: { acceptance: { status: 'pending', can_approve: false } },
+            });
+            expect(linked.next_step?.action).not.toBe('link_target');
+            expect(
+              await summaryPanel.evaluate(
+                (element) => element.scrollWidth <= element.clientWidth + 1,
+              ),
+            ).toBe(true);
+            await summaryPanel.screenshot({
+              path: testInfo.outputPath('pj-auto-019-linked-pr-mobile.png'),
+            });
+          } finally {
+            const removed = await apiPost(
+              baseURL!,
+              '/api/token/delete',
+              { id: agentTokenId },
+              f.owner.token,
+            );
+            expect(removed.ret, removed.msg).toBe(1);
+          }
         });
       },
     );

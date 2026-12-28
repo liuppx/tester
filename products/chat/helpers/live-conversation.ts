@@ -1,10 +1,11 @@
-import type { Locator } from '@playwright/test';
+import type { Locator, Response } from '@playwright/test';
 import { createTestToken } from '../../router/helpers/test-token';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 import { loginWithWallet, openRoute } from './chat-auth';
 
 interface LiveConversation {
   start: (prompt: string) => Promise<void>;
+  submit: (action: () => Promise<void>) => Promise<Response>;
   send: (action: () => Promise<void>) => Promise<void>;
   reply: (text: RegExp) => Locator;
 }
@@ -55,7 +56,7 @@ export const liveTest = test.extend<{ liveConversation: LiveConversation; includ
         const modelValue = await option.getAttribute('value', { timeout: 20_000 });
         if (!modelValue) throw new Error('Chat did not offer the live BYOK model');
         await models.selectOption(modelValue);
-        const send = async (action: () => Promise<void>) => {
+        const submit = async (action: () => Promise<void>) => {
           const [response] = await Promise.all([
             page.waitForResponse((item) => {
               const url = new URL(item.url());
@@ -65,10 +66,14 @@ export const liveTest = test.extend<{ liveConversation: LiveConversation; includ
             }, { timeout: 45_000 }),
             action(),
           ]);
-          expect(response.ok(), 'Live Router returned HTTP ' + response.status()).toBe(true);
-          expect(response.headers()['content-type']).toContain('text/event-stream');
           expect((await response.request().headerValue('authorization')) === `Bearer ${token.key}`,
             'Chat sends the imported Router token with the inference request').toBe(true);
+          return response;
+        };
+        const send = async (action: () => Promise<void>) => {
+          const response = await submit(action);
+          expect(response.ok(), 'Live Router returned HTTP ' + response.status()).toBe(true);
+          expect(response.headers()['content-type']).toContain('text/event-stream');
         };
         const reply = (text: RegExp) => page.locator('[class*="chat-message-container"]')
           .filter({ has: page.locator('[class*="chat-model-name"]') })
@@ -79,7 +84,7 @@ export const liveTest = test.extend<{ liveConversation: LiveConversation; includ
           await send(() => draft.press('Enter'));
           await expect(page).toHaveURL(/#\/chat(?:\?|$)/);
         };
-        await use({ send, reply, start });
+        await use({ submit, send, reply, start });
       } finally {
         await token.cleanup();
       }

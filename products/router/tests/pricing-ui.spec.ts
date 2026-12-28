@@ -63,8 +63,8 @@ test(localizedTitle(
   ] as const) {
     const card = page.locator('.router-quota-summary-item').filter({ hasText: label });
     expect(Number.isSafeInteger(value)).toBe(true);
-    const amount = await page.evaluate((n: number) => n.toLocaleString(), value);
-    await expect(card.locator('.router-topup-amount-trigger')).toHaveText(amount + 'YYC');
+    const amount = await page.evaluate((n: number) => Math.abs(n).toLocaleString(), value);
+    await expect(card.locator('.router-topup-amount-trigger')).toHaveText(`${value < 0 ? '-' : ''}Ɏ${amount}`);
   }
 });
 
@@ -116,7 +116,9 @@ test(
           ],
         };
       if (path.endsWith('/user/dashboard'))
-        data = [{ Day: today, charge_amount: amounts.remaining_amount }];
+        data = [{ Day: today, charge_amount: amounts.remaining_amount, PromptTokens: 250, CompletionTokens: 75 }];
+      if (path.endsWith('/billing/currencies'))
+        data = [{ code: 'USD', charge_rate: 1_000_000 }];
       await route.fulfill({ json: { success: true, data } });
     });
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -127,23 +129,32 @@ test(
     const remaining = page.locator('.router-quota-summary-item').filter({ hasText: '剩余额度' });
     const balance = page.locator('.router-quota-card').filter({ hasText: '测试充值' });
     const count = page.locator('.router-quota-card').filter({ hasText: '次数套餐' });
-    const total = page.locator('.quota-calendar-total');
+    const plan = page.locator('.router-quota-summary-item').filter({ hasText: '今日套餐剩余' });
+    const total = page.locator('.quota-calendar-total strong');
+    const units = page.locator('.quota-calendar-controls');
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       for (const [mode, amount] of [
-        ['简写', '26.99亿'],
-        ['完整数值', '2,699,129,301'],
+        ['简写', 'Ɏ26.99亿'],
+        ['完整数值', 'Ɏ2,699,129,301'],
       ] as const) {
         await page.getByText(mode, { exact: true }).click();
-        await expect(remaining.locator('.router-topup-amount-trigger')).toHaveText(`${amount}YYC`);
-        await expect(balance).toContainText(amount);
-        await expect(total).toContainText(`${amount} YYC`);
+        await expect(remaining.locator('.router-topup-amount-trigger')).toHaveText(amount);
+        await expect(plan.locator('.router-topup-amount-trigger')).toHaveText('Ɏ0');
+        await expect(balance.locator('.router-quota-card-primary strong')).toHaveText(amount);
+        await expect(total).toHaveText(amount);
         await expect(count).toContainText(/15,?000 次/);
-        await expect(count).not.toContainText('YYC');
+        await expect(count).not.toContainText(/Ɏ|YYC/);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
           width,
         );
       }
+      await units.getByText('美元', { exact: true }).click();
+      await expect(total).toHaveText('2,699.129301 美元');
+      await units.getByText('模型词元', { exact: true }).click();
+      await expect(total).toHaveText('325 模型词元');
+      await units.getByText('YYC', { exact: true }).click();
+      await expect(total).toHaveText('Ɏ2,699,129,301');
     }
   },
 );

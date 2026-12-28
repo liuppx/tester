@@ -283,10 +283,9 @@ async function installModelCenterFixtures(page: Page, role: number) {
   );
   await page.route('**/api/v1/public/user/onboarding/progress', (route) =>
     fulfill(route, {
+      has_available_models: true,
       has_token: true,
-      has_balance_or_package: true,
       has_api_call: true,
-      email_bound: true,
     }),
   );
   await page.route('**/api/v1/public/notice', (route) => fulfill(route, []));

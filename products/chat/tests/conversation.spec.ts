@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { localizedTitle } from '../../../shared/title';
-import { expect } from '../fixtures';
+import { expect, baseURLFor } from '../fixtures';
 import { readPersistedState } from '../helpers/storage';
 import { liveTest } from '../helpers/live-conversation';
 
@@ -269,9 +269,14 @@ liveTest(
   ),
   async ({ chatWallet, liveConversation }) => {
     const { page } = chatWallet;
-    await expect(page.locator('textarea[class*="launch-input"]')).toBeVisible();
-    expect(liveConversation).toBeDefined();
-    await page.route(/\/(?:chat\/completions|responses)$/, async (route) => {
+    const routerURL = baseURLFor('router');
+    if (!routerURL) throw new Error('CH-040 requires the local Router source service');
+    const routerOrigin = new URL(routerURL).origin;
+    await page.route((url) => {
+      const requestURL = new URL(url);
+      return requestURL.origin === routerOrigin
+        && /\/(?:chat\/completions|responses)$/.test(requestURL.pathname);
+    }, async (route) => {
       await route.fulfill({
         status: 401,
         contentType: 'application/json',
@@ -283,14 +288,15 @@ liveTest(
 
     const input = page.locator('textarea[class*="launch-input"]');
     await input.fill('This request should show the upstream authentication error.');
-    const failedResponse = page.waitForResponse((response) =>
-      /\/(?:chat\/completions|responses)$/.test(new URL(response.url()).pathname),
-    );
-    await input.press('Enter');
-    expect((await failedResponse).status()).toBe(401);
-    await expect(page.getByText(/Incorrect API key provided|invalid_api_key/i)).toBeVisible({
-      timeout: 15_000,
-    });
+    const response = await liveConversation.submit(() => input.press('Enter'));
+    expect(response.status()).toBe(401);
+    const assistantMessage = page
+      .locator('[class*="chat-message-container"]')
+      .filter({ has: page.locator('[class*="chat-model-name"]') })
+      .last();
+    await expect(assistantMessage).toContainText('Incorrect API key provided');
+    await expect(assistantMessage).toContainText('invalid_api_key');
+    await expect(assistantMessage).not.toContainText('empty response from server');
   },
 );
 liveTest(

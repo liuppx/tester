@@ -620,7 +620,21 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:已注入钱包会话。
 - 步骤:
   1. 打开 `/workspace/entry`。
-- 预期结果:读取 `/api/v1/public/user/onboarding/progress`;已有 API 调用 → 跳 `/workspace/topup?tab=quota`;尚无 API 调用 → 跳 `/workspace/start`。
+- 预期结果:读取 `/api/v1/public/user/onboarding/progress` 并返回可用模型、令牌和成功调用三个布尔状态;已有成功 API 调用 → 跳 `/workspace/topup?tab=quota`;尚无成功调用 → 跳 `/workspace/start`。
+
+### RT-UI-047 开始使用页按模型访问展示下一步
+
+- 优先级:P1
+- 类型:UI
+- 状态:✅ 已实现 — products/router/tests/workspace-start.spec.ts
+- 前置条件:已注入钱包会话。浏览器按阶段模拟开始使用进度接口，不创建套餐、渠道、令牌或调用记录。
+- 步骤:
+  1. 模拟无可用模型，打开 `/workspace/start`。
+  2. 点击购买套餐/充值、配置个人渠道，检查分别进入对应页面。
+  3. 依次模拟有模型但无令牌、有令牌未调用、三个步骤均完成，并检查创建令牌和使用说明入口。
+  4. 已有令牌和历史成功调用后模拟模型访问失效。
+  5. 模拟进度接口失败，检查页面状态并触发重试。
+- 预期结果:依次只突出获取模型、创建令牌、发起调用三个步骤。无模型时可前往购买套餐/充值或配置个人渠道，未到步骤不可提前创建令牌。后续步骤只在前置条件满足时计入进度。进度环与页面一致。完成后只保留聊天页和使用说明入口。接口失败时不显示零进度，重试恢复后展示当前进度。390px 与 320px 手机宽度下操作均可见且无横向溢出。
 
 ---
 
@@ -718,12 +732,12 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 优先级:P0
 - 类型:E2E
 - 状态:✅ 已实现 — products/router/tests/token-lifecycle.spec.ts
-- 前置条件:配置钱包私钥;stub `GET /user/models/available` 返回非空以启用“确认”按钮。
+- 前置条件:配置钱包私钥。保留 `GET /user/models/available` 返回的真实分组与模型，仅在查询成功且默认路由没有可选模型时补一个测试模型，以启用“确认”按钮。
 - 步骤:
   1. 注入会话,打开 `/workspace/token`,点“新增令牌”。
   2. 确认剩余消费限额默认使用 YYC，填写 `812345` 和名称 `e2e-tok-<ts>`，点“确认”触发真实 `POST /token/`。
-  3. 有可用模型时断言“令牌已创建”、列表出现该行，`finally` 用 Bearer 调 `DELETE /token/:id/` 清理。无可用模型时断言到达后端门槛消息。
-- 预期结果:请求体中的 `name` 和 `remaining_amount` 与输入一致，`unlimited_quota` 为 false。账号有套餐权益时走「创建→列表可见→删除」完整闭环,无权益时断言到达后端模型门槛。该用例不创建付费资源。
+  3. 有可用模型时断言“令牌已创建”、列表出现该行，`finally` 用 Bearer 调 `DELETE /token/:id` 并确认清理成功。无可用模型时断言到达后端门槛消息。
+- 预期结果:请求体中的 `name` 和 `remaining_amount` 与输入一致，`unlimited_quota` 为 false，`group_route_order` 包含接口返回的所有有效分组。账号有可用模型时走「创建→列表可见→删除」完整闭环,无权益时断言到达后端模型门槛。该用例不创建付费资源。
 
 ### RT-API-024 POST /token/ 创建令牌返回 key
 
@@ -830,8 +844,8 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 前置条件:配置钱包私钥;stub `GET /user/topup/plans`(合成套餐)与 `POST /user/topup/orders`(返回 pending + `about:blank`)。
 - 步骤:
   1. 注入会话,打开 `/workspace/service/pricing`。
-  2. 在充值卡片核对支付金额和预计到账的 YYC，检查无法折算的档位不可购买，再点击可用档位的“立即充值”。
-- 预期结果:先打开支付弹窗,再触发 `POST /user/topup/orders`;请求体 `business_type='balance_topup'`、`plan_id` 正确;订单返回 pending。模拟订单查询返回 `paid`，仅显示支付成功。重新同步返回 `fulfilled` 后按订单 `quota` 展示实际到账的 YYC，即使其与档位预估值不同。所有支付请求均由测试拦截。
+  2. 在充值卡片核对付款金额 `CNY 10.00` 和预计到账 `Ɏ5,000,000`，检查无法折算的档位不可购买，再点击可用档位的“立即充值”。
+- 预期结果:先打开支付弹窗,再触发 `POST /user/topup/orders`;请求体 `business_type='balance_topup'`、`plan_id` 正确;订单返回 pending。模拟订单查询返回 `paid`，仅显示支付成功。重新同步返回 `fulfilled` 后，按订单 `display_credit_amount` 展示实际到账 `Ɏ4,750,002`，与档位预估值和原始 `quota` 区分。所有支付请求均由测试拦截。
 
 ### RT-API-032 POST /user/topup/orders 创建 balance_topup 订单
 
@@ -916,13 +930,13 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 优先级:P2
 - 类型:UI
 - 状态:✅ 已实现 — products/router/tests/pricing-ui.spec.ts
-- 使用已登录的钱包打开 `/workspace/topup`，保留 USD 显示偏好，切换到完整数值。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、整数数值和 YYC 单位。账户余额单独显示 `balance.current_amount`，与套餐合计的剩余额度分开。
+- 使用已登录的钱包打开 `/workspace/topup`，保留 USD 显示偏好，切换到完整数值。对照本次页面实际取得的 `/api/v1/public/user/quota/overview` 响应，核对三项额度的标签、整数数值和夜莺币前缀 `Ɏ`。账户余额单独显示 `balance.current_amount`，与套餐合计的剩余额度分开。
 - 充值、兑换和赠送三类余额的 API 契约见 RT-API-038。
 
 ### RT-UI-046 中文额度简写与精确查看
 
 - 在 `products/router/tests/pricing-ui.spec.ts` 中通过 `ROUTER_WEB_URL` 打开实际页面并模拟额度接口，无需钱包。
-- 桌面和手机宽度下，剩余 `2,699,129,301 YYC` 默认显示 `26.99亿 YYC`，切换完整数值后核对概览、额度卡和消费日历。次数套餐仍按次显示。确认侧栏中文令牌名称，检查手机页面没有横向溢出。
+- 桌面和手机宽度下，核对概览、额度卡和消费日历的夜莺币金额，简写为 `Ɏ26.99亿`，完整数值为 `Ɏ2,699,129,301`，零余额显示 `Ɏ0`。次数套餐仍按次显示。日历单位选择保留 `YYC`，切换到美元或模型词元后核对对应数值和单位。确认侧栏中文令牌名称，检查手机页面没有横向溢出。
 
 ### RT-E2E-003 从工作台提交无效兑换码并显示错误
 
@@ -1851,7 +1865,7 @@ Backup --> Codex: SSE 完成，经 Router 和代理返回
 - 类型:API
 - 状态:✅ 已实现 — products/router/tests/cluster.spec.ts
 - 步骤:隔离环境配置最近 10 次调用、80% 成功率及 4 秒冷却。在同一渠道交替发送成功与临时失败请求，各实例各送 5 次。管理接口读取禁用及半开状态，向另一实例发送一次成功请求。
-- 预期结果:成功率降至 50% 后自动禁用渠道，等待后进入半开，成功请求将其恢复为启用。
+- 预期结果:成功率降至 50% 后自动禁用渠道，等待后进入半开，成功请求将其恢复为启用。上游收到的自动健康探测不计入这十次业务请求。
 
 ### RT-E2E-015 删除渠道后跨实例取消探测并清理运行配置
 

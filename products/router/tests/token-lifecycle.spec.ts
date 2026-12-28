@@ -14,19 +14,15 @@
  * Either way the assertions are honest about what happened. Naming uses the
  * `e2e-tok-<ts>` prefix.
  *
- * One gotcha (verified in `EditToken.jsx`): the 确认/Confirm button is
- * disabled unless `GET /api/v1/public/user/models/available` returns a
- * non-empty `data` array — so we stub that single read non-empty to enable
- * the button. The create itself hits the real backend, which applies its own
- * models gate independently of that stub.
+ * The form gets both model availability and the required group order from
+ * the same response. Preserve entitlements even when enabling the submit
+ * button on an account that has no models.
  *
  * Selectors verified against router `web/src/pages/Token/**` +
  * `web/src/components/TokensTable.jsx`. Labels follow the browser locale.
  */
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
-import { request } from '@playwright/test';
-
 import { seedWalletSession } from '../helpers/session';
 
 function skipIfNoService() {
@@ -36,6 +32,7 @@ function skipIfNoService() {
 test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 API 令牌，然后将其删除", "create an API token through the workspace, then delete it"), async ({
   page,
   baseURL,
+  request,
   recorder,
 }) => {
   skipIfNoService();
@@ -45,21 +42,27 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
   const ts = Date.now();
   const tokenName = `e2e-tok-${ts}`;
   let createdId = '';
-  let bearer = '';
-
-  // Enable the Confirm button: the create form gates on a non-empty
-  // available-models list. Stub just this read; the create POST is real.
+  let groupIds: string[] = [];
   await page.route('**/api/v1/public/user/models/available*', async route => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ success: true, message: '', data: ['claude-3-5-sonnet'], items: [] }),
-    });
+    const response = await route.fetch();
+    const payload = await response.json();
+    expect(response.ok()).toBe(true);
+    expect(payload.success).toBe(true);
+    const sources: { group_id?: string }[] = payload.sources ?? [];
+    groupIds = [...new Set(sources.map(source => source.group_id?.trim() ?? '').filter(Boolean))];
+    // The default group order excludes a user's private channels.
+    const items: { sources?: { source_type: string }[] }[] = payload.items ?? [];
+    const personalOnly = items.length > 0 && items.every(item =>
+      item.sources?.length && item.sources.every(source => source.source_type === 'personal_provider'),
+    );
+    if (!payload.data?.length || personalOnly) {
+      payload.data = [...(payload.data ?? []), 'e2e-placeholder'];
+    }
+    await route.fulfill({ response, json: payload });
   });
 
   await page.goto(baseURL!, { waitUntil: 'domcontentloaded' });
   const session = await seedWalletSession(page, baseURL!, env['ROUTER_WALLET_PRIVATE_KEY']!);
-  bearer = session.token;
 
   try {
     // --- Open the create-token page ----------------------------------------
@@ -85,6 +88,13 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
       page.getByRole('button', { name: /^确\s*认$|^Confirm$/ }).click(),
     ]);
 
+    const createBody = (await createRes.json()) as {
+      success?: boolean;
+      message?: string;
+      data?: { id?: string };
+    };
+    if (createBody.success) createdId = String(createBody.data?.id ?? '');
+
     // The UI must have wired the typed name into the request body regardless
     // of the backend's decision.
     const requestBody = createRes.request().postDataJSON();
@@ -93,19 +103,13 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
       remaining_amount: 812345,
       unlimited_quota: false,
     });
+    expect(requestBody.group_route_order).toEqual(expect.arrayContaining(groupIds));
     expect(requestBody).not.toHaveProperty('remain_quota');
-
-    const createBody = (await createRes.json()) as {
-      success?: boolean;
-      message?: string;
-      data?: { id?: string };
-    };
 
     if (createBody.success) {
       // Funded account → full create → verify → delete loop.
       expect(createBody.data).not.toHaveProperty('remain_quota');
       expect(createBody.data).not.toHaveProperty('used_quota');
-      createdId = String(createBody.data?.id ?? '');
       expect(createdId).not.toBe('');
 
       // The one-time key card (title from token.created.title, i18n-driven → follows
@@ -135,13 +139,13 @@ test(localizedTitle("【令牌、充值与余额 / API】 通过工作区创建 
     }
   } finally {
     // Delete via the real API (Bearer only) so the run leaves nothing behind.
-    if (createdId && bearer) {
-      const ctx = await request.newContext({
-        baseURL,
-        extraHTTPHeaders: { Authorization: `Bearer ${bearer}` },
+    if (createdId) {
+      const deleted = await request.delete(`/api/v1/public/token/${createdId}`, {
+        headers: { Authorization: `Bearer ${session.token}` },
       });
-      await ctx.delete(`/api/v1/public/token/${createdId}/`).catch(() => {});
-      await ctx.dispose();
+      if (!deleted.ok() || !(await deleted.json()).success) {
+        throw new Error('Could not remove the temporary Router token');
+      }
     }
   }
 });

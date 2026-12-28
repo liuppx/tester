@@ -4,7 +4,7 @@
 > 状态说明:✅ 已实现(链接到 spec) / ⬜ 待实现。
 > 端点:UI 5173 · admin/S3 6066 · WebDAV 6065 · 管理员凭据从测试机受保护配置读取
 > 说明:一条逻辑用例可能对应多个 spec;"已实现"以逻辑用例是否被现有 spec 覆盖为准,而非 spec 中的 test 块数量。
-> 最后更新:2026-12-27
+> 最后更新:2026-12-28
 
 ## 覆盖总览
 
@@ -24,7 +24,8 @@
 | 十二、分组管理 | 3 | 3 | 0 |
 | 十三、管理员用户管理 | 6 | 6 | 0 |
 | 十四、健康检查与冒烟 | 2 | 2 | 0 |
-| **合计** | **121** | **121** | **0** |
+| 十五、集群副本同步 | 1 | 1 | 0 |
+| **合计** | **122** | **122** | **0** |
 
 **页面覆盖边界**
 
@@ -1319,3 +1320,22 @@ WH-UI-032 控制请求顺序，让资产空间响应先于用户权限返回。W
 - 步骤:
   1. `GET /api/v1/public/health/readiness`
 - 预期结果:返回 200,确认依赖(数据库)就绪;依赖不可用时返回非 2xx
+
+## 十五、集群副本同步
+
+### WH-CLUSTER-001 双节点 generation 增量副本收敛
+
+- 优先级:P0
+- 类型:E2E local
+- 状态:✅ 已实现 — products/warehouse/tests/replica-generation.spec.ts
+- 前置条件:准备隔离双节点 Warehouse 集群、共享测试 PostgreSQL、独立测试 owner 和节点本地副本目录。owner 的负责节点和副本节点必须分别等于 `WAREHOUSE_CLUSTER_SOURCE_NODE_ID` 和 `WAREHOUSE_CLUSTER_TARGET_NODE_ID`。禁止对 staging 或 production 执行本用例。
+- 配置:设置 `WAREHOUSE_CLUSTER_E2E=1`、`WAREHOUSE_CLUSTER_SOURCE_URL`、`WAREHOUSE_CLUSTER_TARGET_URL`、`WAREHOUSE_CLUSTER_SOURCE_NODE_ID`、`WAREHOUSE_CLUSTER_TARGET_NODE_ID`、`WAREHOUSE_CLUSTER_OWNER_ID`、`WAREHOUSE_CLUSTER_OWNER_TOKEN`、`WAREHOUSE_CLUSTER_REPLICA_DIRECTORY`。`TEST_ENV` 只允许 `local`、`ci` 或 `test`。可用 `WAREHOUSE_WEBDAV_PREFIX` 指定 WebDAV 前缀。
+- 步骤:
+  1. 从副本本地的 `current.v2` 和对应 generation manifest 读取现有基线，并确认源节点、目标节点与隔离 owner 匹配。
+  2. 在负责节点创建一个 512 KiB 测试文件，等待副本 manifest 收敛并核对 SHA-256。
+  3. 创建一个小文件，等待副本 manifest 以原基线为 `base_archive_version`、以先前 generation 为 `parent_version` 发布新 sequence。核对未变化文件的内容引用保持不变，新文件由内容 blob 提供，副本 blob 字节匹配。
+  4. 重命名小文件，再删除它进入回收站。等待副本 manifest 分别移除旧路径、创建新路径并移除活动路径，将文件内容纳入回收站状态。
+  5. 清理本轮创建的资产和回收站项目。
+- 预期结果:副本节点本地 manifest 与源端写入状态一致。小文件变化不会替换完整基线，移动和删除反映为完整目标 manifest 的路径状态。测试不通过读取目标节点路由接口来推断复制完成，因为该请求可能被转发回负责节点。
+- 运行: `npm run test:warehouse -- replica-generation.spec.ts --retries=0`
+- 环境说明:没有显式配置上述双节点隔离变量时用例会跳过。单节点本地源码模式不能作为副本收敛证据。generation 合并、损坏 delta 后全量重建和接管水位由 Warehouse 的 HTTP 集成测试覆盖。

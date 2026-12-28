@@ -195,7 +195,10 @@ test('RT-E2E-014 跨实例汇总渠道成功率并从半开恢复', async () => 
         const res = await (success ? b : a).post(responsesPath, { data });
         expect(res.status()).toBe(success ? 200 : 503);
       }
-      expect(upstream.calls.filter(call => call.channel === 'primary')).toHaveLength(10);
+      // Router may issue an automatic health probe while the metric window is
+      // being updated. It is observable at the fixture, but it is not one of
+      // the ten business requests in this scenario.
+      expect(upstream.relayCalls.filter(call => call.channel === 'primary')).toHaveLength(10);
       await expect.poll(status).toBe(3);
       await expect.poll(status, { timeout: 9000 }).toBe(5);
       upstream.setPrimaryBehavior('normal');

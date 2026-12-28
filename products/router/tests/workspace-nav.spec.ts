@@ -116,7 +116,7 @@ test(
     );
     await seed(page, baseURL!);
 
-    const hasApiCall = await page.evaluate(async () => {
+    const onboarding = await page.evaluate(async () => {
       const browserGlobal = globalThis as unknown as {
         localStorage: { getItem(key: string): string | null };
         fetch: (
@@ -124,20 +124,41 @@ test(
           init: { headers: Record<string, string> },
         ) => Promise<{
           ok: boolean;
-          json: () => Promise<{ success?: boolean; data?: { has_api_call?: boolean } }>;
+          json: () => Promise<{
+            success?: boolean;
+            data?: {
+              has_available_models?: boolean;
+              has_token?: boolean;
+              has_api_call?: boolean;
+            };
+          }>;
         }>;
       };
       const user = JSON.parse(browserGlobal.localStorage.getItem('user') || '{}');
       const response = await browserGlobal.fetch('/api/v1/public/user/onboarding/progress', {
         headers: { Authorization: `Bearer ${user.token || ''}` },
       });
-      const body: { success?: boolean; data?: { has_api_call?: boolean } } = await response.json();
-      return !!(response.ok && body?.success && body?.data?.has_api_call);
+      const body: {
+        success?: boolean;
+        data?: {
+          has_available_models?: boolean;
+          has_token?: boolean;
+          has_api_call?: boolean;
+        };
+      } = await response.json();
+      return { ok: response.ok, body };
     });
+    expect(onboarding.body.success).toBe(true);
+    expect(typeof onboarding.body.data?.has_available_models).toBe('boolean');
+    expect(typeof onboarding.body.data?.has_token).toBe('boolean');
+    expect(typeof onboarding.body.data?.has_api_call).toBe('boolean');
+    const hasApiCall = Boolean(
+      onboarding.ok && onboarding.body.success && onboarding.body.data?.has_api_call,
+    );
 
     await page.goto(`${baseURL}/workspace/entry`, { waitUntil: 'domcontentloaded' });
-    // UserWorkspaceEntryRedirect sends users with a prior API call to quota;
-    // users who have not made one yet go to the onboarding checklist.
+    // UserWorkspaceEntryRedirect sends users with a successful API call to quota;
+    // users who have not made one yet go to the getting-started page.
     await expect(page).toHaveURL(
       hasApiCall ? /\/workspace\/topup\?tab=quota$/ : /\/workspace\/start$/,
       { timeout: 15_000 },

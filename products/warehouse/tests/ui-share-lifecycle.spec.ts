@@ -89,7 +89,10 @@ test(
         const dialog = page.getByRole('dialog', { name: '共享', exact: true });
         if (create) await dialog.getByText('上传', { exact: true }).click();
         const address = dialog.getByRole('combobox', { name: '目标地址' });
-        await address.click();
+        const addressSelect = address.locator(
+          'xpath=ancestor::*[contains(@class, "el-select__wrapper")][1]',
+        );
+        await addressSelect.click();
         await address.fill(member.address);
         await page.getByRole('option', { name: member.address, exact: true }).click();
         await dialog.getByRole('heading', { name: '共享', exact: true }).click();

@@ -102,7 +102,7 @@ test(localizedTitle("【令牌、充值与余额 / UI】 充值区分付款、�
   await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(card.locator('.router-balance-group')).toHaveText('E2E Group A');
   await expect(card.locator('.router-balance-topup-payline')).toContainText('CNY 10.00');
-  await expect(card.locator('.router-balance-topup-quota')).toHaveText('5,000,000 YYC');
+  await expect(card.locator('.router-balance-topup-quota')).toHaveText('Ɏ5,000,000');
   const unavailable = cards.filter({ hasText: 'E2E 缺少折算汇率' });
   await expect(unavailable.getByRole('button', { name: /立即充值|Top Up Now/ })).toBeDisabled();
   await recorder.step(page, '核对付款金额、预计到账的 YYC 和不可购买档位');
@@ -132,6 +132,6 @@ test(localizedTitle("【令牌、充值与余额 / UI】 充值区分付款、�
   await expect(result.getByText(/支付成功|Payment successful/)).toBeVisible();
   await expect(result).not.toContainText(/已到账|Credits added/);
   await result.getByRole('button', { name: /重新同步|Re-sync/ }).click();
-  await expect(result.getByText(/已到账|Credits added/)).toContainText('4,750,002 YYC');
+  await expect(result.getByText(/已到账|Credits added/)).toContainText('Ɏ4,750,002');
   await recorder.step(page, '核对实际到账的 YYC 取自已完成订单');
 });

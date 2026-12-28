@@ -16,7 +16,11 @@ async function seedWorkspace(context: BrowserContext) {
     const responses: Record<string, unknown> = {
       '/api/v1/public/status': { system_name: 'Router', version: 'v0.0.0', quota_per_unit: 500000 },
       '/api/v1/public/user/self': profile,
-      '/api/v1/public/user/onboarding/progress': { has_api_call: false },
+      '/api/v1/public/user/onboarding/progress': {
+        has_available_models: true,
+        has_token: false,
+        has_api_call: false,
+      },
       '/api/v1/public/notice': '',
     };
     return route.fulfill({ json: { success: true, data: responses[path] ?? [] } });
