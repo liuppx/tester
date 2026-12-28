@@ -12,6 +12,45 @@ import {
 
 const PASSWORD = 'E2E-password-2026';
 const AMOUNT = '0.000001';
+const TRANSIENT_RPC_ERROR = /\b(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN|EPIPE|UND_ERR_CONNECT_TIMEOUT)\b/i;
+
+function errorDetail(error: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    if (current instanceof Error) {
+      parts.push(current.message);
+      current = 'cause' in current ? current.cause : undefined;
+    } else {
+      parts.push(String(current));
+      break;
+    }
+  }
+  return parts.join(' | ')
+    .replace(/https?:\/\/[^\s"'`]+/g, '[RPC endpoint]')
+    .replace(/\b0x[\da-fA-F]{64}\b/g, '[redacted key]');
+}
+
+async function readRpc<T>(
+  stage: string,
+  operation: () => Promise<T>,
+  maxAttempts = 2,
+): Promise<T> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      const detail = errorDetail(error);
+      if (attempt < maxAttempts && TRANSIENT_RPC_ERROR.test(detail)) {
+        console.warn(`[WL-E2E-002] transient Sepolia RPC error during ${stage}; retry ${attempt + 1}/${maxAttempts}`);
+        await new Promise((resolve) => setTimeout(resolve, 750 * attempt));
+        continue;
+      }
+      throw new Error(`Sepolia RPC ${stage} failed after ${attempt}/${maxAttempts} attempt(s): ${detail}`);
+    }
+  }
+  throw new Error(`Sepolia RPC ${stage} failed after ${maxAttempts} attempts`);
+}
 
 // Importing the dedicated test key must not create a screenshot, video or trace.
 test.use({ screenshot: 'off', trace: 'off', video: 'off' });
@@ -40,11 +79,13 @@ test(localizedTitle(
   provider.pollingInterval = 2_000;
   let ctx: Awaited<ReturnType<typeof loadWalletContext>> | undefined;
   try {
-    expect((await provider.getNetwork()).chainId).toBe(11155111n);
-    expect(await provider.getCode(sender), 'Sepolia test account must have plain EOA state').toBe('0x');
-    expect(await provider.getBalance(sender),
+    const network = await readRpc('read chain ID', () => provider.getNetwork());
+    expect(network.chainId).toBe(11155111n);
+    expect(await readRpc('read sender account code', () => provider.getCode(sender)),
+      'Sepolia test account must have plain EOA state').toBe('0x');
+    expect(await readRpc('read sender balance', () => provider.getBalance(sender)),
       `Fund dedicated Sepolia account ${sender} with at least 0.00003 test ETH`).toBeGreaterThanOrEqual(parseEther('0.00003'));
-    const balanceBefore = await provider.getBalance(recipient);
+    const balanceBefore = await readRpc('read recipient balance before transfer', () => provider.getBalance(recipient));
 
     ctx = await loadWalletContext();
     await stubPublicEndpoints(ctx.context);
@@ -81,7 +122,11 @@ test(localizedTitle(
       await byId(popup, 'passwordPromptInput').fill(PASSWORD);
       await byId(popup, 'passwordPromptConfirm').click();
     });
-    await byId(popup, 'sendBtn').click();
+    try {
+      await byId(popup, 'sendBtn').click();
+    } catch (error) {
+      throw new Error(`Wallet popup send action failed: ${errorDetail(error)}`);
+    }
     const txItem = popup.locator(
       '#transactionList .transaction-item[data-tx-hash]:not([data-tx-hash=""])',
     ).first();
@@ -98,13 +143,17 @@ test(localizedTitle(
     const hash = await txItem.getAttribute('data-tx-hash');
     expect(hash).toMatch(/^0x[\da-fA-F]{64}$/);
     await test.step('核对 Sepolia 确认回执、交易详情和收款余额', async () => {
-      const receipt = await provider.waitForTransaction(hash!, 1, 90_000);
+      const receipt = await readRpc(
+        'wait for transaction confirmation receipt',
+        () => provider.waitForTransaction(hash!, 1, 90_000),
+        1,
+      );
       expect(receipt?.status).toBe(1);
       expect(receipt?.hash).toBe(hash);
-      expect(await provider.getTransaction(hash!)).toMatchObject({
+      expect(await readRpc('read confirmed transaction', () => provider.getTransaction(hash!))).toMatchObject({
         from: sender, to: recipient, value: parseEther(AMOUNT), chainId: 11155111n,
       });
-      expect(await provider.getBalance(recipient, receipt!.blockNumber)).toBe(
+      expect(await readRpc('read recipient balance after transfer', () => provider.getBalance(recipient, receipt!.blockNumber))).toBe(
         balanceBefore + parseEther(AMOUNT),
       );
     });
