@@ -1,8 +1,6 @@
 /** Requires an isolated Project with the 2026-12-26 migration. No model or deployment. */
-import { randomBytes } from 'node:crypto';
-import { createHash, createHmac } from 'node:crypto';
-import type { Page } from '@playwright/test';
-import { request as playwrightRequest } from '@playwright/test';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { request as playwrightRequest, type Page } from '@playwright/test';
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor } from '../fixtures';
 import {
