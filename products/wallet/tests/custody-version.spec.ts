@@ -27,6 +27,27 @@ async function relock(page: Page, password = TEST_PASSWORD) {
   await ok(page, 'UNLOCK_WALLET', { password });
 }
 
+// Simulate a wallet restored before the extension began storing cloud versions.
+async function forgetVersionInTestProfile(page: Page) {
+  await page.evaluate(async () => {
+    type Local = { remove: (key: string) => Promise<void> };
+    const { chrome } = globalThis as typeof globalThis & { chrome: { storage: { local: Local } } };
+    await chrome.storage.local.remove('custody_bases');
+  });
+}
+
+async function openSettings(page: Page) {
+  await byId(page, 'walletHeaderMenuBtn').click();
+  await byId(page, 'settingsBtn').click();
+  await expect(page.locator('#custodySettingsSection')).toBeVisible();
+}
+
+async function enableFromSettings(page: Page) {
+  await page.locator('#custodySettingsSection .settings-switch').click();
+  await page.locator('#passwordPromptInput').fill(TEST_PASSWORD);
+  await page.locator('#passwordPromptConfirm').click();
+}
+
 test(
   localizedTitle(
     '【云端密钥托管与恢复 / E2E】 CUST-074 两台设备恢复后拒绝过期更新和删除',
@@ -90,8 +111,7 @@ test(
         expect(JSON.parse(staleWrites[0]!.postData!).walletId).toBe(walletId);
         expect(staleWrites[1]!.path.endsWith('/' + walletId)).toBe(true);
         await b.reload();
-        await byId(b, 'walletHeaderMenuBtn').click();
-        await byId(b, 'settingsBtn').click();
+        await openSettings(b);
         await b.locator('#custodyDetailBtn').click();
         await expect(b.locator('#custodyConflictSummary')).toContainText('请先导出本机钱包');
         await recorder.step(b, '设备 B 的旧版本写入和删除都被拒绝，重开页面仍可看到处理提示');
@@ -148,6 +168,123 @@ test(
 
 test(
   localizedTitle(
+    '【云端密钥托管与恢复 / UI】 CUST-077 旧版恢复的钱包核对一致后只读关联已有备份',
+    'CUST-077: reconnect an identical backup after upgrading a restored wallet without writing',
+  ),
+  async ({ recorder }) => {
+    const cloud = new Map<string, CustodyRecord>();
+    const ctxA = await loadWalletContext();
+    try {
+      await stubPublicEndpoints(ctxA.context);
+      const a = await createAndUnlockWallet(ctxA.context, ctxA.extensionId);
+      await stubCustody(ctxA.context, { cloud, status: { passkeyBound: true } });
+      const identity = await sendSw<{ document: { id: string } }>(a, 'IDENTITY_CREATE', {
+        password: TEST_PASSWORD,
+      });
+      expect(identity.document?.id).toMatch(/^did:yeying:wid_/);
+      const first = (await ok(a, 'CUSTODY_ENABLE', options)).result!.record;
+      const original = cloud.get(first.walletId)!;
+      const ctxB = await loadWalletContext();
+      try {
+        await stubPublicEndpoints(ctxB.context);
+        const stub = await stubCustody(ctxB.context, { cloud, status: { passkeyBound: true } });
+        const b = await openPopup(ctxB.context, ctxB.extensionId);
+        const { account } = await ok(b, 'CUSTODY_RESTORE_SECRET', {
+          ...options,
+          walletId: first.walletId,
+          recoveryToken: 'test-recovery',
+        });
+        expect(account!.walletId !== first.walletId).toBe(true);
+        await forgetVersionInTestProfile(b);
+        await ok(b, 'CUSTODY_UPDATE_SETTINGS', { updates: { endpoint: CUSTODY_ENDPOINT } });
+        await b.reload();
+        await openSettings(b);
+        await enableFromSettings(b);
+        await expect(byId(b, 'globalToast')).toContainText('已关联云端备份');
+        await expect(b.locator('#custodyEnabledToggle')).toBeChecked();
+        expect(
+          stub.requests.some((req) => req.path.endsWith('/custody/secrets/' + first.walletId)),
+        ).toBe(true);
+        expect(stub.requests.every((req) => req.method === 'GET')).toBe(true);
+        expect(cloud.get(first.walletId) === original).toBe(true);
+        await b.reload();
+        const settings = (await ok(b, 'CUSTODY_GET_SETTINGS')).settings!;
+        expect(settings.enabled).toBe(true);
+        expect(settings.lastConflict).toBeFalsy();
+        expect((await ok(b, 'GET_CURRENT_ACCOUNT')).account!.walletId === account!.walletId).toBe(
+          true,
+        );
+        await recorder.step(b, '从设置开启托管后沿用原云端备份，本机钱包保持不变');
+        await ok(b, 'CREATE_SUB_ACCOUNT', {
+          walletId: account!.walletId,
+          accountName: '补充账户',
+          password: TEST_PASSWORD,
+        });
+        await relock(b);
+        await expect.poll(() => cloud.get(first.walletId)?.metadata?.accountCount).toBe(2);
+        const writes = stub.requests.filter((req) => req.method === 'POST');
+        expect(writes).toHaveLength(1);
+        expect(JSON.parse(writes[0]!.postData!).expectedUpdatedAt).toBe(first.updatedAt);
+        expect(cloud.size).toBe(1);
+        expect(cloud.get(first.walletId)?.metadata?.identityCount).toBe(1);
+      } finally {
+        await teardownWalletContext(ctxB);
+      }
+    } finally {
+      await teardownWalletContext(ctxA);
+    }
+  },
+);
+
+test(
+  localizedTitle(
+    '【云端密钥托管与恢复 / UI】 CUST-078 同地址备份内容有差异时保留本机和云端资料',
+    'CUST-078: keep both copies when a legacy wallet differs from its cloud backup',
+  ),
+  async ({ recorder }) => {
+    const ctx = await loadWalletContext();
+    try {
+      await stubPublicEndpoints(ctx.context);
+      const page = await createAndUnlockWallet(ctx.context, ctx.extensionId);
+      const cloud = new Map<string, CustodyRecord>();
+      const stub = await stubCustody(ctx.context, { cloud, status: { passkeyBound: true } });
+      const first = (await ok(page, 'CUSTODY_ENABLE', options)).result!.record;
+      const original = cloud.get(first.walletId)!;
+      await forgetVersionInTestProfile(page);
+      await ok(page, 'CUSTODY_UPDATE_SETTINGS', { updates: { enabled: false } });
+      await ok(page, 'CREATE_SUB_ACCOUNT', {
+        walletId: first.walletId,
+        accountName: '本机新增账户',
+        password: TEST_PASSWORD,
+      });
+      stub.requests.length = 0;
+      await page.reload();
+      await openSettings(page);
+      await enableFromSettings(page);
+      await expect(page.locator('#custodyToggleHint')).toContainText('资料有差异');
+      await expect(page.locator('#custodyEnabledToggle')).not.toBeChecked();
+      await page.reload();
+      await expect(page.locator('#custodyToggleHint')).toBeVisible();
+      await expect(page.locator('#custodyToggleHint')).toContainText('先导出本机钱包');
+      await recorder.step(page, '重开后仍提示保留本机资料，未覆盖云端备份');
+      expect((await ok(page, 'GET_ALL_WALLETS')).totalAccounts).toBe(2);
+      const deletion = await sendSw<Operation>(page, 'CUSTODY_DISABLE', options);
+      expect(deletion.success).toBe(false);
+      expect(
+        stub.requests.some((req) => req.path.endsWith('/custody/secrets/' + first.walletId)),
+      ).toBe(true);
+      expect(stub.requests.every((req) => req.method === 'GET')).toBe(true);
+      expect(cloud.get(first.walletId) === original).toBe(true);
+      expect(cloud.size).toBe(1);
+      expect(original.metadata?.accountCount).toBe(1);
+    } finally {
+      await teardownWalletContext(ctx);
+    }
+  },
+);
+
+test(
+  localizedTitle(
     '【云端密钥托管与恢复 / API】 CUST-075 缺少本机版本或服务尚未升级时禁止写入',
     'CUST-075: refuse writes without a local baseline or version-aware service',
   ),
@@ -164,14 +301,38 @@ test(
         ciphertext: 'fixture',
         updatedAt: new Date().toISOString(),
       });
-      const status = { versionedWrites: true, passkeyBound: true };
-      const stub = await stubCustody(ctx.context, { cloud, status });
+      const status: Record<string, unknown> = { versionedWrites: true, passkeyBound: true };
+      const authorizedSecrets: Record<string, CustodyRecord> = {};
+      const stub = await stubCustody(ctx.context, { cloud, status, authorizedSecrets });
       const missing = await sendSw<Operation>(page, 'CUSTODY_ENABLE', options);
       expect(missing.success).toBe(false);
-      expect(missing.error).toContain('缺少云端备份版本');
+      expect(missing.error).toContain('无法用当前密码核对已有备份');
       const deletion = await sendSw<Operation>(page, 'CUSTODY_DISABLE', options);
       expect(deletion.success).toBe(false);
       expect(deletion.error).toContain('缺少云端备份版本');
+      const record = cloud.get('old-id')!;
+      cloud.set('second-id', { ...record, walletId: 'second-id' });
+      const ambiguous = await sendSw<Operation>(page, 'CUSTODY_ENABLE', options);
+      expect(ambiguous.success).toBe(false);
+      expect(ambiguous.error).toContain('无法确定对应的云端备份');
+      expect(stub.requests.at(-1)?.path).toMatch(/\/custody\/status$/);
+      cloud.delete('second-id');
+      for (const records of [[], [null], [{ walletId: 'old-id' }]]) {
+        status.records = records;
+        const incomplete = await sendSw<Operation>(page, 'CUSTODY_ENABLE', options);
+        expect(incomplete.success).toBe(false);
+        expect(incomplete.error).toContain('无法确定对应的云端备份');
+      }
+      delete status.records;
+      authorizedSecrets['old-id'] = { ...record, updatedAt: 'new-version' };
+      const changed = await sendSw<Operation>(page, 'CUSTODY_ENABLE', options);
+      expect(changed.success).toBe(false);
+      expect(changed.error).toContain('云端备份已更新');
+      status.records = [{ ...record, walletId: 'deleted-before-read' }];
+      const deleted = await sendSw<Operation>(page, 'CUSTODY_ENABLE', options);
+      expect(deleted.success).toBe(false);
+      expect(deleted.error).toContain('已删除');
+      delete status.records;
       status.versionedWrites = false;
       const legacy = await sendSw<Operation>(page, 'CUSTODY_ENABLE', options);
       expect(legacy.success).toBe(false);
