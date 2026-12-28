@@ -732,12 +732,12 @@ GR-E2E-014 是新增的数据库持久化断言，尚未随 2026-11-28 的 117 �
 - 优先级:P0
 - 类型:E2E
 - 状态:✅ 已实现 — products/router/tests/token-lifecycle.spec.ts
-- 前置条件:配置钱包私钥;stub `GET /user/models/available` 返回非空以启用“确认”按钮。
+- 前置条件:配置钱包私钥。保留 `GET /user/models/available` 返回的真实分组与模型，仅在查询成功且默认路由没有可选模型时补一个测试模型，以启用“确认”按钮。
 - 步骤:
   1. 注入会话,打开 `/workspace/token`,点“新增令牌”。
   2. 确认剩余消费限额默认使用 YYC，填写 `812345` 和名称 `e2e-tok-<ts>`，点“确认”触发真实 `POST /token/`。
-  3. 有可用模型时断言“令牌已创建”、列表出现该行，`finally` 用 Bearer 调 `DELETE /token/:id/` 清理。无可用模型时断言到达后端门槛消息。
-- 预期结果:请求体中的 `name` 和 `remaining_amount` 与输入一致，`unlimited_quota` 为 false。账号有套餐权益时走「创建→列表可见→删除」完整闭环,无权益时断言到达后端模型门槛。该用例不创建付费资源。
+  3. 有可用模型时断言“令牌已创建”、列表出现该行，`finally` 用 Bearer 调 `DELETE /token/:id` 并确认清理成功。无可用模型时断言到达后端门槛消息。
+- 预期结果:请求体中的 `name` 和 `remaining_amount` 与输入一致，`unlimited_quota` 为 false，`group_route_order` 包含接口返回的所有有效分组。账号有可用模型时走「创建→列表可见→删除」完整闭环,无权益时断言到达后端模型门槛。该用例不创建付费资源。
 
 ### RT-API-024 POST /token/ 创建令牌返回 key
 
