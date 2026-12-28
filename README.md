@@ -156,6 +156,8 @@ preflight; see [`docs/operations/local-source-mode.md`](docs/operations/local-so
 Daily execution, reports, and Feishu notifications are documented in
 [docs/operations/reports.md](docs/operations/reports.md). Protected manual runs
 and main-update triggers are described in [docs/business/batches.md](docs/business/batches.md).
+To preview a published single-product result against a Project task, see
+[Project evidence delivery](docs/integrations/project-evidence.md). Sending requires an explicit command.
 
 ## License
 
