@@ -18,6 +18,7 @@
  * the SW's `decryptObject` reads it back byte-for-byte. Never hand-roll the
  * PBKDF2/AES-GCM envelope here — pair with the product's crypto.
  */
+import { createHash } from 'node:crypto';
 import type { BrowserContext, Page } from '@playwright/test';
 
 /** A dedicated non-resolving host — routed before DNS, never hits the network. */
@@ -111,7 +112,12 @@ export async function stubCustody(
     status: 409, contentType: 'application/json',
     body: JSON.stringify({ code: 409, message: 'CUSTODY_RECORD_CONFLICT', data: null }),
   };
-  let authorizationRequest: { redirectUri: string; state: string; requestId: string } | null = null;
+  let authorizationRequest: {
+    redirectUri: string;
+    state: string;
+    requestId: string;
+    codeChallenge: string;
+  } | null = null;
 
   await context.route(`${CUSTODY_ENDPOINT}/**`, async (route) => {
     const req = route.request();
@@ -128,7 +134,18 @@ export async function stubCustody(
       } catch {
         /* invalid body is asserted by the test */
       }
+      if (
+        body.codeChallengeMethod !== 'S256' ||
+        typeof body.codeChallenge !== 'string' ||
+        !Array.isArray(body.scopes) ||
+        body.scopes.length !== 2 ||
+        !body.scopes.includes('identity.basic') ||
+        !body.scopes.includes('custody.recovery')
+      ) {
+        return route.fulfill({ status: 400, body: 'invalid recovery authorization' });
+      }
       authorizationRequest = {
+        codeChallenge: body.codeChallenge,
         redirectUri: String(body.redirectUri || ''),
         state: String(body.state || ''),
         requestId: 'wallet-recovery-e2e-request',
@@ -136,7 +153,11 @@ export async function stubCustody(
       return route.fulfill(json({ requestId: authorizationRequest.requestId }));
     }
     if (method === 'GET' && path === '/identity/authorize') {
-      if (!authorizationRequest?.redirectUri || !authorizationRequest.state) {
+      if (
+        !authorizationRequest?.redirectUri ||
+        !authorizationRequest.state ||
+        new URL(url).searchParams.get('requestId') !== authorizationRequest.requestId
+      ) {
         return route.fulfill({
           status: 400,
           contentType: 'text/plain',
@@ -163,7 +184,8 @@ export async function stubCustody(
       const validExchange =
         body.code === 'wallet-recovery-e2e-code' &&
         typeof body.codeVerifier === 'string' &&
-        body.codeVerifier.length > 0 &&
+        createHash('sha256').update(body.codeVerifier).digest('base64url') ===
+          authorizationRequest?.codeChallenge &&
         body.redirectUri === authorizationRequest?.redirectUri;
       if (!validExchange) {
         return route.fulfill({
@@ -172,6 +194,7 @@ export async function stubCustody(
           body: JSON.stringify({ code: 400, message: 'invalid PKCE exchange' }),
         });
       }
+      authorizationRequest = null;
       return route.fulfill(
         json({
           did: opts.authorizationDid || opts.identityDid || '',

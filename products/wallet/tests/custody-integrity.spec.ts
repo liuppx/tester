@@ -18,7 +18,7 @@ const options = { password: TEST_PASSWORD, endpoint: CUSTODY_ENDPOINT };
 type Result = {
   success: boolean;
   error?: string;
-  account?: { address: string; walletId: string; namespace: string };
+  account?: AccountRef & { namespace: string };
   result?: { record: CustodyRecord };
   file?: Record<string, unknown>;
 };
@@ -117,6 +117,9 @@ test(
       });
       await byId(page, 'importWalletPassword').fill(TEST_PASSWORD);
       await byId(page, 'importBtn').click();
+      const warning = byId(page, 'globalToast');
+      await expect(warning).toContainText(/已保留本机资料|kept the local/i);
+      await expect(warning).toBeVisible();
       await expect(byId(page, 'walletPage')).toBeVisible();
       await recorder.step(page, '从账户管理导入旧备份，同一身份的新资料保留');
       await ok(page, 'LOCK_WALLET');
@@ -282,3 +285,118 @@ test(
     }
   },
 );
+
+type AccountRef = { id: string; walletId: string; address: string; index: number };
+
+async function prepareSingleIndex(page: Page, password: string, index: 0 | 2) {
+  const main = (
+    await ok(page, 'IMPORT_HD_WALLET', {
+      mnemonic: TEST_MNEMONIC,
+      password,
+      accountName: 'Main',
+    })
+  ).account!;
+  expect(main.index).toBe(0);
+  if (index === 0) return main;
+  const create = async (accountName: string) =>
+    (await ok(page, 'CREATE_SUB_ACCOUNT', { walletId: main.walletId, accountName, password }))
+      .account!;
+  const middle = await create('Middle');
+  const third = await create('Third');
+  expect(third.index).toBe(2);
+  for (const account of [middle, main]) {
+    await ok(page, 'DELETE_ACCOUNT', { accountId: account.id, password });
+  }
+  return third;
+}
+
+for (const sourceIndex of [0, 2] as const) {
+  const caseId = sourceIndex === 0 ? 'CUST-083' : 'CUST-084';
+  const description =
+    sourceIndex === 0 ? '仅剩子账户时补回主账户' : '从旧文件补回索引为 2 的子账户';
+  test(
+    localizedTitle(
+      '【备份文件恢复 / E2E】 ' + caseId + ' ' + description,
+      caseId +
+        ': restore missing HD account at index ' +
+        sourceIndex +
+        ' with independent passwords',
+    ),
+    async ({ recorder }) => {
+      const source = await device(new Map());
+      let file: Record<string, unknown>;
+      let original: AccountRef;
+      try {
+        original = await prepareSingleIndex(source.page, TEST_PASSWORD, sourceIndex);
+        file = (await ok(source.page, 'EXPORT_ACCOUNTS_FILE', { password: TEST_PASSWORD })).file!;
+        expect(file.format).toBe('yeying-wallet-accounts');
+      } finally {
+        await teardownWalletContext(source.ctx);
+      }
+
+      const localPassword = 'Different-Device-B-Password';
+      const { ctx, page, stub } = await device(new Map());
+      try {
+        const local = await prepareSingleIndex(page, localPassword, sourceIndex === 0 ? 2 : 0);
+        expect(local.walletId).not.toBe(original.walletId);
+        const checkAccounts = async (popup: Page) => {
+          const result = await sendSw<{ wallets: { id: string; accounts: AccountRef[] }[] }>(
+            popup,
+            'GET_ALL_WALLETS',
+          );
+          expect(result.wallets.length).toBe(1);
+          const wallet = result.wallets[0]!;
+          expect(wallet.id).toBe(local.walletId);
+          expect(wallet.accounts.map((account) => account.index).sort()).toEqual([0, 2]);
+          for (const account of [original, local]) {
+            const restored = wallet.accounts.find((item) => item.index === account.index);
+            expect(restored?.address).toBe(account.address);
+            expect(restored?.walletId).toBe(local.walletId);
+          }
+        };
+        // Deleting the only unlocked key can lock the popup. Start both
+        // profiles at the same explicit unlock step before navigating.
+        await ok(page, 'LOCK_WALLET');
+        await page.reload();
+        await byId(page, 'unlockPassword').fill(localPassword);
+        await byId(page, 'unlockBtn').click();
+        await expect(byId(page, 'walletPage')).toBeVisible();
+        for (const imported of [1, 0]) {
+          await byId(page, 'accountDropdownBtn').click();
+          await byId(page, 'manageAccountsBtn').click();
+          await expect(page.locator('#walletList .account-item')).toHaveCount(2 - imported);
+          await page.locator('#accountsImportWalletBtn').click();
+          await page.locator('.import-source-tab[data-source=file]').click();
+          await page.locator('#importAccountsFile').setInputFiles({
+            name: 'device-a.json',
+            mimeType: 'application/json',
+            buffer: Buffer.from(JSON.stringify(file)),
+          });
+          await page.locator('#importBackupPassword').fill(TEST_PASSWORD);
+          await byId(page, 'importWalletPassword').fill(localPassword);
+          await byId(page, 'importBtn').click();
+          await expect(byId(page, 'globalToast')).toContainText('导入 ' + imported + ' 个账户');
+          await expect(byId(page, 'walletPage')).toBeVisible();
+          await checkAccounts(page);
+        }
+        await recorder.step(page, '使用不同密码重复导入，保持同一钱包和两个原始地址');
+        await byId(page, 'walletHeaderMenuBtn').click();
+        await byId(page, 'lockWalletBtn').click();
+        await expect(byId(page, 'unlockPage')).toBeVisible();
+        await page.close();
+        const reopened = await openPopup(ctx.context, ctx.extensionId);
+        await byId(reopened, 'unlockPassword').fill(localPassword);
+        await byId(reopened, 'unlockBtn').click();
+        await byId(reopened, 'accountDropdownBtn').click();
+        await byId(reopened, 'manageAccountsBtn').click();
+        await expect(reopened.locator('#walletList .wallet-card')).toHaveCount(1);
+        await expect(reopened.locator('#walletList .account-item')).toHaveCount(2);
+        await checkAccounts(reopened);
+        expect(stub.requests.filter((r) => r.method !== 'GET').length).toBe(0);
+        await recorder.step(reopened, '锁定并重开弹窗，用设备 B 的密码解锁后账户完整');
+      } finally {
+        await teardownWalletContext(ctx);
+      }
+    },
+  );
+}

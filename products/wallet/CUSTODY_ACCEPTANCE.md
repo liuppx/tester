@@ -483,7 +483,7 @@ scopes = ["identity.basic", "custody.recovery"]
 
 ### CUST-077 旧版钱包与云端资料一致
 
-1. A 在 Wallet 弹窗创建钱包和身份，从设置页开启托管并保存完整云端快照。
+1. A 通过弹窗创建钱包，测试通过扩展后台创建身份，再从设置页开启托管并保存云端快照。
 2. B 在另一份干净浏览器配置中选择云端恢复，打开身份授权页，批准 `identity.basic` 和 `custody.recovery`，完成回调与 PKCE 兑换。
 3. B 在恢复列表选择 A 的记录并输入原钱包密码。确认账户地址和 DID 与 A 相同，B 的本地钱包 ID 不同。
 4. 仅清除 B 的云端版本标记以模拟旧版扩展升级后的状态，重开扩展，从托管设置页开启托管。
@@ -492,33 +492,17 @@ scopes = ["identity.basic", "custody.recovery"]
 
 此用例使用两份真实扩展 Chromium 配置和真实 Wallet UI。Node 授权页面、Passkey 断言及托管 HTTP 由本地 fixture 模拟，不构成生产 Node 或真实硬件 Passkey 联调证明。
 
-### CUST-079 从账户管理导入旧文件后保留新凭证和云端版本
-
-1. 保存含身份的加密文件，在本机为同一身份补充一份凭证并开启托管。
-2. 从账户管理导入旧文件并检查导入结果。
-3. 锁定并重新解锁，核对本地钱包、账户、身份凭证、选择状态和云端版本摘要。
-
-预期：本机新凭证被保留，钱包与账户快照不变，云端密文和版本不变，导入旧文件不触发额外上传。
-
 ### CUST-078 旧版钱包与云端资料有差异
 
 1. 创建只含主账户的备份，在临时配置中模拟没有保存版本且托管关闭的状态，本机新增一个子账户。
 2. 在设置页开启托管并输入钱包密码。确认提示资料有差异，开关保持关闭，刷新后仍能看到先导出本机钱包的提示。
 3. 尝试删除备份。确认无法删除，整个核对过程没有 POST 或 DELETE，本机保留两个账户，云端备份仍只有一个账户。
 
-从 Tester 仓库根目录运行以下离线回归。测试只使用临时浏览器配置和内存托管记录，真实服务的并发写入和删除需要单独验证。
-
-```sh
-WALLET_EXTENSION_PATH="$PWD/../wallet" PWHEADLESS=1 \
-  ./node_modules/.bin/playwright test --config=products/wallet/playwright.config.ts \
-  --retries=0 custody- popup-storage-retry.spec.ts popup-create.spec.ts popup-lock-unlock.spec.ts
-```
-
 ### CUST-079 从账户管理导入旧文件后保留新凭证和云端版本
 
 1. 保存含身份的旧文件，补充凭证并启用托管。
 2. 从账户管理选择旧文件，填写密码，确认导入。
-3. 查看差异提示，锁定钱包再解锁。
+3. 确认弹窗提示“已保留本机资料”，锁定钱包再解锁。
 
 本地钱包、账户、身份、选择状态、备份版本的完整摘要相同。云端密文及版本不变，无额外上传。
 
@@ -545,6 +529,26 @@ WALLET_EXTENSION_PATH="$PWD/../wallet" PWHEADLESS=1 \
 3. 再次改密、锁定、解锁和导出。
 
 第一次拒绝且无变动。第二次成功，改密后能完整导出两个钱包和一个身份，原云端备份不变。
+
+### CUST-083 和 CUST-084 两台设备互补缺少的账户
+
+1. 用同一个公开测试助记词和两个不同密码准备两个独立的扩展配置。通过扩展后台创建、删除账户并导出 A 的加密文件。CUST-083 中 A 只有主账户，B 只剩索引 2。CUST-084 中 A 只剩索引 2，B 只有主账户。
+2. B 从锁定页解锁，进入账户管理，选择文件导入，分别输入文件密码和本机密码。重复导入同一文件。
+3. 确认首次导入一个账户，第二次导入零个账户。锁定并关闭弹窗，重开后用 B 的密码解锁并进入账户管理。
+
+预期只有一张钱包卡和两个账户。钱包沿用 B 的 ID，账户保留原地址和索引 0、2，索引 1 不会重新出现。B 不向托管服务写入或删除数据。
+
+### 本地备份回归命令
+
+在 Tester 仓库根目录运行。测试使用临时 Chromium 配置和内存托管记录，禁用重试。需要另外验证部署版 Node 的并发更新与删除、真实通行密钥及商店版本升级。
+
+```sh
+WALLET_EXTENSION_PATH="$PWD/../wallet" PWHEADLESS=1 \
+  ./node_modules/.bin/playwright test --config=products/wallet/playwright.config.ts \
+  --retries=0 custody- popup-storage-retry.spec.ts popup-create.spec.ts popup-lock-unlock.spec.ts \
+  popup-accounts.spec.ts popup-account-detail.spec.ts popup-backup-sync-multichain.spec.ts \
+  popup-import-backup-integrity.spec.ts popup-import-file
+```
 
 ## 13. 故障矩阵
 
@@ -640,7 +644,7 @@ Wallet --> User : 钱包恢复成功
 6. `CUST-050` 至 `CUST-053`，确认密文、版本和地址完整性。
 7. `CUST-060` 至 `CUST-062`，确认 UCAN audience、能力和有效期。
 8. `CUST-070` 至 `CUST-072`，确认远端删除和本地钱包边界。
-9. `CUST-073` 至 `CUST-082`，核对原 DID、双设备版本冲突、改密后的手动同步、旧版钱包只读关联和资料差异保护。
+9. `CUST-073` 至 `CUST-084`，核对跨设备补回账户、原 DID、双设备版本冲突、改密后的手动同步、旧版钱包只读关联和资料差异保护。
 10. 检查抓包、日志、浏览器存储和错误报告，确认没有秘密泄漏。
 
 自动化测试至少覆盖：

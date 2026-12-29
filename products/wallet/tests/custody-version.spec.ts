@@ -48,6 +48,7 @@ async function openSettings(page: Page) {
     undefined,
     { timeout: 20_000 },
   );
+  await expect(byId(page, 'welcomePage'), '已有钱包重开后不能退回欢迎页').toBeHidden();
   const settingsPage = page.locator('#settingsPage');
   const custodyDetailPage = page.locator('#custodyDetailPage');
   if (await custodyDetailPage.isVisible().catch(() => false)) {
@@ -76,15 +77,6 @@ async function configureCustodyEndpoint(page: Page) {
   await expect(page.locator('#custodyConfigModal')).toBeHidden();
   await page.locator('#custodyDetailPage .back-btn').click();
   await expect(page.locator('#custodySettingsSection')).toBeVisible();
-}
-
-async function waitForWalletHome(page: Page) {
-  const unlockPage = byId(page, 'unlockPage');
-  if (await unlockPage.isVisible().catch(() => false)) {
-    await byId(page, 'unlockPassword').fill(TEST_PASSWORD);
-    await byId(page, 'unlockBtn').click();
-  }
-  await byId(page, 'walletPage').waitFor({ state: 'visible', timeout: 20_000 });
 }
 
 async function enableFromSettings(page: Page) {
@@ -219,7 +211,7 @@ test(
 
 test(
   localizedTitle(
-    '【云端密钥托管与恢复 / UI】 CUST-077 旧版恢复的钱包核对一致后只读关联已有备份',
+    '【云端密钥托管与恢复 / E2E】 CUST-077 旧版恢复的钱包核对一致后只读关联已有备份',
     'CUST-077: reconnect an identical backup after upgrading a restored wallet without writing',
   ),
   async ({ recorder }) => {
@@ -305,7 +297,6 @@ test(
         await forgetVersionInTestProfile(b);
         await b.close();
         b = await openPopup(ctxB.context, ctxB.extensionId);
-        await waitForWalletHome(b);
         await openSettings(b);
         await configureCustodyEndpoint(b);
         await enableFromSettings(b);
@@ -320,22 +311,13 @@ test(
         expect(cloud.get(first.walletId) === original).toBe(true);
         await b.close();
         b = await openPopup(ctxB.context, ctxB.extensionId);
-        const reopenedUi = await b.evaluate(() => ({
-          visiblePages: Array.from(document.querySelectorAll<HTMLElement>('.page'))
-            .filter((page) => !page.classList.contains('hidden'))
-            .map((page) => page.id),
-          waitingVisible: !document
-            .getElementById('globalWaitingOverlay')
-            ?.classList.contains('hidden'),
-          bodyText: document.body.innerText.slice(0, 240),
-        }));
-        if (!reopenedUi.visiblePages.length)
-          throw new Error(`popup reopened without a page: ${JSON.stringify(reopenedUi)}`);
         await openSettings(b);
         await expect(b.locator('#custodyEnabledToggle')).toBeChecked();
-        expect((await ok(b, 'GET_CURRENT_ACCOUNT')).account!.walletId).toBe(
-          restoredAccount.walletId,
-        );
+        expect((await ok(b, 'GET_CURRENT_ACCOUNT')).account).toMatchObject({
+          walletId: restoredAccount.walletId,
+          address: sourceAccount.address,
+        });
+        expect((await ok(b, 'CUSTODY_GET_SETTINGS')).settings?.lastConflict).toBe('');
         expect(
           (await sendSw<{ selectedIdentityId: string }>(b, 'IDENTITY_LIST')).selectedIdentityId,
         ).toBe(restoredIdentity.selectedIdentityId);
@@ -351,11 +333,14 @@ test(
         await byId(b, 'newAccountName').fill('恢复后新增账户');
         await byId(b, 'confirmCreateAccount').click();
         const passwordPrompt = b.locator('#passwordPromptModal');
-        const passwordPromptShown = await passwordPrompt
-          .waitFor({ state: 'visible', timeout: 3_000 })
-          .then(() => true)
-          .catch(() => false);
-        if (passwordPromptShown) {
+        await expect
+          .poll(
+            async () =>
+              (await passwordPrompt.isVisible()) ||
+              !(await byId(b, 'createAccountModal').isVisible()),
+          )
+          .toBe(true);
+        if (await passwordPrompt.isVisible()) {
           await byId(b, 'passwordPromptInput').fill(TEST_PASSWORD);
           await byId(b, 'passwordPromptConfirm').click();
           await passwordPrompt.waitFor({ state: 'hidden', timeout: 10_000 });
@@ -366,9 +351,6 @@ test(
           accountCountAfterCreate,
           'account management should persist the new sub-account',
         ).toBe(2);
-        if (!(await byId(b, 'walletPage').isVisible())) {
-          await b.locator('#accountsPage .back-btn:visible').first().click();
-        }
         await byId(b, 'walletPage').waitFor({ state: 'visible' });
         await byId(b, 'walletHeaderMenuBtn').click();
         await byId(b, 'lockWalletBtn').click();
