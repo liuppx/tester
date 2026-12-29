@@ -438,6 +438,8 @@ async function createTestGroup(
       logicalModel,
       '/v1/chat/completions',
       false,
+      'openai',
+      { input: 100 + channelSpec.priority, output: 250 + channelSpec.priority * 2 },
     );
     channelIDs.push(channelID);
     channelsByName[channelSpec.name] = channelID;
@@ -462,6 +464,22 @@ async function createTestGroup(
   expect(group.success, group.message).toBe(true);
   const groupID = String(group.data?.id ?? '').trim();
   expect(groupID).not.toBe('');
+
+  if (channelSpecs.length > 0) {
+    const pricingResponse = await admin.put(
+      `${ADMIN_GROUPS}/${encodeURIComponent(groupID)}/models/${encodeURIComponent(logicalModel)}/pricing`,
+      {
+        data: {
+          input_price: 1_000_000,
+          output_price: 1_000_000,
+          price_unit: 'per_1m_tokens',
+          price_components: [],
+        },
+      },
+    );
+    const pricing = (await pricingResponse.json()) as Envelope<unknown>;
+    expect(pricing.success, pricing.message).toBe(true);
+  }
 
   const packageResponse = await admin.post(`${ADMIN_PACKAGES}/`, {
     data: {
@@ -1238,6 +1256,61 @@ routeTest(
 
 routeTest(
   localizedTitle(
+    'GR-E2E-015 同组切换渠道时保持分组售价',
+    'GR-E2E-015 group price stays fixed across channel failover',
+  ),
+  async ({ route }) => {
+    const { userContext, logicalModel, orderAFirst, stub } = route;
+    const primary = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr015-primary-${Date.now()}`,
+    });
+    expect.soft(primary.status).toBe(200);
+    const primaryLogs = await waitForUserLogs(userContext, primary.tokenName, (rows) =>
+      rows.some((row) => Number(row.type) === 2),
+    );
+    const primaryLog = primaryLogs.find((row) => Number(row.type) === 2);
+    expect(primaryLog).toBeTruthy();
+
+    stub.reset();
+    stub.actionsByModel['group-a-primary'] = [
+      { kind: 'http_error', status: 429, code: 'rate_limit_exceeded', message: 'fixture limit' },
+    ];
+    stub.actionsByModel['group-a-secondary'] = [
+      { kind: 'success', marker: 'served-by:group-a-secondary' },
+    ];
+    const fallback = await requestWithGroupOrder(userContext, orderAFirst, logicalModel, {
+      tokenName: `gr015-fallback-${Date.now()}`,
+    });
+    expect.soft(fallback.status).toBe(200);
+    expect
+      .soft(stub.received.map((item) => item.model))
+      .toEqual(['group-a-primary', 'group-a-secondary']);
+    const fallbackLogs = await waitForUserLogs(userContext, fallback.tokenName, (rows) =>
+      rows.some((row) => Number(row.type) === 2),
+    );
+    const fallbackLog = fallbackLogs.find((row) => Number(row.type) === 2);
+    expect(fallbackLog).toBeTruthy();
+    const primaryDecision = JSON.parse(primaryLog?.billing_decision ?? '{}') as {
+      currency?: string;
+      price_unit?: string;
+      amount?: number;
+    };
+    const fallbackDecision = JSON.parse(fallbackLog?.billing_decision ?? '{}') as {
+      currency?: string;
+      price_unit?: string;
+      amount?: number;
+    };
+    expect.soft(primaryDecision.currency).toBe('YYC');
+    expect.soft(fallbackDecision.currency).toBe('YYC');
+    expect.soft(primaryDecision.price_unit).toBe('per_1m_tokens');
+    expect.soft(fallbackDecision.price_unit).toBe('per_1m_tokens');
+    expect.soft(fallbackDecision.amount).toBe(primaryDecision.amount);
+    expect.soft(fallbackLog?.charge_amount).toBe(primaryLog?.charge_amount);
+  },
+);
+
+routeTest(
+  localizedTitle(
     'GR-E2E-006 同组渠道耗尽后跨组回退',
     'GR-E2E-006 exhausted candidates fall back across groups',
   ),
@@ -1455,8 +1528,8 @@ routeTest(
       charge_amount?: number;
     };
     expect.soft(decision.price_unit).toBe('per_1m_tokens');
-    expect.soft(decision.currency).toBe('CNY');
-    expect.soft(decision.amount).toBeCloseTo(0.002, 10);
+    expect.soft(decision.currency).toBe('YYC');
+    expect.soft(decision.amount).toBeCloseTo(2, 10);
     const charge = Number(successRows[0]?.charge_amount);
     expect.soft(successRows[0]).not.toHaveProperty('quota');
     expect.soft(decision.charge_amount).toBe(charge);

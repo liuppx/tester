@@ -38,6 +38,7 @@ export async function publishTestChannel(
   endpoint: string,
   stream: boolean,
   provider = 'openai',
+  referencePrice = { input: 1000, output: 1000 },
 ) {
   const channelPath = `/api/v1/admin/channel/${channelID}`;
   const { task } = await successful<{ task: { id: string } }>(
@@ -56,8 +57,8 @@ export async function publishTestChannel(
             type: 'text',
             endpoints: [endpoint],
             selected: true,
-            input_price: 1000,
-            output_price: 1000,
+            input_price: referencePrice.input,
+            output_price: referencePrice.output,
             price_unit: 'per_1m_tokens',
             currency: 'CNY',
           },
