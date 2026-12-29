@@ -2,6 +2,8 @@
 
 本模式默认以社区产品仓库 `upstream/main` 的精确 commit 为被测服务。若 checkout 没有 `upstream` remote，则回退到 `origin/main`。通过 `TESTER_SOURCE_REMOTE_<REPOSITORY>` 可为单个源码仓库选择已配置的 remote，通过 `TESTER_SOURCE_REMOTE` 可为整批选择 remote。它们适用于验证 contributor fork 上尚未合并的候选提交。默认优先级为仓库专属设置、批次设置、已有 remote 自动选择。启动器在 GPU 测试机上创建受管理的 detached worktree、启动产品服务、运行 Playwright，然后回收本轮启动的进程。它用于验证产品源码之间的真实集成；Tester 本身仍由已部署制品提供。
 
+Project 任务需要核对已合并的 PR 头提交时，可在手动单产品批次使用 [`--project-review`](../integrations/project-evidence.md#按已合并的-pr-头提交运行)。该模式只接受经过核对的社区仓库与合并历史，依赖继续使用社区 `main`，不支持下面的个人仓库覆盖。
+
 例如只用 fork 的 Chat 与 Social `main`，其他仓库仍用社区 `main`：
 
 ```text

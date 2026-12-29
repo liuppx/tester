@@ -39,6 +39,8 @@ def main():
         "tester_sha": os.environ.get("TESTER_SOURCE_SHA"),
         "target_sha": os.environ.get("TESTER_TARGET_SHA"),
     }
+    if os.environ.get("TESTER_PROJECT_REVIEW_SHA256"):
+        data["project_review_sha256"] = os.environ["TESTER_PROJECT_REVIEW_SHA256"]
     with open(temporary, "w", encoding="utf-8", opener=private_open) as stream:
         json.dump(data, stream)
     temporary.replace(Path(directory) / "batch.json")

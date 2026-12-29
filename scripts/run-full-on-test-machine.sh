@@ -14,8 +14,17 @@ case "${TESTER_LOCAL_SOURCE_MODE:-0}" in
 esac
 
 project=${1:-}
-if (( $# > 1 )); then
-    echo 'Usage: run-full-on-test-machine.sh [project]' >&2
+unset TESTER_PROJECT_REVIEW_SHA256
+project_review=''
+if (( $# == 3 )) && [[ "$2" == --project-review && -n "$3" ]]; then
+    if [[ -z "$project" || "$TESTER_LOCAL_SOURCE_MODE" != 1 || -n "${TESTER_REQUEST_ID:-}" || -n "${TESTER_BATCH_ID:-}" ]]; then
+        echo 'Project review requires a manual single-product local-source run.' >&2
+        exit 2
+    fi
+    project_review=$3
+    if [[ "$project_review" != /* ]]; then project_review="$PWD/$project_review"; fi
+elif (( $# > 1 )); then
+    echo 'Usage: run-full-on-test-machine.sh [project [--project-review FILE]]' >&2
     exit 2
 fi
 case "$project" in
@@ -156,6 +165,9 @@ if [[ "$TESTER_LOCAL_SOURCE_MODE" == 1 ]]; then
         --state "$local_state" --env-output "$local_env" --manifest "$run_dir/source-commits.json")
     if [[ -n "${TESTER_ENV_FILE:-}" ]]; then
         local_args+=(--env-file "$TESTER_ENV_FILE")
+    fi
+    if [[ -n "$project_review" ]]; then
+        local_args+=(--project-review "$project_review" --run-id "$stamp")
     fi
     if ! python3 "$runner_home/scripts/local-source-services.py" "${local_args[@]}" >> "$run_dir/test.log" 2>&1; then
         write_attempt 'blocked: local source services could not be started; previous report retained' preflight-services

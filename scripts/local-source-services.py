@@ -2,8 +2,8 @@
 """Run selected community services directly from source checkouts.
 
 The manager leaves shared middleware running. It requires middleware to be
-ready, materializes clean detached worktrees at each repository's community
-main, starts product processes from those worktrees, and records exactly what
+ready, materializes detached worktrees at community main or a verified merged
+PR head, starts product processes from those worktrees, and records exactly what
 it started so the test runner can stop them afterwards.
 """
 
@@ -31,6 +31,8 @@ from uuid import uuid4
 
 from local_test_readiness import DEFAULT_CONFIG, LOOPBACK_HOSTS, configured_source_remote, read_env, select_projects
 import project_ai_fixture
+import project_evidence
+from tester_analysis import read_object, validated_commit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -794,8 +796,82 @@ def fetch_main_commit(repo: Path, env: dict[str, str]) -> str | None:
     return git(repo, "rev-parse", "FETCH_HEAD")
 
 
-def source_checkout(project: str, source_root: Path, worktree_root: Path, sha: str, ports: dict[str, int], database_names: dict[str, str]) -> Path:
-    """Materialize one already-resolved community-main commit in a managed worktree."""
+def project_run_target(path: Path, product: str, run: str) -> dict:
+    if product == "all" or not run:
+        raise RuntimeError("Project review requires one product and a batch timestamp")
+    snapshot = read_object(path)
+    try:
+        binding = project_evidence.review_binding(snapshot, product, run)
+        target = project_evidence.reviewed_target(snapshot, binding)
+    except project_evidence.EvidenceError as error:
+        raise RuntimeError(str(error)) from error
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise RuntimeError("Invalid Project review snapshot") from error
+
+    # Check the actual suite, even when a launcher already supplied a commit.
+    suite = Path(os.environ.get("TESTER_SOURCE_DIR") or ROOT)
+    release = suite / "release.json"
+    if release.exists():
+        metadata = read_object(release)
+        if metadata.get("unit_id") != "tester-service":
+            raise RuntimeError("Expected a Tester service release")
+        actual = metadata.get("source_commit")
+    else:
+        if git(suite, "status", "--porcelain") != "":
+            raise RuntimeError("Expected a clean Tester checkout")
+        actual = git(suite, "rev-parse", "HEAD")
+    if actual != target["tester_sha"] or os.environ.get("TESTER_SOURCE_SHA") not in (None, "", actual):
+        raise RuntimeError("Tester suite does not match the Project review")
+    if os.environ.get("TESTER_TARGET_SHA") not in (None, "", target["head_sha"]):
+        raise RuntimeError("Conflicting product target for Project review")
+    return target
+
+
+def community_remote(repo: Path, env: dict[str, str]) -> str:
+    remote = main_remote(repo, env)
+    url = git(repo, "remote", "get-url", remote)
+    repository = f"yeying-community/{repo.name}"
+    if not url or url.removesuffix(".git") not in {
+        f"https://github.com/{repository}", f"git@github.com:{repository}", f"ssh://git@github.com/{repository}",
+    }:
+        raise RuntimeError(f"Project review needs the community GitHub remote for {repo.name}")
+    return remote
+
+
+def reviewed_source_commit(repo: Path, env: dict[str, str], target: dict | None) -> str:
+    """Fetch only trusted main. Never fetch or run an arbitrary submitted commit."""
+    remote = community_remote(repo, env)
+    main_ref = "refs/heads/main"
+    pull_ref = f"refs/pull/{target['pull_number']}/head" if target else None
+    refs = [main_ref, pull_ref] if pull_ref else [main_ref]
+    advertised = git(repo, "ls-remote", "--refs", remote, *refs)
+    commits = {ref: sha for sha, ref in (line.split() for line in (advertised or "").splitlines())}
+    main = commits.get(main_ref)
+    if not validated_commit(main) or (target and commits.get(pull_ref) != target["head_sha"]):
+        raise RuntimeError(f"Missing main or mismatched GitHub PR head for {repo.name}")
+    subprocess.run(["git", "-C", str(repo), "fetch", "--no-tags", remote, main_ref], check=True)
+    if git(repo, "rev-parse", "FETCH_HEAD") != main:
+        raise RuntimeError(f"Community main changed while resolving {repo.name}, retry with a fresh review")
+    if not target:
+        return main
+
+    # A reachable ancestor alone might never have been reviewed as a PR head.
+    head = target["head_sha"]
+    history = git(repo, "log", "--first-parent", "--merges", "--format=%H %P", main)
+    for line in (history or "").splitlines():
+        parents = line.split()
+        if len(parents) == 3 and parents[2] == head:
+            merge = parents[0]
+            tree = git(repo, "rev-parse", f"{merge}^{{tree}}")
+            if tree and tree == git(repo, "rev-parse", f"{head}^{{tree}}"):
+                target.update(main_sha=main, merge_sha=merge)
+                return head
+    raise RuntimeError("PR head must be the second parent of a same-tree merge on community main")
+
+
+def source_checkout(project: str, source_root: Path, worktree_root: Path, sha: str, ports: dict[str, int],
+                    database_names: dict[str, str], *, reviewed: bool = False) -> Path:
+    """Materialize one already-resolved commit in a managed worktree."""
     original = source_root / project
     if not original.is_dir() or git(original, "rev-parse", "--git-dir") is None:
         raise RuntimeError(f"source Git checkout is missing: {original}")
@@ -807,6 +883,8 @@ def source_checkout(project: str, source_root: Path, worktree_root: Path, sha: s
         if git(worktree, "rev-parse", "HEAD") != sha:
             raise RuntimeError(f"managed source directory has the wrong commit: {worktree}")
         reset_environmental_files(project, worktree)
+        if reviewed and git(worktree, "diff", "--name-only", "HEAD") != "":
+            raise RuntimeError(f"Tracked changes in reviewed source worktree for {project}")
         overlay_runtime_configuration(project, original, worktree, ports, database_names)
         return worktree
     worktree.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1461,6 +1539,11 @@ def verify_router_listener(url: str) -> None:
 def start(args: argparse.Namespace) -> int:
     config = json.loads(args.config.read_text(encoding="utf-8"))
     projects = select_projects(config, args.project)
+    target = None
+    if getattr(args, "project_review", None):
+        target = project_run_target(args.project_review, args.project, args.run_id)
+        if args.project not in config["projects"][args.project]["repositories"]:
+            raise RuntimeError("Reviewed product missing from source repositories")
     base = read_env(args.env_file)
     ports = local_service_ports(base)
     services = list(dict.fromkeys(service for name in projects for service in config["projects"][name]["services"]))
@@ -1506,17 +1589,21 @@ def start(args: argparse.Namespace) -> int:
             ports["CHAT_ACCESS_CODE_BASE_URL"] = listener.getsockname()[1]
     sources: dict[str, Path] = {}
     shas: dict[str, str] = {}
-    # Resolve all main commits first so a missing repository or remote branch
+    # Resolve all commits first so a missing repository or remote branch
     # cannot leave a partially materialized full-run environment.
     fetched: dict[str, str] = {}
     for project in source_projects:
         original = source_root / project
-        sha = fetch_main_commit(original, base)
+        if target:
+            sha = reviewed_source_commit(original, base, target if project == args.project else None)
+        else:
+            sha = fetch_main_commit(original, base)
         if not sha or len(sha) != 40:
             raise RuntimeError(f"could not resolve community main for {project}")
         fetched[project] = sha
     for project in source_projects:
-        sources[project] = source_checkout(project, source_root, worktree_root, fetched[project], ports, database_names)
+        sources[project] = source_checkout(project, source_root, worktree_root, fetched[project], ports, database_names,
+                                           reviewed=target is not None)
         shas[project] = fetched[project]
 
     overrides = {key: f"http://127.0.0.1:{value}" for key, value in ports.items()
@@ -1856,10 +1943,15 @@ def start(args: argparse.Namespace) -> int:
             "config": "private runtime copies per source worktree",
         },
     }
+    if target:
+        manifest["project_target"] = target
     args.manifest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     exports = {**overrides, **node_test_env, **router_test_env, **warehouse_test_env, **social_storage_env, **project_test_env, **chat_test_env,
                "TESTER_LOCAL_SOURCE_MANIFEST": str(args.manifest)}
+    if target:
+        exports.update(TESTER_SOURCE_SHA=target["tester_sha"], TESTER_TARGET_SHA=target["head_sha"],
+                       TESTER_PROJECT_REVIEW_SHA256=target["review_sha256"])
     args.env_output.write_text("".join(f"export {key}={shlex.quote(value)}\n" for key, value in exports.items()), encoding="utf-8")
     args.env_output.chmod(0o600)
     print(f"Started {len(started)} local source services for {', '.join(projects)}")
@@ -1933,6 +2025,8 @@ def main() -> int:
     parser.add_argument("--state", type=Path)
     parser.add_argument("--env-output", type=Path)
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--project-review", type=Path)
+    parser.add_argument("--run-id")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     args = parser.parse_args()
     args.state = args.state or args.runtime / "state.json"

@@ -650,6 +650,41 @@ exit "${FAKE_EXIT:-1}"
                 self.assertEqual(stored.read_bytes(), screenshot)
                 self.assertTrue((public / prefix / 'runs' / summary['run'] / 'data' / name).is_file())
 
+    def test_manual_review_reaches_source_manager_and_stays_out_of_public_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts, public, env = self.fixture(root)
+            review = root / 'private review.json'
+            review.write_text('private task')
+            env.update(TESTER_LOCAL_SOURCE_MODE='1', TESTER_FAILURE_VIDEO_ENABLED='false')
+            # Source selection has real Git tests. This fixture checks argument and report boundaries.
+            (scripts / 'local-source-services.py').write_text('''
+import json, sys
+from pathlib import Path
+if sys.argv[1] == "stop":
+    sys.exit(0)
+def arg(key):
+    return sys.argv[sys.argv.index(key) + 1]
+assert sys.argv[2] == "chat" and Path(arg("--project-review")).read_text() == "private task"
+manifest = Path(arg("--manifest"))
+assert manifest.parent.name == arg("--run-id")
+manifest.write_text(json.dumps({"project_target": {"task_id": 123}, "source_commits": {"chat": "a"*40}}))
+Path(arg("--env-output")).write_text(
+    f"export TESTER_LOCAL_SOURCE_MANIFEST='{manifest}' TESTER_TARGET_SHA={'a'*40} "
+    f"TESTER_SOURCE_SHA={'b'*40} TESTER_PROJECT_REVIEW_SHA256={'c'*64}")
+''')
+            result = subprocess.run(['bash', str(scripts / 'run-full-on-test-machine.sh'), 'chat',
+                                     '--project-review', str(review)], env=env, capture_output=True,
+                                    text=True, timeout=15)
+            self.assertEqual(result.returncode, 1, result.stderr)  # Synthetic suite has one failed case.
+            summary = json.loads((public / 'projects/chat/latest.json').read_text())
+            batch = json.loads((root / 'private/projects/chat' / summary['run'] / 'batch.json').read_text())
+            self.assertEqual(batch['project_review_sha256'], 'c' * 64)
+            self.assertEqual(batch['stage'], 'published')
+            self.assertEqual((summary['target_sha'], summary['tester_sha']), ('a' * 40, 'b' * 40))
+            for value in ('project_target', 'task_id', 'private task', 'review.json', 'c' * 64):
+                self.assertNotIn(value, json.dumps(summary))
+
     def test_failed_publication_retains_previous_report(self):
         with tempfile.TemporaryDirectory() as temporary:
             scripts, public, env = self.fixture(Path(temporary), 'not a report')
