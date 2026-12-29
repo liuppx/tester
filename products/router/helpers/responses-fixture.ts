@@ -503,6 +503,20 @@ export async function withResponsesFixture(
       'Create Responses group',
     );
     fixtureRows.groupID = group.id;
+    await successful(
+      await admin.put(
+        `/api/v1/admin/group/${encodeURIComponent(group.id)}/models/${encodeURIComponent(model)}/pricing`,
+        {
+          data: {
+            input_price: 1_000_000,
+            output_price: 1_000_000,
+            price_unit: 'per_1m_tokens',
+            price_components: [],
+          },
+        },
+      ),
+      'Configure Responses group model price',
+    );
     const servicePackage = await successful<{ id: string }>(
       await admin.post('/api/v1/admin/package/', {
         data: {
