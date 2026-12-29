@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { Wallet, Transaction, getAddress, getBytes, hexlify, toUtf8Bytes, verifyMessage, verifyTypedData } from 'ethers';
 import { test as base, expect } from '../fixtures';
 import { loadWalletContext, teardownWalletContext } from '../helpers/extension';
@@ -259,11 +259,34 @@ test(localizedTitle('WL-MPC-008 三人建组后两名在线成员签名', 'WL-MP
   await withMembers(3, async members => {
     const group = await createGroup(members, 2);
     await members[1].context.close();
-    const { request } = await connect(members[2]!, group);
-    const message = '2-of-3 ' + randomUUID();
-    const { value, error } = await request('personal_sign', [message, group.address], '#approveSign');
-    expect(value, error?.message).toBeTruthy();
-    expect(verifyMessage(message, value)).toBe(getAddress(group.address));
+    const [peer, , initiator] = members;
+    const { request, dapp } = await connect(initiator!, group);
+    // Exercise both arrival orders with the actual coordinator. Hold only the
+    // second member's join until the first member has a committed response.
+    const join = /\/mpc\/sign-requests\/[^/]+\/join$/;
+    try {
+      for (const first of [peer, initiator!]) {
+        const second = first === peer ? initiator! : peer;
+        const firstJoined = first.context.waitForEvent('response', {
+          predicate: response => join.test(response.url()) && response.request().method() === 'POST',
+          timeout: 20_000,
+        }).then(response => response.ok()).catch(() => false);
+        const holdJoin = async (route: Route) => {
+          if (await firstJoined) await route.continue();
+          else await route.abort();
+        };
+        await second.context.route(join, holdJoin);
+        try {
+          const message = '2-of-3 ' + randomUUID();
+          const { value, error } = await request('personal_sign', [message, group.address], '#approveSign');
+          expect(await firstJoined, 'first member must join the request').toBe(true);
+          expect(value, (first === peer ? 'peer first' : 'initiator first') + ': ' + error?.message).toBeTruthy();
+          expect(verifyMessage(message, value)).toBe(getAddress(group.address));
+        } finally {
+          await second.context.unroute(join, holdJoin);
+        }
+      }
+    } finally { await dapp.close(); }
   });
 });
 
