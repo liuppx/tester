@@ -37,9 +37,54 @@ async function forgetVersionInTestProfile(page: Page) {
 }
 
 async function openSettings(page: Page) {
-  await byId(page, 'walletHeaderMenuBtn').click();
-  await byId(page, 'settingsBtn').click();
+  await page.waitForFunction(
+    () =>
+      ['walletPage', 'unlockPage', 'settingsPage', 'custodyDetailPage', 'welcomePage'].some(
+        (id) => {
+          const element = document.getElementById(id);
+          return element && !element.classList.contains('hidden');
+        },
+      ),
+    undefined,
+    { timeout: 20_000 },
+  );
+  const settingsPage = page.locator('#settingsPage');
+  const custodyDetailPage = page.locator('#custodyDetailPage');
+  if (await custodyDetailPage.isVisible().catch(() => false)) {
+    await custodyDetailPage.locator('.back-btn').click();
+  }
+  if (!(await settingsPage.isVisible().catch(() => false))) {
+    const unlockPage = byId(page, 'unlockPage');
+    if (await unlockPage.isVisible().catch(() => false)) {
+      await byId(page, 'unlockPassword').fill(TEST_PASSWORD);
+      await byId(page, 'unlockBtn').click();
+      await byId(page, 'walletPage').waitFor({ state: 'visible', timeout: 20_000 });
+    }
+    await byId(page, 'walletHeaderMenuBtn').click();
+    await byId(page, 'settingsBtn').click();
+  }
+  await expect(settingsPage).toBeVisible();
   await expect(page.locator('#custodySettingsSection')).toBeVisible();
+}
+
+async function configureCustodyEndpoint(page: Page) {
+  await page.locator('#custodyDetailBtn').click();
+  await page.locator('#custodyDetailPage').waitFor({ state: 'visible' });
+  await page.locator('#custodyConfigBtn').click();
+  await page.locator('#custodyEndpointInput').fill(CUSTODY_ENDPOINT);
+  await page.locator('#custodySaveBtn').click();
+  await expect(page.locator('#custodyConfigModal')).toBeHidden();
+  await page.locator('#custodyDetailPage .back-btn').click();
+  await expect(page.locator('#custodySettingsSection')).toBeVisible();
+}
+
+async function waitForWalletHome(page: Page) {
+  const unlockPage = byId(page, 'unlockPage');
+  if (await unlockPage.isVisible().catch(() => false)) {
+    await byId(page, 'unlockPassword').fill(TEST_PASSWORD);
+    await byId(page, 'unlockBtn').click();
+  }
+  await byId(page, 'walletPage').waitFor({ state: 'visible', timeout: 20_000 });
 }
 
 async function enableFromSettings(page: Page) {
@@ -50,8 +95,8 @@ async function enableFromSettings(page: Page) {
 
 test(
   localizedTitle(
-    '【云端密钥托管与恢复 / E2E】 CUST-074 两台设备恢复后拒绝过期更新和删除',
-    'CUST-074: prevent stale updates and deletes after recovery on another device',
+    '【云端密钥托管与恢复 / 集成】 CUST-074 两台设备恢复后拒绝过期更新和删除',
+    'CUST-074: reject stale writes and deletes across restored wallet profiles',
   ),
   async ({ recorder }) => {
     const cloud = new Map<string, CustodyRecord>();
@@ -183,56 +228,174 @@ test(
     try {
       await stubPublicEndpoints(ctxA.context);
       const a = await createAndUnlockWallet(ctxA.context, ctxA.extensionId);
-      await stubCustody(ctxA.context, { cloud, status: { passkeyBound: true } });
+      const stubA = await stubCustody(ctxA.context, { cloud, status: { passkeyBound: true } });
       const identity = await sendSw<{ document: { id: string } }>(a, 'IDENTITY_CREATE', {
         password: TEST_PASSWORD,
       });
       expect(identity.document?.id).toMatch(/^did:yeying:wid_/);
-      const first = (await ok(a, 'CUSTODY_ENABLE', options)).result!.record;
+      const sourceAccount = (await ok(a, 'GET_CURRENT_ACCOUNT')).account!;
+      await openSettings(a);
+      await configureCustodyEndpoint(a);
+      await enableFromSettings(a);
+      await expect(byId(a, 'globalToast')).toContainText('云端密钥托管已开启');
+      const first = cloud.values().next().value as CustodyRecord | undefined;
+      if (!first?.walletId || !first.updatedAt)
+        throw new Error('source profile did not create a cloud backup');
       const original = cloud.get(first.walletId)!;
       const ctxB = await loadWalletContext();
       try {
         await stubPublicEndpoints(ctxB.context);
-        const stub = await stubCustody(ctxB.context, { cloud, status: { passkeyBound: true } });
-        const b = await openPopup(ctxB.context, ctxB.extensionId);
-        const { account } = await ok(b, 'CUSTODY_RESTORE_SECRET', {
-          ...options,
-          walletId: first.walletId,
-          recoveryToken: 'test-recovery',
+        const stub = await stubCustody(ctxB.context, {
+          cloud,
+          status: { passkeyBound: true },
+          identityDid: identity.document.id,
+          authorizationDid: identity.document.id,
         });
-        expect(account!.walletId !== first.walletId).toBe(true);
-        await forgetVersionInTestProfile(b);
-        await ok(b, 'CUSTODY_UPDATE_SETTINGS', { updates: { endpoint: CUSTODY_ENDPOINT } });
+        let b = await openPopup(ctxB.context, ctxB.extensionId);
+        await byId(b, 'welcomePage').waitFor({ state: 'visible' });
+
+        // Follow the same recovery path as a new device: request Node identity
+        // authorization, approve it in the hosted page, resume the extension
+        // callback, select the listed backup, and enter its password.
+        const authorizationPagePromise = ctxB.context.waitForEvent('page', { timeout: 15_000 });
+        await b.locator('#welcomeRecoverWalletBtn').click();
+        await b.locator('#custodyRecoveryEndpointModal').waitFor({ state: 'visible' });
+        await b.locator('#custodyRecoveryEndpointInput').fill(CUSTODY_ENDPOINT);
+        await b.locator('#confirmCustodyRecoveryEndpointBtn').click();
+        await expect
+          .poll(() =>
+            stub.requests.some(
+              (req) => req.method === 'POST' && req.path.endsWith('/identity/authorize/request'),
+            ),
+          )
+          .toBe(true);
+        const authorizationPage = await authorizationPagePromise;
+        await authorizationPage.waitForURL(
+          (url) => url.href.startsWith(`${CUSTODY_ENDPOINT}/identity/authorize`),
+          { timeout: 15_000 },
+        );
+        await authorizationPage.locator('#approveRecovery').click();
+        await authorizationPage.waitForURL(/recovery-callback\.html\?/, { timeout: 15_000 });
         await b.reload();
+        await byId(b, 'importPage').waitFor({ state: 'visible', timeout: 20_000 });
+        await expect(b.locator('#custodyRecoveryCount')).toHaveText('共 1 个云端托管钱包');
+        await expect(b.locator('#custodyRecoveryList')).toContainText(identity.document.id);
+        const authRequest = stub.requests.find(
+          (req) => req.method === 'POST' && req.path.endsWith('/identity/authorize/request'),
+        );
+        const authExchange = stub.requests.find(
+          (req) => req.method === 'POST' && req.path.endsWith('/identity/authorize/exchange'),
+        );
+        expect(authRequest?.postData).toContain('custody.recovery');
+        expect(authExchange?.postData).toContain('codeVerifier');
+        await b.locator('#custodyRecoveryPassword').fill(TEST_PASSWORD);
+        await byId(b, 'importBtn').click();
+        await byId(b, 'walletPage').waitFor({ state: 'visible', timeout: 30_000 });
+        await expect(byId(b, 'globalToast')).toContainText(/钱包已恢复|钱包恢复成功/);
+
+        const restoredAccount = (await ok(b, 'GET_CURRENT_ACCOUNT')).account!;
+        expect(restoredAccount.address).toBe(sourceAccount.address);
+        expect(restoredAccount.walletId).not.toBe(first.walletId);
+        const restoredIdentity = await sendSw<{ selectedIdentityId: string }>(b, 'IDENTITY_LIST');
+        expect('did:yeying:' + restoredIdentity.selectedIdentityId).toBe(identity.document.id);
+
+        // Model an older install that completed recovery before it persisted
+        // the cloud baseline. The current profile still has the real restored
+        // wallet and identity, while only the version marker is absent.
+        await forgetVersionInTestProfile(b);
+        await b.close();
+        b = await openPopup(ctxB.context, ctxB.extensionId);
+        await waitForWalletHome(b);
         await openSettings(b);
+        await configureCustodyEndpoint(b);
         await enableFromSettings(b);
         await expect(byId(b, 'globalToast')).toContainText('已关联云端备份');
         await expect(b.locator('#custodyEnabledToggle')).toBeChecked();
         expect(
           stub.requests.some((req) => req.path.endsWith('/custody/secrets/' + first.walletId)),
         ).toBe(true);
-        expect(stub.requests.every((req) => req.method === 'GET')).toBe(true);
+        const custodyReads = stub.requests.filter((req) => req.path.includes('/custody/'));
+        expect(custodyReads.length).toBeGreaterThan(0);
+        expect(custodyReads.every((req) => req.method === 'GET')).toBe(true);
         expect(cloud.get(first.walletId) === original).toBe(true);
-        await b.reload();
-        const settings = (await ok(b, 'CUSTODY_GET_SETTINGS')).settings!;
-        expect(settings.enabled).toBe(true);
-        expect(settings.lastConflict).toBeFalsy();
-        expect((await ok(b, 'GET_CURRENT_ACCOUNT')).account!.walletId === account!.walletId).toBe(
-          true,
+        await b.close();
+        b = await openPopup(ctxB.context, ctxB.extensionId);
+        const reopenedUi = await b.evaluate(() => ({
+          visiblePages: Array.from(document.querySelectorAll<HTMLElement>('.page'))
+            .filter((page) => !page.classList.contains('hidden'))
+            .map((page) => page.id),
+          waitingVisible: !document
+            .getElementById('globalWaitingOverlay')
+            ?.classList.contains('hidden'),
+          bodyText: document.body.innerText.slice(0, 240),
+        }));
+        if (!reopenedUi.visiblePages.length)
+          throw new Error(`popup reopened without a page: ${JSON.stringify(reopenedUi)}`);
+        await openSettings(b);
+        await expect(b.locator('#custodyEnabledToggle')).toBeChecked();
+        expect((await ok(b, 'GET_CURRENT_ACCOUNT')).account!.walletId).toBe(
+          restoredAccount.walletId,
         );
-        await recorder.step(b, '从设置开启托管后沿用原云端备份，本机钱包保持不变');
-        await ok(b, 'CREATE_SUB_ACCOUNT', {
-          walletId: account!.walletId,
-          accountName: '补充账户',
-          password: TEST_PASSWORD,
-        });
-        await relock(b);
-        await expect.poll(() => cloud.get(first.walletId)?.metadata?.accountCount).toBe(2);
+        expect(
+          (await sendSw<{ selectedIdentityId: string }>(b, 'IDENTITY_LIST')).selectedIdentityId,
+        ).toBe(restoredIdentity.selectedIdentityId);
+        await recorder.step(b, '新设备授权恢复后，设置页关联原云端版本且重载状态仍在');
+
+        await b.locator('#settingsBackBtn').click();
+        await byId(b, 'walletPage').waitFor({ state: 'visible' });
+        await byId(b, 'accountDropdownBtn').click();
+        await byId(b, 'manageAccountsBtn').click();
+        await byId(b, 'accountsPage').waitFor({ state: 'visible' });
+        await b.locator('#walletList .wallet-card .add-account-btn').first().click();
+        await byId(b, 'createAccountModal').waitFor({ state: 'visible' });
+        await byId(b, 'newAccountName').fill('恢复后新增账户');
+        await byId(b, 'confirmCreateAccount').click();
+        const passwordPrompt = b.locator('#passwordPromptModal');
+        const passwordPromptShown = await passwordPrompt
+          .waitFor({ state: 'visible', timeout: 3_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (passwordPromptShown) {
+          await byId(b, 'passwordPromptInput').fill(TEST_PASSWORD);
+          await byId(b, 'passwordPromptConfirm').click();
+          await passwordPrompt.waitFor({ state: 'hidden', timeout: 10_000 });
+        }
+        await byId(b, 'createAccountModal').waitFor({ state: 'hidden', timeout: 10_000 });
+        const accountCountAfterCreate = (await ok(b, 'GET_ALL_WALLETS')).totalAccounts;
+        expect(
+          accountCountAfterCreate,
+          'account management should persist the new sub-account',
+        ).toBe(2);
+        if (!(await byId(b, 'walletPage').isVisible())) {
+          await b.locator('#accountsPage .back-btn:visible').first().click();
+        }
+        await byId(b, 'walletPage').waitFor({ state: 'visible' });
+        await byId(b, 'walletHeaderMenuBtn').click();
+        await byId(b, 'lockWalletBtn').click();
+        await byId(b, 'unlockPage').waitFor({ state: 'visible' });
+        await byId(b, 'unlockPassword').fill(TEST_PASSWORD);
+        await byId(b, 'unlockBtn').click();
+        await byId(b, 'walletPage').waitFor({ state: 'visible', timeout: 20_000 });
+        await expect
+          .poll(async () => ({
+            cloudAccountCount: cloud.get(first.walletId)?.metadata?.accountCount,
+            localConflict: (await ok(b, 'CUSTODY_GET_SETTINGS')).settings?.lastConflict,
+            custodyWriteCount: stub.requests.filter(
+              (req) => req.path.endsWith('/custody/secrets') && req.method === 'POST',
+            ).length,
+          }))
+          .toEqual({ cloudAccountCount: 2, localConflict: '', custodyWriteCount: 1 });
         const writes = stub.requests.filter((req) => req.method === 'POST');
-        expect(writes).toHaveLength(1);
-        expect(JSON.parse(writes[0]!.postData!).expectedUpdatedAt).toBe(first.updatedAt);
+        const custodyWrites = writes.filter((req) => req.path.endsWith('/custody/secrets'));
+        expect(custodyWrites).toHaveLength(1);
+        expect(JSON.parse(custodyWrites[0]!.postData!).walletId).toBe(first.walletId);
+        expect(JSON.parse(custodyWrites[0]!.postData!).expectedUpdatedAt).toBe(first.updatedAt);
         expect(cloud.size).toBe(1);
         expect(cloud.get(first.walletId)?.metadata?.identityCount).toBe(1);
+        expect(cloud.get(first.walletId)?.updatedAt).not.toBe(first.updatedAt);
+        expect(stubA.requests.filter((req) => req.method === 'POST')).toHaveLength(1);
+        expect((await ok(b, 'GET_ALL_WALLETS')).totalAccounts).toBe(2);
+        await recorder.step(b, '恢复后新增账户并重新解锁，使用原版本更新同一份云端备份');
       } finally {
         await teardownWalletContext(ctxB);
       }

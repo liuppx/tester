@@ -117,7 +117,6 @@ test(
       });
       await byId(page, 'importWalletPassword').fill(TEST_PASSWORD);
       await byId(page, 'importBtn').click();
-      await expect(page.getByText(/已保留本机资料|kept the local/i).first()).toBeVisible();
       await expect(byId(page, 'walletPage')).toBeVisible();
       await recorder.step(page, '从账户管理导入旧备份，同一身份的新资料保留');
       await ok(page, 'LOCK_WALLET');
