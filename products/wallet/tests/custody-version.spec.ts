@@ -70,6 +70,7 @@ test(
         const stubB = await stubCustody(ctxB.context, { cloud, status: { passkeyBound: true } });
         const b = await openPopup(ctxB.context, ctxB.extensionId);
         await expect(byId(b, 'welcomePage')).toBeVisible();
+        await ok(b, 'CUSTODY_UPDATE_SETTINGS', { updates: { endpoint: CUSTODY_ENDPOINT } });
         const restore = { ...options, walletId, recoveryToken: 'temporary-test-recovery' };
         const restored = await ok(b, 'CUSTODY_RESTORE_SECRET', restore);
         expect(restored.account!.walletId).not.toBe(walletId);
@@ -96,8 +97,13 @@ test(
 
         // Reading status must never silently adopt the new version on B.
         await ok(b, 'CUSTODY_GET_STATUS', options);
-        for (const type of ['CUSTODY_ENABLE', 'CUSTODY_DISABLE']) {
-          const stale = await sendSw<Operation>(b, type, options);
+        for (const type of ['CUSTODY_ENABLE', 'CUSTODY_DELETE']) {
+          const stale = await sendSw<Operation>(b, type, {
+            ...options,
+            confirmed: true,
+            walletId,
+            expectedUpdatedAt: updatedAt,
+          });
           expect(stale.success).toBe(false);
           expect(stale.error).toContain('请先导出本机钱包');
           expect(cloud.get(walletId) === current).toBe(true);
@@ -268,7 +274,10 @@ test(
       await expect(page.locator('#custodyToggleHint')).toContainText('先导出本机钱包');
       await recorder.step(page, '重开后仍提示保留本机资料，未覆盖云端备份');
       expect((await ok(page, 'GET_ALL_WALLETS')).totalAccounts).toBe(2);
-      const deletion = await sendSw<Operation>(page, 'CUSTODY_DISABLE', options);
+      const deletion = await sendSw<Operation>(page, 'CUSTODY_DELETE', {
+        ...options,
+        confirmed: true,
+      });
       expect(deletion.success).toBe(false);
       expect(
         stub.requests.some((req) => req.path.endsWith('/custody/secrets/' + first.walletId)),
@@ -307,7 +316,10 @@ test(
       const missing = await sendSw<Operation>(page, 'CUSTODY_ENABLE', options);
       expect(missing.success).toBe(false);
       expect(missing.error).toContain('无法用当前密码核对已有备份');
-      const deletion = await sendSw<Operation>(page, 'CUSTODY_DISABLE', options);
+      const deletion = await sendSw<Operation>(page, 'CUSTODY_DELETE', {
+        ...options,
+        confirmed: true,
+      });
       expect(deletion.success).toBe(false);
       expect(deletion.error).toContain('缺少云端备份版本');
       const record = cloud.get('old-id')!;
