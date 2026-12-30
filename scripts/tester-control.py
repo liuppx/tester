@@ -305,6 +305,20 @@ def git_sha(repo: str, remote: bool) -> str:
     return value
 
 
+def tester_main_snapshot() -> str:
+    """Observe the community branch once per batch without changing any checkout."""
+    try:
+        result = subprocess.run(
+            ["git", "ls-remote", "https://github.com/yeying-community/tester.git", "refs/heads/main"],
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, capture_output=True, text=True,
+            check=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ""
+    match = re.fullmatch(r"([0-9a-f]{40})\s+refs/heads/main", result.stdout.strip())
+    return match[1] if match else ""
+
+
 def normalize_batch_item(item: dict) -> dict:
     project = item.get("project")
     if project == FULL:
@@ -696,7 +710,10 @@ def execute(item: dict) -> bool:
                 environment["TESTER_SOURCE_DIR"] = str(REPO)
                 metadata = REPO / "release.json"
                 if metadata.exists():
-                    environment["TESTER_SOURCE_SHA"] = json.loads(metadata.read_text())["source_commit"]
+                    release = json.loads(metadata.read_text())
+                    environment["TESTER_SOURCE_SHA"] = release["source_commit"]
+                    environment["TESTER_RELEASE_VERSION"] = str(release.get("version", ""))
+                    environment["TESTER_MAIN_SHA"] = tester_main_snapshot() if WATCH_UPSTREAM_MAIN else ""
             reports = {}
             for child_project in projects:
                 target_sha = item.get("target_shas", {}).get(child_project)

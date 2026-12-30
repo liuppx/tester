@@ -659,6 +659,8 @@ class TesterControlTests(unittest.TestCase):
                 "TESTER_BATCH_ID": "a" * 24,
                 "TESTER_BATCH_PROJECT": "router",
                 "TESTER_TRIGGER": "main",
+                "TESTER_MAIN_SHA": "b" * 40,
+                "TESTER_RELEASE_VERSION": "0.1.92",
             })
             subprocess.run([
                 sys.executable, str(metadata), temporary,
@@ -668,6 +670,18 @@ class TesterControlTests(unittest.TestCase):
         self.assertEqual(batch["batch_id"], "a" * 24)
         self.assertEqual(batch["batch_project"], "router")
         self.assertEqual(batch["trigger"], "main")
+        self.assertEqual(batch["tester_version"], "0.1.92")
+        self.assertEqual(batch["tester_main_sha"], "b" * 40)
+
+    def test_tester_snapshot_is_optional_and_checks_the_branch(self):
+        with patch.object(self.module.subprocess, "run") as run:
+            run.return_value.stdout = "c" * 40 + "\trefs/heads/main\n"
+            self.assertEqual(self.module.tester_main_snapshot(), "c" * 40)
+            self.assertEqual(run.call_args.kwargs["timeout"], 5)
+            run.return_value.stdout = "b" * 40 + "\trefs/heads/other\n"
+            self.assertEqual(self.module.tester_main_snapshot(), "")
+            run.side_effect = subprocess.TimeoutExpired("git", 5)
+            self.assertEqual(self.module.tester_main_snapshot(), "")
 
     def test_tester_main_change_queues_full_on_upstream_commit(self):
         control = self.module
