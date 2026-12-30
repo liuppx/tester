@@ -2,16 +2,16 @@
 
 > 测试人员视角整理的**应有** E2E 用例清单,作为实现依据。
 > 状态说明:✅ 已实现(链接到 spec) / ⬜ 待实现。
-> 端点:前端 5174 · API 3900(uvicorn)。登录用例在测试进程内生成一次性钱包，不需要提交私钥。
-> 鉴权说明:采用钱包 SIWE 挑战→签名→验证,会话以 HttpOnly Cookie `hub_session` 承载(非 Bearer JWT);API 前缀 `/api/v1/public`,内部运维接口前缀 `/api/v1/internal`(需内部令牌)。
+> 端点:前端 5174 · API 3900（Rust）。登录用例在测试进程内生成一次性钱包，不需要提交私钥。
+> 鉴权说明:登录用例通过真实钱包出示身份凭证,会话以 HttpOnly Cookie `hub_session` 承载(非 Bearer JWT);API 前缀 `/api/v1/public`,内部运维接口前缀 `/api/v1/internal`(需内部令牌)。
 > 说明:一条逻辑用例可能对应多个 spec;"已实现"以逻辑用例是否被现有 spec 覆盖为准,而非 spec 中的 test 块数量。
-> 最后更新:2026-10-28
+> 最后更新:2026-12-30
 
 ## 覆盖总览
 
 | 模块                       | 用例数 | 已实现 | 待实现 |
 | -------------------------- | ------ | ------ | ------ |
-| 一、健康检查与版本         | 3      | 2      | 1      |
+| 一、健康检查与版本         | 3      | 3      | 0      |
 | 二、钱包鉴权与会话(SIWE)   | 11     | 4      | 7      |
 | 三、登录页与钱包连接 UI    | 5      | 5      | 0      |
 | 四、导航与应用外壳         | 4      | 2      | 2      |
@@ -21,7 +21,7 @@
 | 八、Trader 工作台          | 8      | 0      | 8      |
 | 九、内部运维 API           | 4      | 0      | 4      |
 | 十、错误与异常             | 4      | 0      | 4      |
-| **合计**                   | **58** | **13** | **45** |
+| **合计**                   | **58** | **14** | **44** |
 
 ---
 
@@ -32,21 +32,22 @@
 - 优先级:P0
 - 类型:API
 - 状态:✅ 已实现 — products/orchestrator/tests/auth-flow.spec.ts
-- 前置条件:uvicorn 后端在 3900 可用
+- 前置条件:Rust 后端在 3900 可用
 - 步骤:
   1. `GET /api/v1/public/health`
 - 预期结果:返回 200,响应体 `{ok: true, service: "orchestrator"}`
 - 备注:测试请求公共健康检查路由并校验响应体。
 
-### OR-API-002 版本信息接口
+### OR-API-002 Rust 版本和数据库就绪检查
 
 - 优先级:P1
 - 类型:API
-- 状态:⬜ 待实现
-- 前置条件:后端可用
+- 状态:✅ 已实现 — products/orchestrator/tests/smoke.spec.ts
+- 前置条件:配置 `ORCHESTRATOR_API_URL`，完成 PostgreSQL 迁移并启动服务
 - 步骤:
   1. `GET /api/v1/public/version`
-- 预期结果:返回 200,响应体 `{name: "orchestrator", version, runtime: "python"}`
+  2. `GET /api/v1/public/ready`
+- 预期结果:两个请求均返回 200，版本响应中 `name` 为 `orchestrator`、`runtime` 为 `rust` 且版本非空。就绪响应中 `ok` 为 true、`storage` 为 `database` 且 `schema_version` 非空。
 
 ### OR-UI-001 首页渲染 Orchestrator 控制台
 

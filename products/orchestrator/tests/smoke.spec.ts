@@ -3,12 +3,42 @@
  *
  * Env vars consumed:
  *   - ORCHESTRATOR_BASE_URL (Vite frontend, default http://localhost:5174)
- *   - ORCHESTRATOR_API_URL (uvicorn backend, default http://localhost:3900)
+ *   - ORCHESTRATOR_API_URL (Rust backend, default http://localhost:3900)
  */
 /* eslint-disable playwright/no-skipped-test -- Service availability depends on the local test environment. */
 import { localizedTitle } from '../../../shared/title';
 import { test, expect, baseURLFor, envFor } from '../fixtures';
 import { apiContext, expectStatus } from '../../../shared/api';
+
+test(
+  localizedTitle(
+    'OR-API-002 【健康检查与版本 / API】服务报告 Rust 版本且数据库迁移就绪',
+    'OR-API-002 Rust backend reports its version and migrated database',
+  ),
+  async () => {
+    const apiURL = envFor('orchestrator').ORCHESTRATOR_API_URL;
+    test.skip(!apiURL, 'ORCHESTRATOR_API_URL not configured');
+    const ctx = await apiContext(apiURL!);
+    try {
+      const version = await ctx.get('/api/v1/public/version');
+      expectStatus(version, 200);
+      expect(await version.json()).toMatchObject({
+        name: 'orchestrator',
+        runtime: 'rust',
+        version: expect.stringMatching(/\S/),
+      });
+      const ready = await ctx.get('/api/v1/public/ready');
+      expectStatus(ready, 200);
+      expect(await ready.json()).toMatchObject({
+        ok: true,
+        storage: 'database',
+        schema_version: expect.stringMatching(/\S/),
+      });
+    } finally {
+      await ctx.dispose();
+    }
+  },
+);
 
 test(
   localizedTitle('【登录页与钱包连接 UI / UI】 首页正常渲染', 'home renders'),

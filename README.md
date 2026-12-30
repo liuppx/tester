@@ -21,7 +21,7 @@ map and [Tester core concepts](docs/architecture/核心概念.md) for shared ter
 | knowledge    | 5113                 | 8000 FastAPI            | home, search box, /health                                   |
 | marketplace  | none (static)        | none                    | index.json schema and shape                                 |
 | book        | none (docs)          | none                    | SUMMARY.md links                                            |
-| orchestrator | 5174                 | 3900 uvicorn            | wallet login, cookie session, protected console routes      |
+| orchestrator | 5174                 | 3900 Rust               | wallet login, cookie session, protected console routes      |
 
 ## Layout
 
