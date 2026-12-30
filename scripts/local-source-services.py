@@ -1253,7 +1253,13 @@ def command_for(name: str, sources: dict[str, Path], ports: dict[str, int]) -> t
             "WAREHOUSE_S3_ENABLED": "true",
         }
     if name == "warehouse-web":
-        return repo("warehouse") / "web", ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(ports["WAREHOUSE_BASE_URL"])], {"VITE_API_BASE": ""}
+        # Vite preview inherits the worktree's /api and /dav proxies, without
+        # a dependency optimizer reloading the page during wallet approval.
+        return (
+            repo("warehouse") / "web",
+            ["npm", "run", "preview", "--", "--host", "127.0.0.1", "--port", str(ports["WAREHOUSE_BASE_URL"]), "--strictPort"],
+            {"VITE_API_BASE": ""},
+        )
     if name == "chat-web":
         node_bin = os.environ.get("TESTER_CHAT_NODE_BIN", "").strip() or "node"
         return repo("chat"), [
@@ -1495,16 +1501,27 @@ def build_for(project: str, repo: Path, stamps: Path, env: dict[str, str]) -> No
     stamp.write_text("built\n", encoding="utf-8")
 
 
-def build_node_web(web: Path, sha: str, env: dict[str, str]) -> None:
+def build_preview_web(web: Path, sha: str, env: dict[str, str], log_path: Path) -> None:
+    """Cache only completed production builds in this commit's managed worktree."""
     stamp = web / ".tester-build"
-    build_key = f"{BUILD_CACHE_SCHEMA}\n{sha}\n{env['VITE_NODE_API_ENDPOINT']}\n"
+    # Include local Vite configuration after the service ports are rewritten.
+    settings = {k: v for k, v in env.items() if k.startswith("VITE_") or k == "NODE_ENV"}
+    inputs = ["package.json", "package-lock.json", ".env", ".env.local", ".env.production", ".env.production.local"]
+    inputs.extend(path.name for path in web.glob("vite.config.*"))
+    hashes = {name: hashlib.sha256((web / name).read_bytes()).hexdigest()
+              for name in inputs if (web / name).is_file()}
+    build_key = hashlib.sha256(json.dumps(
+        [BUILD_CACHE_SCHEMA, sha, settings, hashes], sort_keys=True,
+    ).encode()).hexdigest()
     index = web / "dist/index.html"
     if index.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == build_key:
         return
     stamp.unlink(missing_ok=True)
-    subprocess.run(["npm", "run", "build"], cwd=web, env=env, check=True)
-    if not index.is_file():
-        raise RuntimeError("Node Web build did not produce dist/index.html")
+    index.unlink(missing_ok=True)
+    with log_path.open("w", encoding="utf-8") as stream:
+        result = subprocess.run(["npm", "run", "build"], cwd=web, env=env, stdout=stream, stderr=subprocess.STDOUT)
+    if result.returncode or not index.is_file():
+        raise RuntimeError(f"{web.parent.parent.name} Web build failed or missing dist/index.html; see {log_path}")
     stamp.write_text(build_key, encoding="utf-8")
 
 
@@ -1839,8 +1856,8 @@ def start(args: argparse.Namespace) -> int:
                     "PROJECT_TEST_MEMBER_EMAIL": "tester-member@e2e.local",
                     "PROJECT_TEST_MEMBER_PASSWORD": "Aa1!" + secrets.token_hex(12),
                 }
-            if name == "node-web":
-                build_node_web(cwd, shas["node"], process_env)
+            if name in {"node-web", "warehouse-web"}:
+                build_preview_web(cwd, shas[group], process_env, logs / f"{name}-build.log")
             elif project:
                 build_for(project, sources[project], stamps, env)
             if name == "orchestrator-api":

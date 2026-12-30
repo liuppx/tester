@@ -28,6 +28,57 @@ def load_manager():
 
 
 class LocalSourceModeTests(unittest.TestCase):
+    def test_warehouse_preview_uses_static_build_and_batch_proxy(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "warehouse" / ("a" * 40)
+            web = repo / "web"
+            web.mkdir(parents=True)
+            config = web / "vite.config.ts"
+            config.write_text("proxy: { '/api': 'http://localhost:6065', '/dav': 'http://localhost:6065' }")
+            ports = {**manager.DEFAULT_PORTS, "WAREHOUSE_BASE_URL": 15125, "WAREHOUSE_WEBDAV_URL": 16065}
+            manager.overlay_runtime_configuration("warehouse", repo, repo, ports, {})
+            cwd, command, env = manager.command_for("warehouse-web", {"warehouse": repo}, ports)
+            self.assertEqual(config.read_text().count("127.0.0.1:16065"), 2)
+            self.assertEqual(cwd, web)
+            self.assertEqual(command, ["npm", "run", "preview", "--", "--host", "127.0.0.1",
+                                       "--port", "15125", "--strictPort"])
+            self.assertEqual(env["VITE_API_BASE"], "")
+
+    def test_preview_cache_binds_build_inputs_and_never_reuses_failed_output(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            web = Path(folder)
+            (web / "dist").mkdir()
+            index = web / "dist/index.html"
+            def build(command, **kwargs):
+                self.assertEqual(command, ["npm", "run", "build"])
+                index.write_text("built")
+                return subprocess.CompletedProcess(command, 0)
+
+            def preview(sha="a", endpoint=""):
+                manager.build_preview_web(web, sha, {"VITE_API_BASE": endpoint}, web / "build.log")
+
+            with mock.patch.object(manager.subprocess, "run", side_effect=build) as run:
+                preview()
+                preview()
+                self.assertEqual(run.call_count, 1)
+                (web / "package-lock.json").write_text("changed")
+                preview()
+                (web / "vite.config.ts").write_text("changed")
+                preview()
+                preview("b")
+                preview("b", "/test")
+                index.unlink()
+                preview("b", "/test")
+                self.assertEqual(run.call_count, 6)
+                run.side_effect = None
+                for code in (1, 0):
+                    run.return_value = subprocess.CompletedProcess([], code)
+                    with self.assertRaisesRegex(RuntimeError, "dist/index.html"):
+                        preview()
+                    self.assertFalse((web / ".tester-build").exists())
+
     def test_orchestrator_build_migrate_and_serve_share_the_locked_rust_binary(self):
         manager = load_manager()
         with tempfile.TemporaryDirectory() as directory:
