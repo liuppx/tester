@@ -28,6 +28,66 @@ def load_manager():
 
 
 class LocalSourceModeTests(unittest.TestCase):
+    def test_orchestrator_build_migrate_and_serve_share_the_locked_rust_binary(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            env = {"PATH": "/bin", "HUB_DATABASE_URL": "postgresql://temporary@127.0.0.1/test"}
+            cwd, command, extra = manager.command_for(
+                "orchestrator-api", {"orchestrator": repo}, {"ORCHESTRATOR_API_URL": 13900},
+            )
+            self.assertEqual(cwd, repo / "backend")
+            self.assertEqual(extra["HUB_BIND_ADDR"], "127.0.0.1:13900")
+            self.assertEqual(command, ["target/debug/orchestrator", "serve"])
+            with mock.patch.object(manager.shutil, "which", return_value="/bin/cargo"), \
+                    mock.patch.object(manager.subprocess, "run") as run:
+                manager.prepare_dependencies("orchestrator", repo, ["orchestrator-api"], repo, env, repo)
+                manager.orchestrator_step(cwd, env, repo, "migrate")
+            build, migrate = run.call_args_list
+            self.assertEqual(build.args[0], ["cargo", "build", "--locked", "--bin", "orchestrator", "--target-dir", "target"])
+            self.assertEqual(migrate.args[0], [command[0], "migrate"])
+            self.assertEqual(migrate.kwargs["env"]["HUB_DATABASE_URL"], env["HUB_DATABASE_URL"])
+            self.assertEqual(build.kwargs["cwd"], migrate.kwargs["cwd"])
+
+    def test_orchestrator_database_is_isolated_and_credentials_stay_off_argv(self):
+        manager = load_manager()
+        name = "tester_orchestrator_e2e_0123456789abcdef"
+        with mock.patch.object(manager.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            url = manager.urlparse(manager.create_orchestrator_database(name, 15432))
+            self.assertEqual((url.scheme, url.hostname, url.port, url.username, url.path),
+                             ("postgresql", "127.0.0.1", 15432, name, "/" + name))
+            self.assertTrue(url.password)
+            self.assertNotIn(url.password, str(run.call_args_list[0].args))
+            self.assertIn(url.password, run.call_args_list[0].kwargs["input"])
+            manager.drop_orchestrator_database(name)
+            self.assertIn(f"DROP DATABASE IF EXISTS {name}", run.call_args.kwargs["input"])
+            self.assertIn(f"DROP ROLE IF EXISTS {name}", run.call_args.kwargs["input"])
+            for operation in (lambda: manager.create_orchestrator_database("postgres", 5432),
+                              lambda: manager.drop_orchestrator_database("postgres")):
+                with self.assertRaises(RuntimeError):
+                    operation()
+            self.assertEqual(run.call_count, 3)
+
+    def test_orchestrator_cleans_role_on_database_creation_failure(self):
+        manager = load_manager()
+        name = "tester_orchestrator_e2e_0123456789abcdef"
+        with mock.patch.object(manager, "orchestrator_fixture_sql", side_effect=[None, RuntimeError(), None]) as sql:
+            with self.assertRaises(RuntimeError):
+                manager.create_orchestrator_database(name, 5432)
+            sql.assert_called_with(f"DROP ROLE IF EXISTS {name};")
+
+    def test_orchestrator_readiness_rejects_json_fallback_or_missing_migrations(self):
+        manager = load_manager()
+        url = "http://127.0.0.1:13900"
+        for data in ({"ok": True, "storage": "json"}, {"ok": True, "storage": "database"}):
+            with mock.patch.object(manager, "urlopen", return_value=io.BytesIO(json.dumps(data).encode())):
+                with self.assertRaises(RuntimeError):
+                    manager.check_orchestrator_ready(url)
+        with mock.patch.object(manager, "urlopen", return_value=io.BytesIO(
+                b'{"ok":true,"storage":"database","schema_version":"0012_machine_enrollment"}')) as get:
+            manager.check_orchestrator_ready(url)
+            get.assert_called_once_with(url + "/api/v1/public/ready", timeout=10)
+
     def test_social_source_stack_uses_warehouse_s3_instead_of_minio(self):
         config = json.loads((ROOT / "local-test-dependencies.json").read_text(encoding="utf-8"))
         social = config["projects"]["social"]

@@ -15,7 +15,7 @@ import { baseURLFor } from '../../shared/env';
 const HEADED = process.env.PWHEADLESS === '0';
 
 export default defineConfig({
-  testDir: __dirname + '/tests',
+  testDir: './tests',
   testMatch: /.*\.spec\.ts$/,
   outputDir: 'results/orchestrator',
   timeout: 30_000,

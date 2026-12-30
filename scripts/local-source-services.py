@@ -1085,6 +1085,72 @@ def configure_maven_mirror(runtime: Path, env: dict[str, str]) -> None:
     env.setdefault("MAVEN_ARGS", f"--settings {settings}")
 
 
+ORCHESTRATOR_BINARY = "target/debug/orchestrator"
+
+
+def orchestrator_fixture_sql(sql: str) -> None:
+    # Use Tester's existing local PostgreSQL middleware. SQL can contain a
+    # disposable password, so keep it out of argv, logs and the batch manifest.
+    result = subprocess.run(
+        ["docker", "exec", "-i", "postgres", "sh", "-ec",
+         'exec psql -X -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1'],
+        input=sql, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        timeout=30, check=False,
+    )
+    if result.returncode:
+        raise RuntimeError("Cannot manage the isolated Orchestrator database and role in local PostgreSQL")
+
+
+def create_orchestrator_database(name: str, port: int) -> str:
+    if not re.fullmatch(r"tester_orchestrator_e2e_[a-f0-9]{16}", name):
+        raise RuntimeError("Invalid isolated Orchestrator database name")
+    password = secrets.token_hex(32)
+    orchestrator_fixture_sql(f"CREATE ROLE {name} LOGIN PASSWORD '{password}';")
+    try:
+        orchestrator_fixture_sql(f"CREATE DATABASE {name} OWNER {name};")
+    except Exception:
+        orchestrator_fixture_sql(f"DROP ROLE IF EXISTS {name};")
+        raise
+    return f"postgresql://{name}:{password}@127.0.0.1:{port}/{name}"
+
+
+def drop_orchestrator_database(name: str) -> None:
+    if not re.fullmatch(r"tester_orchestrator_e2e_[a-f0-9]{16}", name):
+        raise RuntimeError("Invalid isolated Orchestrator database name")
+    orchestrator_fixture_sql(f"DROP DATABASE IF EXISTS {name} WITH (FORCE);\nDROP ROLE IF EXISTS {name};")
+
+
+def orchestrator_step(backend: Path, env: dict[str, str], logs: Path, step: str) -> None:
+    log_path = logs / f"orchestrator-{step}.log"
+    if step == "build":
+        # Scheduled runs start with a minimal PATH. Also support rustup's default location.
+        cargo_bin = Path(env.get("CARGO_HOME") or Path.home() / ".cargo") / "bin"
+        path = os.pathsep.join([env["PATH"], str(cargo_bin)])
+        if not shutil.which("cargo", path=path):
+            raise RuntimeError("Orchestrator requires Rust stable and Cargo in PATH or $CARGO_HOME/bin")
+        env = {**env, "PATH": path}
+        command = ["cargo", "build", "--locked", "--bin", "orchestrator", "--target-dir", "target"]
+    else:
+        command = [ORCHESTRATOR_BINARY, "migrate"]
+    with log_path.open("w", encoding="utf-8") as stream:
+        try:
+            subprocess.run(command, cwd=backend, env=env, stdout=stream, stderr=subprocess.STDOUT,
+                           check=True, timeout=900 if step == "build" else 60)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+            raise RuntimeError(f"Orchestrator {step} failed; see {log_path}") from error
+
+
+def check_orchestrator_ready(url: str) -> None:
+    require_local_origin(url, "Orchestrator API")
+    try:
+        with urlopen(f"{url}/api/v1/public/ready", timeout=10) as response:
+            data = json.load(response)
+    except (OSError, ValueError) as error:
+        raise RuntimeError("Orchestrator readiness failed; check orchestrator-api.log and orchestrator-migrate.log") from error
+    if data.get("ok") is not True or data.get("storage") != "database" or not data.get("schema_version"):
+        raise RuntimeError("Orchestrator requires a migrated PostgreSQL database")
+
+
 def prepare_orchestrator_identity(node_url: str, work_dir: Path, web_url: str) -> dict[str, str]:
     """Trust the public signing keys from the Node started for this local batch."""
     work_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1105,7 +1171,8 @@ def prepare_orchestrator_identity(node_url: str, work_dir: Path, web_url: str) -
         "jwksSha256": hashlib.sha256(jwks_bytes).hexdigest(),
     }), encoding="utf-8")
     return {
-        "HUB_DATABASE_URL": f"sqlite:///{identity_dir / 'identity.sqlite3'}",
+        "HUB_RUNTIME_DIR": str(identity_dir / "runtime"),
+        "HUB_INSTANCES_ROOT": str(identity_dir / "instances"),
         "HUB_PUBLIC_BASE_URL": web_url,
         "HUB_SESSION_SECRET": secrets.token_urlsafe(32),
         "IDENTITY_NODE_URL": node_url,
@@ -1215,7 +1282,7 @@ def command_for(name: str, sources: dict[str, Path], ports: dict[str, int]) -> t
     if name == "knowledge-web":
         return repo("knowledge") / "web", ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(ports["KNOWLEDGE_BASE_URL"])], {}
     if name == "orchestrator-api":
-        return repo("orchestrator") / "backend", ["uv", "run", "orchestrator"], {
+        return repo("orchestrator") / "backend", [ORCHESTRATOR_BINARY, "serve"], {
             "HUB_BIND_ADDR": f"127.0.0.1:{ports['ORCHESTRATOR_API_URL']}",
         }
     if name == "orchestrator-web":
@@ -1372,6 +1439,8 @@ def ensure_composer_dependencies(project: str, repo: Path, runtime: Path, env: d
 
 
 def prepare_dependencies(project: str, repo: Path, services: list[str], runtime: Path, env: dict[str, str], logs: Path) -> None:
+    if project == "orchestrator" and "orchestrator-api" in services:
+        orchestrator_step(repo / "backend", env, logs, "build")
     package_dirs = {
         "book": [repo / "reader"],
         "node": [repo, repo / "web"],
@@ -1778,11 +1847,10 @@ def start(args: argparse.Namespace) -> int:
                 process_env.update(prepare_orchestrator_identity(
                     overrides["NODE_API_URL"], args.state.parent, overrides["ORCHESTRATOR_BASE_URL"],
                 ))
-                with (logs / "orchestrator-migrate.log").open("a", encoding="utf-8") as stream:
-                    subprocess.run(
-                        ["uv", "run", "orchestrator-init-db", "--database-url", process_env["HUB_DATABASE_URL"]],
-                        cwd=cwd, env=process_env, stdout=stream, stderr=subprocess.STDOUT, check=True,
-                    )
+                database = f"tester_orchestrator_e2e_{secrets.token_hex(8)}"
+                process_env["HUB_DATABASE_URL"] = create_orchestrator_database(database, service_ports["postgresql"])
+                local_databases.append({"engine": "orchestrator-postgres", "name": database})
+                orchestrator_step(cwd, process_env, logs, "migrate")
             if name == "chat-web":
                 process_env.update(configure_chat_identity(node_database, overrides, chat_app_id, chat_policy))
                 skill_log = (logs / "chat-skill-build.log").open("a", encoding="utf-8")
@@ -1821,6 +1889,8 @@ def start(args: argparse.Namespace) -> int:
                     )
             elif url_key:
                 wait_port(overrides[url_key], process=process, log_path=log_path)
+                if name == "orchestrator-api":
+                    check_orchestrator_ready(overrides[url_key])
             if name == "warehouse-api" and "warehouse-admin" in services:
                 wait_port(overrides["WAREHOUSE_ADMIN_URL"], process=process, log_path=log_path)
             if name == "project-api":
@@ -1925,6 +1995,8 @@ def start(args: argparse.Namespace) -> int:
         for database in reversed(local_databases):
             if database["engine"] == "postgres":
                 drop_router_test_database(database["name"])
+            elif database["engine"] == "orchestrator-postgres":
+                drop_orchestrator_database(database["name"])
             elif database["engine"] == "node-postgres":
                 stop_node_fixture(args.runtime, database["name"])
             elif database["engine"] == "warehouse-postgres":
@@ -1969,6 +2041,8 @@ def stop(args: argparse.Namespace) -> int:
     for database in reversed(state.get("local_databases", [])):
         if database.get("engine") == "postgres":
             drop_router_test_database(database.get("name", ""))
+        elif database.get("engine") == "orchestrator-postgres":
+            drop_orchestrator_database(database.get("name", ""))
         elif database.get("engine") == "node-postgres":
             stop_node_fixture(args.runtime, database.get("name", ""))
         elif database.get("engine") == "warehouse-postgres":

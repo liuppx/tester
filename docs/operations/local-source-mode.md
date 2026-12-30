@@ -79,7 +79,7 @@ TESTER_NPM_PROXY=socks5h://localhost:1080
 - 被测浏览器依赖已装好，Node/npm、Go、Python/uv、Maven 和系统浏览器隔离依赖可用。
 - 用 `local_test_readiness.py` 检查选定项目。一个项目预检通过不代表所有项目的依赖都齐备。
 
-Orchestrator 源码批次会从本轮 Node API 下载公开的 issuer metadata 和 JWKS，在批次私有目录生成信任包。启动器使用 `orchestrator-init-db` 对批次专用的 SQLite 数据库应用迁移。登录用例使用真实钱包扩展，通过 Mailpit 接收本轮 Node 发送的验证码，并由 Orchestrator 校验钱包出示的身份凭证。Social 使用环境中已配置的数据库，启动前须确认库用途、账号和迁移状态。
+Orchestrator 源码批次会从本轮 Node API 下载公开的 issuer metadata 和 JWKS，在批次私有目录生成信任包。启动器要求 Rust stable、Cargo 和 C 编译工具链，在 `backend/` 执行 `cargo build --locked --bin orchestrator --target-dir target`。定时任务可从 PATH 或 Cargo 默认安装目录找到 cargo。使用 Tester 现有的本机 PostgreSQL 中间件创建批次专用库和独立登录角色，通过进程环境注入 `HUB_DATABASE_URL`。同一个原生二进制依次执行 `migrate` 和 `serve`。启动后检查 `/api/v1/public/ready` 返回数据库存储和迁移版本。排查失败时依次查看私有日志目录下的 `orchestrator-build.log`、`orchestrator-migrate.log` 和 `orchestrator-api.log`。启动异常或批次正常结束时清理测试库及角色。登录用例使用真实钱包扩展，通过 Mailpit 接收本轮 Node 发送的验证码，并由 Orchestrator 校验钱包出示的身份凭证。Social 使用环境中已配置的数据库，启动前须确认库用途、账号和迁移状态。
 
 Chat 源码批次在隔离的 Node 数据库登记随机应用 UID 和本轮回调地址。启动器为该应用在本轮 Node 签发配置中加入 Router 的调用权限和 Warehouse 的读写权限，并让两个后端信任本轮签发者。Warehouse 同时接受本轮 Chat 的浏览器来源。钱包登录用例验证真实授权码兑换和工作区初始化。调用实际模型的用例仍需要可用的模型、路由和账号额度。
 
