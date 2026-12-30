@@ -75,6 +75,12 @@ Notification failure preserves the report and the test runner's exit code.
 
 已发布的全量和单项目批次在飞书卡片中附有独立分享链接。链接有效期为 30 天，访问范围仅限签发时的单个运行报告。首次打开时，浏览器从 URL fragment 读取 token 并调用同源换取接口，随后使用路径受限的 HttpOnly Cookie 读取报告文件和附件。token 不进入初始 HTTP 请求、Nginx 请求日志或数据库明文。控制服务启动时会自动执行 `0005_report_shares.sql` migration。分享入口依赖 Web 制品中的 `report-share.html` 和 Nginx 片段中的 `/report/share`、`/report/shared/` 路由，两者都要随 service 和 web 制品升级。
 
+### 飞书报告里的版本信息
+
+控制台使用安装包执行批次时，会从 `release.json` 读取 Tester 版本和源码提交。启用社区分支监测时，控制台在执行批次前查询一次 Tester 社区 `main`，再将快照保存在各次运行的私有 `batch.json` 中。网络不可用或查询超过 5 秒时标记为“未获取”，测试和通知继续执行。
+
+报告显示触发方式、Tester 版本、运行提交和社区提交的短标识。两者不同时请核对打包、升级记录和用例变更。不同提交也可能包含相同的代码，不能仅凭标识差异判定产品回归。源码模式下，报告从本次 `source_commits` 读取产品及依赖的实测提交。启动失败时只显示已确定的版本，历史批次不补填当前版本。
+
 ## Daily schedule
 
 The packaged Tester control service owns the daily schedule. The runtime template

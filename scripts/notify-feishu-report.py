@@ -57,7 +57,52 @@ def run_times(stamp: str, finished_at: str) -> tuple[str, str]:
             finished.strftime('%Y-%m-%d %H:%M:%S'))
 
 
-def format_message(stamp: str, result: str, finished_at: str) -> str:
+def version_lines(stamp: str, private_runs: Path, summary: dict, project: str) -> list[str]:
+    """Only display validated identifiers captured for this run, including on replay."""
+    if not RUN_STAMP.fullmatch(stamp):
+        return []
+    try:
+        batch = json.loads((private_runs / stamp / 'batch.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        batch = {}
+    if not isinstance(batch, dict) or batch.get('run') != stamp or batch.get('project') != (project or '__full__'):
+        batch = {}
+
+    def commit(value):
+        return value if isinstance(value, str) and re.fullmatch(r'[0-9a-f]{40}', value) else ''
+
+    lines = []
+    trigger = batch.get('trigger') or summary.get('trigger')
+    if trigger == 'main':
+        lines.append('触发方式　社区 main 增量测试')
+    elif trigger == 'daily-schedule':
+        lines.append('触发方式　定时全量测试')
+    elif trigger == 'manual':
+        lines.append('触发方式　手动测试')
+
+    running = commit(summary.get('tester_sha')) or commit(batch.get('tester_sha'))
+    if running:
+        version = str(batch.get('tester_version') or '')
+        label = 'v' + version.removeprefix('v') + ' ' if re.fullmatch(r'v?\d+\.\d+\.\d+', version) else ''
+        lines.append(f'Tester　{label}{running[:7]}')
+        main = commit(batch.get('tester_main_sha'))
+        if main:
+            status = '与运行版本一致' if main == running else '与运行版本不同，请核对安装包'
+            lines.append(f'批次启动时 Tester 社区 main　{main[:7]}（{status}）')
+        else:
+            lines.append('批次启动时 Tester 社区 main　未获取')
+
+    sources = summary.get('source_commits')
+    if isinstance(sources, dict):
+        entries = [f'{name} {sha[:7]}' for name, value in sorted(sources.items())
+                   if re.fullmatch(r'[a-z][a-z0-9-]{0,31}', name) and (sha := commit(value))]
+        if entries:
+            lines.append('实测源码　' + ' · '.join(entries))
+    return lines
+
+
+def format_message(stamp: str, result: str, finished_at: str,
+                   private_runs: Path = PRIVATE_RUNS, project: str = '') -> str:
     if result == 'published: test runner exit code 0':
         status = '测试通过（报告已生成）'
     elif result == 'published: test runner exit code 1':
@@ -78,6 +123,7 @@ def format_message(stamp: str, result: str, finished_at: str) -> str:
     ]
     if result.startswith('blocked: local source services'):
         lines.append('原因：本地源码服务启动失败，请检查批次私有 test.log 和服务启动日志。')
+    lines.extend(version_lines(stamp, private_runs, {}, project))
     return '\n'.join(lines)
 
 
@@ -115,6 +161,7 @@ def published_card(stamp: str, report_url: str,
     if share_link_factory is None:
         share_link_factory = create_share_link
     shared_url = share_link_factory(report_url, storage_path)
+    versions = version_lines(stamp, private_runs, summary, project)
     groups: dict[str, dict[str, int]] = {}
     junit = private_runs / stamp / 'junit.xml'
     cases = list(ET.parse(junit).getroot().iter('testcase'))
@@ -157,7 +204,8 @@ def published_card(stamp: str, report_url: str,
              f'运行时间（北京时间）：\n开始：{started}\n结束：{finished}\n结果：{result}\n'
              f'合计：通过 {link(totals["passed"], "s:passed")}　'
              f'失败 {link(totals["failed"], "s:failed")}　'
-             f'跳过 {link(totals["skipped"], "s:skipped")}'},
+             f'跳过 {link(totals["skipped"], "s:skipped")}' +
+             ''.join(f'\n{line}' for line in versions)},
             {
                 'tag': 'table',
                 'page_size': min(len(rows), 10),
@@ -196,7 +244,7 @@ def make_payload(stamp: str, result: str, report_url: str,
     if not finished_at:
         finished_at = datetime.now(timezone.utc).isoformat()
     return {'msg_type': 'text',
-            'content': {'text': format_message(stamp, result, finished_at)}}
+            'content': {'text': format_message(stamp, result, finished_at, private_runs, project)}}
 
 
 def send(webhook: str, secret: str, payload: dict) -> None:

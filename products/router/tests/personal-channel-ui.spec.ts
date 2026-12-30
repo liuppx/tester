@@ -95,18 +95,31 @@ test(
     await page.getByRole('button', { name: /编\s*辑/ }).click();
 
     const dialog = page.getByRole('dialog');
+    const enabled = page.getByRole('switch', { name: '启用 DeepSeek', exact: true });
+    const saveAndReload = async () => {
+      // The fixture records the PUT before the SPA has received the response.
+      // Wait for the successful save to close the dialog before navigating.
+      const saved = page.waitForResponse((response) =>
+        response.request().method() === 'PUT' &&
+        new URL(response.url()).pathname === '/api/v1/public/personal/channels/connections/deepseek-channel');
+      await dialog.getByRole('button', { name: /保\s*存/ }).click();
+      expect((await saved).ok()).toBe(true);
+      await expect(dialog).toBeHidden();
+      await page.reload();
+      // A document load does not mean the workspace has fetched its rows.
+      await enabled.waitFor({ state: 'visible' });
+    };
     await expect(dialog.getByRole('switch', { name: '启用连接' })).not.toBeChecked();
     await dialog.getByRole('combobox').click();
     await expect(
       page.locator('.ant-select-dropdown:visible .ant-select-item-option-content'),
     ).toHaveText(['OpenAI', 'Anthropic', 'Gemini', 'Qwen', 'DeepSeek', 'MiniMax']);
     await page.getByText('Anthropic', { exact: true }).last().click();
-    await page.getByRole('button', { name: /保\s*存/ }).click();
+    await saveAndReload();
 
     await expect.poll(fixture.getSavedProtocol).toBe('anthropic');
     await expect.poll(fixture.getSavedStatuses).toEqual([2]);
-    await page.reload();
-    await expect(page.getByRole('switch', { name: '启用 DeepSeek' })).not.toBeChecked();
+    await expect(enabled).not.toBeChecked();
     await page.getByRole('button', { name: /编\s*辑/ }).click();
     await expect(dialog.getByText('Anthropic', { exact: true })).toBeVisible();
     await expect(dialog.getByRole('switch', { name: '启用连接' })).not.toBeChecked();
@@ -119,10 +132,9 @@ test(
     ]) {
       await page.getByRole('button', { name: /编\s*辑/ }).click();
       if (toggle) await dialog.getByRole('switch', { name: '启用连接' }).click();
-      await dialog.getByRole('button', { name: /保\s*存/ }).click();
+      await saveAndReload();
       await expect.poll(fixture.getSavedStatuses).toEqual(savedStatuses);
-      await page.reload();
-      await expect(page.getByRole('switch', { name: '启用 DeepSeek' })).toBeChecked({
+      await expect(enabled).toBeChecked({
         checked: status === 1,
       });
     }
@@ -133,9 +145,8 @@ test(
     await dialog
       .getByRole('textbox', { name: 'https://api.example.com/v1' })
       .fill('https://api.deepseek.com');
-    await dialog.getByRole('button', { name: /保\s*存/ }).click();
+    await saveAndReload();
     await expect.poll(fixture.getSavedProtocol).toBe('deepseek');
-    await page.reload();
     await expect(
       page.getByRole('article').getByText('https://api.deepseek.com', { exact: true }),
     ).toBeVisible();

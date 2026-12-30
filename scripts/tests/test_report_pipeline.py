@@ -103,6 +103,39 @@ class NotificationTests(unittest.TestCase):
         self.assertIn('/report/share#id=project&token=secret',
                       payload['card']['body']['elements'][2]['content'])
 
+    def test_project_version_snapshot_and_real_dependency_commits(self):
+        self.data.update(project='wallet', tester_sha='a' * 40, trigger='main',
+                         source_commits={'wallet': 'b' * 40, 'node': 'c' * 40, 'bad': 'not-a-commit'})
+        self.write_summary()
+        (self.root / STAMP / 'batch.json').write_text(json.dumps({
+            'run': STAMP, 'project': 'wallet', 'tester_version': '0.1.92',
+            'tester_main_sha': 'd' * 40, 'trigger': 'main',
+        }))
+        payload = notifier.make_payload(
+            STAMP, 'published: test runner exit code 1', REPORT_URL, self.summary, self.root,
+            project='wallet', share_link_factory=lambda *_: 'https://tester.example.com/share')
+        content = payload['card']['body']['elements'][0]['content']
+        for value in ['增量测试', 'v0.1.92 aaaaaaa', 'ddddddd', '与运行版本不同',
+                      'node ccccccc', 'wallet bbbbbbb']:
+            self.assertIn(value, content)
+        self.assertNotIn('not-a-commit', content)
+
+    def test_blocked_full_run_uses_its_own_metadata_even_without_summary(self):
+        path = self.root / STAMP / 'batch.json'
+        batch = {'run': STAMP, 'project': '__full__', 'trigger': 'daily-schedule',
+                 'tester_sha': 'a' * 40, 'tester_main_sha': 'a' * 40, 'tester_version': '1.2.3'}
+        def text():
+            path.write_text(json.dumps(batch))
+            return notifier.make_payload(STAMP, 'blocked: local source services', '', self.summary,
+                                         self.root, FINISHED)['content']['text']
+        self.assertIn('定时全量测试', text())
+        self.assertIn('与运行版本一致', text())
+        batch.update(tester_main_sha=None, tester_version='invalid-link')
+        self.assertIn('未获取', text())
+        self.assertNotIn('invalid-link', text())
+        batch.update(run='other')
+        self.assertNotIn('aaaaaaa', text())
+
     def test_wrong_run_or_counts_are_rejected(self):
         self.data['passed'] = 2
         self.write_summary()

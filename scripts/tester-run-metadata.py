@@ -37,6 +37,8 @@ def main():
         "test_env": os.environ["TEST_ENV"],
         "trigger": os.environ.get("TESTER_TRIGGER", "manual"),
         "tester_sha": os.environ.get("TESTER_SOURCE_SHA"),
+        "tester_version": os.environ.get("TESTER_RELEASE_VERSION") or None,
+        "tester_main_sha": os.environ.get("TESTER_MAIN_SHA") or None,
         "target_sha": os.environ.get("TESTER_TARGET_SHA"),
     }
     if os.environ.get("TESTER_PROJECT_REVIEW_SHA256"):
