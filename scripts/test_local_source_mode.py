@@ -713,6 +713,22 @@ class LocalSourceModeTests(unittest.TestCase):
         self.assertIn('"router": ["go", "build", "-buildvcs=false"', source)
         self.assertIn('"warehouse": ["go", "build", "-buildvcs=false"', source)
 
+    def test_router_payment_fixtures_use_this_runs_independent_worktrees(self):
+        manager = load_manager()
+        with tempfile.TemporaryDirectory() as folder:
+            sources = {name: Path(folder) / name / (revision * 40)
+                       for name, revision in (("router", "a"), ("node", "b"))}
+            for path in sources.values():
+                path.mkdir(parents=True)
+            database = "tester_router_e2e_01234567"
+            (sources["router"] / "config.yaml").write_text(
+                f"database:\n  sql_dsn: postgresql://test:fixture@localhost:5432/{database}\n")
+            env = manager.router_fixture_env(sources, database, "http://127.0.0.1:13011")
+            self.assertEqual(Path(env["ROUTER_REPO_PATH"]), sources["router"].resolve())
+            self.assertEqual(Path(env["NODE_REPO_PATH"]), sources["node"].resolve())
+            self.assertEqual(env["ROUTER_GROUP_ROUTE_E2E_DB_NAME"], database)
+            self.assertEqual(env["ROUTER_RESPONSES_E2E_DB_NAME"], database)
+
     def test_router_source_services_use_independent_api_and_worker_modes(self):
         manager = load_manager()
         sources = {"router": Path("/source/router")}

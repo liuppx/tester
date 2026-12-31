@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { localizedTitle } from '../../../shared/title';
@@ -34,6 +34,13 @@ const cases = [
     'Coalesce order checks and reclaim expired leases',
   ],
   ['009', 'Refund', '退款只累计一次并保护履约', 'Deduplicate refunds and guard fulfillment'],
+  [
+    '010',
+    'Renew',
+    '套餐续费去重与时长累计',
+    'Deduplicate renewals and accumulate entitlement time',
+  ],
+  ['011', 'Audit', '新订单履约核对与差异恢复', 'Audit order grants and resolve differences'],
 ];
 
 test('FIN-E2E-008 支付返回页和订单详情自动轮询只读本地订单', async ({ page, baseURL }) => {
@@ -85,20 +92,77 @@ test('FIN-E2E-008 支付返回页和订单详情自动轮询只读本地订单',
   }
 });
 
+test('FIN-E2E-011 管理员查看履约核对差异与原订单', async ({ page, baseURL }) => {
+  test.skip(!baseURL, 'ROUTER_WEB_URL not configured');
+  const user = { id: 'audit-admin', username: 'auditor', role: 10, status: 1, token: 'test-token' };
+  await page.addInitScript((profile) => {
+    localStorage.setItem('user', JSON.stringify(profile));
+    localStorage.setItem('i18nextLng', 'zh');
+  }, user);
+  await page.route('**/api/**', (route) => route.fulfill({ json: { success: true, data: {} } }));
+  await page.route('**/api/v1/public/user/self', (route) =>
+    route.fulfill({ json: { success: true, data: user } }),
+  );
+  await page.route('**/api/v1/admin/flow/payment/audit**', (route) => {
+    const resolved = new URL(route.request().url()).searchParams.get('status') === 'resolved';
+    return route.fulfill({
+      json: {
+        success: true,
+        data: {
+          summary: { from_at: 1798646400, through: 1798732800, checked_at: 1798733160, orders: 4 },
+          open: 1,
+          total: 1,
+          items: [
+            {
+              order_id: resolved ? 'fin-resolved' : 'fin-open',
+              reason: 'credit_count',
+              evidence: '1 / 0',
+              detected_at: 1798733160,
+              resolved_at: resolved ? 1798733200 : 0,
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.goto('/admin/finance?tab=records&flow=audit');
+  await expect(page.getByRole('link', { name: 'fin-open' })).toBeVisible();
+  await page.getByText('已恢复', { exact: true }).first().click();
+  await page.getByRole('link', { name: 'fin-resolved' }).click();
+  await expect(page).toHaveURL(/\/admin\/entitlement\/topup\/payment\/fin-resolved/);
+});
+
+async function paymentSource(project: 'router' | 'node', marker: string) {
+  const variable = `${project.toUpperCase()}_REPO_PATH`;
+  const checkout = process.env[variable]?.trim();
+  if (!checkout && process.env.TESTER_LOCAL_SOURCE_MODE === '1') {
+    throw new Error(`Payment fixture requires ${variable} from the local-source runner`);
+  }
+  const root = process.env.YEYING_SOURCE_ROOT || join(import.meta.dirname, '../../../..');
+  const path = resolve(checkout || join(root, project));
+  try {
+    await access(join(path, marker));
+  } catch {
+    throw new Error(
+      `Payment fixture missing ${project}/${marker}. Check ${variable} and dependencies.`,
+    );
+  }
+  return path;
+}
+
 for (const [id, scenario, zh, en] of cases) {
   test(localizedTitle(`FIN-E2E-${id} ${zh}`, `FIN-E2E-${id} ${en}`), async () => {
     const recoveryOnly = id === '003';
     const testName = 'TestCashier' + scenario;
     test.setTimeout(150_000);
-    const root = resolve(
-      process.env.YEYING_SOURCE_ROOT || join(import.meta.dirname, '../../../..'),
-    );
+    const router = await paymentSource('router', 'go.mod');
+    const node = await paymentSource('node', 'node_modules/ts-node/package.json');
     const helpers = resolve(import.meta.dirname, '../helpers/payment');
     const work = await mkdtemp(join(tmpdir(), 'cashier-'));
     try {
       // Use an overlay so the two product checkouts and their runtime configuration stay intact.
       const overlay = join(work, 'overlay.json');
-      const target = join(root, 'router/internal/admin/controller/cashier_recovery_test.go');
+      const target = join(router, 'internal/admin/controller/cashier_recovery_test.go');
       const config = join(work, 'node.json');
       await writeFile(
         config,
@@ -125,13 +189,13 @@ for (const [id, scenario, zh, en] of cases) {
           './internal/admin/controller',
         ],
         {
-          cwd: join(root, 'router'),
+          cwd: router,
           timeout: 120_000,
           env: {
             ...process.env,
             NODE_ENV: 'test',
             APP_CONFIG_PATH: config,
-            CASHIER_NODE_ROOT: join(root, 'node'),
+            CASHIER_NODE_ROOT: node,
             CASHIER_NODE_FIXTURE: join(helpers, recoveryOnly ? 'cashier.cjs' : 'checkout.cjs'),
           },
         },

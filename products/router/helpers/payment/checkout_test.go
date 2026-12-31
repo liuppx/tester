@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/yeying-community/router/common/config"
 	"github.com/yeying-community/router/common/ctxkey"
+	"github.com/yeying-community/router/internal/admin/controller/flow"
 	userapi "github.com/yeying-community/router/internal/admin/controller/user"
 	"github.com/yeying-community/router/internal/admin/model"
 	"gorm.io/driver/sqlite"
@@ -82,7 +83,7 @@ func newCheckoutFixture(t *testing.T) *checkoutFixture {
 	model.DB = db
 	model.LOG_DB = db
 	mustCheckout(t, db.AutoMigrate(&model.Log{}))
-	mustCheckout(t, db.AutoMigrate(&model.TopupOrder{}, &model.NodeRefundEvent{}, &model.UserBalanceLot{}, &model.UserBalanceLotTransaction{}, &model.UserNotificationEvent{},
+	mustCheckout(t, db.AutoMigrate(&model.TopupOrder{}, &model.NodeRefundEvent{}, &model.NodePackageGrant{}, &model.UserBalanceLot{}, &model.UserBalanceLotTransaction{}, &model.UserNotificationEvent{},
 		&model.User{}, &model.GroupCatalog{}, &model.GroupModel{}, &model.TopupPlan{}, &model.TopupPlanVisibleUser{}, &model.BillingCurrency{},
 		&model.ServicePackage{}, &model.ServicePackageVisibleUser{}, &model.UserPackageSubscription{}, &model.UserPackageUsageCounter{}, &model.GroupQuotaCounter{}, &model.UserQuotaCounter{}, &model.EntitlementConcurrencyCounter{}))
 	mustCheckout(t, db.Create(&model.GroupCatalog{Id: "g", Name: "test", Enabled: true}).Error)
@@ -117,6 +118,9 @@ func (f *checkoutFixture) create(buyer, client string) model.TopupOrder {
 		mustCheckout(f.t, f.db.Create(&model.User{Id: buyer, Username: buyer, Status: model.UserStatusEnabled}).Error)
 		body = `{"business_type":"package_purchase","package_id":"package","client_type":"pc"}`
 	}
+	if client == "renew" {
+		body = `{"business_type":"package_purchase","operation_type":"renew","package_id":"package","client_type":"pc"}`
+	}
 	request := httptest.NewRequest("POST", "/orders", strings.NewReader(body))
 	request.Header.Set("Buyer", buyer)
 	request.Header.Set("Content-Type", "application/json")
@@ -145,6 +149,97 @@ func (f *checkoutFixture) credits(o model.TopupOrder, want int64) {
 		mustCheckout(f.t, f.db.Model(table).Where("user_id = ? AND source_id = ?", o.UserID, o.Id).Count(&count).Error)
 		if count != want {
 			f.t.Fatalf("%T count=%d want=%d", table, count, want)
+		}
+	}
+}
+
+func TestCashierAudit(t *testing.T) {
+	f := newCheckoutFixture(t)
+	f.api.GET("/audit", flow.GetFulfillmentAudit)
+	start := time.Now().Unix() - 60
+	mustCheckout(t, f.db.AutoMigrate(&model.NodeAuditState{}, &model.NodeAuditIssue{}))
+	mustCheckout(t, f.db.Create(&model.NodeAuditState{ID: 1, EnabledAt: start, Through: start}).Error)
+	for _, buyer := range []string{"balance", "package"} {
+		client := "pc"
+		if buyer == "package" {
+			client = "package"
+		}
+		o := f.create(buyer, client)
+		f.control("pay", o.Id)
+		f.control("deliver", o.Id)
+		if f.order(buyer).Status != "fulfilled" {
+			t.Fatal("payment not fulfilled")
+		}
+	}
+	balance, pkg := f.order("balance"), f.order("package")
+	midnight := (time.Now().Unix()+28800)/86400*86400 - 28800
+	audit := func(day int64, status string, want int) {
+		t.Helper()
+		mustCheckout(t, model.RunNodeFulfillmentAudit(f.second, midnight+day*86400+600))
+		rec := httptest.NewRecorder()
+		f.api.ServeHTTP(rec, httptest.NewRequest("GET", "/audit?page_size=20&status="+status, nil))
+		var report struct {
+			Success bool
+			Data    struct {
+				Items   []model.NodeAuditIssue
+				Total   int
+				Summary model.NodeAuditState
+			}
+		}
+		mustCheckout(t, json.Unmarshal(rec.Body.Bytes(), &report))
+		if !report.Success || report.Data.Total != want || len(report.Data.Items) != want || report.Data.Summary.Orders != 2 {
+			t.Fatalf("day %d audit=%+v", day, report)
+		}
+		if want == 2 {
+			reasons := map[string]string{}
+			for _, issue := range report.Data.Items {
+				reasons[issue.OrderID] = issue.Reason
+			}
+			if reasons[balance.Id] != "credit_count" || reasons[pkg.Id] != "package_grant" {
+				t.Fatal(reasons)
+			}
+		}
+	}
+	audit(1, "open", 0)
+	var credit model.UserBalanceLotTransaction
+	mustCheckout(t, f.db.Where("source_id=?", balance.Id).First(&credit).Error)
+	mustCheckout(t, f.db.Delete(&credit).Error)
+	mustCheckout(t, f.db.Model(&model.NodePackageGrant{}).Where("order_id=?", pkg.Id).Update("user_id", "wrong").Error)
+	mustCheckout(t, f.db.Model(&model.TopupOrder{}).Where("id IN ?", []string{pkg.Id, balance.Id}).UpdateColumn("updated_at", midnight+86401).Error)
+	before := f.order("balance")
+	audit(2, "open", 2)
+	audit(3, "open", 2)
+	if !reflect.DeepEqual(f.order("balance"), before) {
+		t.Fatal("audit mutated order")
+	}
+	mustCheckout(t, f.db.Create(&credit).Error)
+	mustCheckout(t, f.db.Model(&model.NodePackageGrant{}).Where("order_id=?", pkg.Id).Update("user_id", pkg.UserID).Error)
+	audit(4, "open", 0)
+	audit(4, "resolved", 2)
+	f.credits(balance, 1)
+}
+
+func TestCashierRenew(t *testing.T) {
+	f := newCheckoutFixture(t)
+	purchase := f.create("buyer", "package")
+	f.control("pay", purchase.Id)
+	f.control("deliver", purchase.Id)
+	var sub model.UserPackageSubscription
+	mustCheckout(t, f.db.Where("user_id = ?", purchase.UserID).First(&sub).Error)
+	before := sub.ExpiresAt
+	for i := 1; i <= 2; i++ {
+		o := f.create("buyer", "renew")
+		if f.create("buyer", "renew").Id != o.Id || f.control("", o.Id).Creates != i+1 {
+			t.Fatal("duplicate renewal checkout")
+		}
+		f.control("pay", o.Id)
+		f.control("deliver", o.Id)
+		if _, changed, err := model.FulfillTopupOrderWithDB(f.second, o.Id); err != nil || changed {
+			t.Fatalf("replayed fulfillment changed=%v err=%v", changed, err)
+		}
+		mustCheckout(t, f.db.First(&sub).Error)
+		if f.order("buyer").Status != "fulfilled" || sub.ExpiresAt != before+int64(i)*30*86400 {
+			t.Fatal("renewal did not extend the original subscription exactly once")
 		}
 	}
 }

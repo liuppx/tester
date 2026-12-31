@@ -133,7 +133,8 @@ def dsn_with_database(dsn: str, database: str) -> str:
     return urlunparse(parsed._replace(path="/" + database))
 
 
-def router_fixture_env(config: Path, database: str, url: str) -> dict[str, str]:
+def router_fixture_env(sources: dict[str, Path], database: str, url: str) -> dict[str, str]:
+    config = sources["router"] / "config.yaml"
     dsn = urlparse(yaml_scalar(config, "database", "sql_dsn"))
     if (dsn.hostname not in {"127.0.0.1", "localhost", "::1"} or dsn.path != "/" + database
             or not dsn.username or not dsn.password or not re.fullmatch(r"tester_router_e2e_[a-f0-9]{8}", database)):
@@ -143,8 +144,12 @@ def router_fixture_env(config: Path, database: str, url: str) -> dict[str, str]:
         "DB_ENGINE": "postgres", "DB_HOST": dsn.hostname, "DB_PORT": str(dsn.port or 5432),
         "DB_NAME": database, "DB_USER": unquote(dsn.username), "DB_PASSWORD": unquote(dsn.password),
     }
-    return {f"ROUTER_{suite}_E2E_{key}": value for suite in ("RESPONSES", "GROUP_ROUTE")
-            for key, value in fixture.items()}
+    env = {f"ROUTER_{suite}_E2E_{key}": value for suite in ("RESPONSES", "GROUP_ROUTE")
+           for key, value in fixture.items()}
+    # Payment overlays must use the same revisions as this run's services.
+    env["ROUTER_REPO_PATH"] = str(sources["router"].resolve())
+    env["NODE_REPO_PATH"] = str(sources["node"].resolve())
+    return env
 
 
 def grant_project_test_role(cwd: Path, env: dict[str, str], project_url: str, fixture: dict[str, str]) -> None:
@@ -1777,7 +1782,7 @@ def start(args: argparse.Namespace) -> int:
             local_databases.append({"engine": "postgres", "name": database_names["router"]})
             if "router" in projects:
                 router_config = sources["router"] / "config.yaml"
-                router_test_env = router_fixture_env(router_config, database_names["router"], overrides["ROUTER_BASE_URL"])
+                router_test_env = router_fixture_env(sources, database_names["router"], overrides["ROUTER_BASE_URL"])
                 callback_token = secrets.token_urlsafe(32)
                 private_yaml_copy(router_config, router_config, {
                     "database": {"log_sql_dsn": ""},
