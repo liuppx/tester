@@ -34,6 +34,20 @@ async function main() {
   const events = db.getRepository(PaymentWebhookDeliveryDO);
   let mode = '';
   let creates = 0;
+  let queries = 0;
+  let providerQueries = 0;
+  const queryPayment = provider.queryPayment.bind(provider);
+  provider.queryPayment = async (...args) => {
+    providerQueries++;
+    return queryPayment(...args);
+  };
+  provider.queryRefund = async (refundNo) => ({
+    status: mode === 'refundFailed' ? 'failed' : 'succeeded',
+    providerRefundId: `mock_refund_${refundNo}`,
+    raw: {},
+  });
+  let lastRefund;
+  let processingRefund;
   const requests = [];
   const create = provider.createPayment.bind(provider);
   provider.createPayment = async (input) => {
@@ -57,6 +71,41 @@ async function main() {
     mode = req.body.mode;
     const rows = await trades.find();
     const row = rows.find((r) => r.externalOrderId === req.body.id);
+    if (mode === 'refundProcessing') {
+      processingRefund = await service.requestRefund(merchant, {
+        tradeNo: row.tradeNo,
+        amountMinor: '20',
+        idempotencyKey: 'pending-' + row.tradeNo,
+      });
+    }
+    if (mode === 'refundFailed') await service.queryRefund(merchant, processingRefund.refundNo);
+    if (mode.startsWith('refund:') || mode === 'refundWriteFailure') {
+      const amountMinor = mode.split(':')[1] || '40';
+      const result = await service.requestRefund(merchant, {
+        tradeNo: row.tradeNo,
+        amountMinor,
+        idempotencyKey: 'refund-' + row.tradeNo + '-' + amountMinor,
+      });
+      await service.queryRefund(merchant, result.refundNo);
+      lastRefund = await events.findOneBy({ eventId: 'refund.succeeded:' + result.refundNo });
+    }
+    if (mode.startsWith('refund:') || mode === 'repeatRefund' || mode === 'refundWriteFailure') {
+      const { deliverPaymentWebhook } = load('./src/domain/service/paymentWebhookDelivery');
+      try {
+        await deliverPaymentWebhook({
+          url: process.argv[2],
+          payload: lastRefund.payloadJson,
+          eventId: lastRefund.eventId,
+          merchantId: merchant.merchantId,
+          secret: merchant.secret,
+          timeoutMs: 5000,
+        });
+        if (mode === 'refundWriteFailure') return res.sendStatus(500);
+      } catch (error) {
+        if (mode !== 'refundWriteFailure' || error.message !== 'PAYMENT_CALLBACK_HTTP_503')
+          return res.sendStatus(500);
+      }
+    }
     if (mode === 'pay' || mode === 'midnight') {
       await pay(row.tradeNo);
       if (mode === 'midnight') {
@@ -97,6 +146,8 @@ async function main() {
     if (mode === 'deliver') await service.deliverCallbacksOnce();
     res.json({
       creates,
+      queries,
+      providerQueries,
       count: rows.length,
       requests,
       trade: row?.tradeNo,
@@ -104,6 +155,8 @@ async function main() {
     });
   });
   app.use((req, res, next) => {
+    if (req.path.endsWith('/transactions/query')) queries++;
+    if (req.path.endsWith('/refunds/query') && mode === 'refundOffline') return res.destroy();
     const reply = res.json.bind(res);
     if (req.path.endsWith('/transactions')) {
       requests.push({ body: req.body, nonce: req.get('X-Payment-Nonce') });

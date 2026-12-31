@@ -74,6 +74,9 @@ func TestCashierRecovery(t *testing.T) {
 		t.Fatal("expected channel timeout")
 	}
 	check("ord1", model.TopupOrderStatusPending, 0)
+	if err := db.Model(&model.TopupOrder{}).Where("id = ?", "ord1").UpdateColumn("node_check_until", time.Now().Unix()-1).Error; err != nil {
+		t.Fatal(err)
+	}
 	if _, err = model.RefreshTopupOrderStatusWithDB(db, "ord1", "test"); err != nil {
 		t.Fatal(err)
 	}
