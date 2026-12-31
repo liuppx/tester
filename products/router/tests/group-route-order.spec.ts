@@ -25,7 +25,7 @@ interface Envelope<T> {
 }
 
 interface AvailableModels extends Envelope<string[]> {
-  sources?: Array<{ group_id?: string }>;
+  sources?: Array<{ group_id?: string; models?: string[] }>;
 }
 
 interface UserLogRow {
@@ -1792,6 +1792,200 @@ routeTest(
       expect(after.groups.find((g) => g.group_id === preferredGroup)?.available_amount).toBe(credit - debit);
     } finally {
       await user.dispose();
+    }
+  },
+);
+
+function requireDisposablePostgres() {
+  const env = envFor('router');
+  test.skip(
+    activeTestEnv !== 'local' || env.ROUTER_GROUP_ROUTE_E2E_DB_ENGINE !== 'postgres',
+    'Local isolated PostgreSQL only',
+  );
+  expect(env.ROUTER_GROUP_ROUTE_E2E_DB_NAME).toMatch(/^tester_router_e2e_[a-f0-9]{8}$/);
+  expect(env.ROUTER_GROUP_ROUTE_E2E_DATABASE_DISPOSABLE).toBe('true');
+  expect(env.ROUTER_GROUP_ROUTE_E2E_ALLOWED_ROUTER_URL).toBe(baseURLFor('router'));
+}
+
+routeTest(
+  localizedTitle(
+    'GR-E2E-016 缺价和停用渠道时同步更新目录与路由',
+    'GR-E2E-016 Catalogue and routing follow group readiness',
+  ),
+  async ({ route }) => {
+    requireDisposablePostgres();
+    const {
+      admin,
+      userContext,
+      userID,
+      orderAFirst,
+      firstGroup,
+      preferredGroup,
+      logicalModel,
+      stub,
+      baseURL,
+    } = route;
+    for (const id of [firstGroup, preferredGroup]) expect(id).toMatch(/^[a-zA-Z0-9-]+$/);
+    const token = await createTokenWithGroupOrder(userContext, orderAFirst, logicalModel);
+    const relay = await apiContext(baseURL, { Authorization: `Bearer ${token.key}` });
+    const call = () =>
+      relay.post(CHAT_COMPLETIONS, {
+        data: {
+          model: logicalModel,
+          messages: [{ role: 'user', content: 'Return the test marker.' }],
+        },
+      });
+    const catalog = async () =>
+      ((await (await relay.get('/v1/models')).json()).data as Array<{ id: string }>).map(
+        (item) => item.id,
+      );
+    const setPrice = (ready: boolean) =>
+      executeDisposableDatabaseStatement(
+        `UPDATE group_models SET pricing_configured=${ready} WHERE "group"='${firstGroup}'`,
+      );
+    const setBound = (ready: boolean) =>
+      executeDisposableDatabaseStatement(
+        `UPDATE group_channels SET enabled=${ready} WHERE "group"='${preferredGroup}'`,
+      );
+    try {
+      setPrice(false);
+      const group = await (await admin.get(`${ADMIN_GROUPS}/${firstGroup}/models`)).json();
+      expect(group.data.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            model: logicalModel,
+            serviceability: expect.objectContaining({
+              available: false,
+              reason: 'pricing_not_configured',
+            }),
+          }),
+        ]),
+      );
+      const available = (await (await userContext.get(AVAILABLE_MODELS)).json()) as AvailableModels;
+      expect(
+        available.sources?.filter((s) => s.models?.includes(logicalModel)).map((s) => s.group_id),
+      ).toEqual([preferredGroup]);
+      expect(await catalog()).toContain(logicalModel);
+      expect((await call()).status()).toBe(200);
+      expect(stub.received.map((r) => r.model)).toEqual([route.upstreamModel]);
+      stub.reset();
+      setBound(false);
+      const before = groupCounters(userID, [firstGroup, preferredGroup], 'consumed_quota');
+      expect(await catalog()).not.toContain(logicalModel);
+      expect((await call()).status()).toBe(503);
+      expect(stub.received).toHaveLength(0);
+      expect(groupCounters(userID, [firstGroup, preferredGroup], 'consumed_quota')).toEqual(before);
+      setPrice(true);
+      expect(await catalog()).toContain(logicalModel);
+      expect((await call()).status()).toBe(200);
+    } finally {
+      setPrice(true);
+      setBound(true);
+      await relay.dispose();
+      await userContext.delete(`${USER_TOKEN}/${token.id}/`);
+    }
+  },
+);
+
+test(
+  localizedTitle(
+    'FIN-E2E-001 新 Node 订单缺少上游单号时保留支付状态',
+    'FIN-E2E-001 New Node orders without a trade number remain unpaid',
+  ),
+  async () => {
+    requireDisposablePostgres();
+    const env = envFor('router');
+    expect(env.ROUTER_GROUP_ROUTE_E2E_ENABLED).toBe('true');
+    const baseURL = baseURLFor('router')!;
+    expect(['127.0.0.1', 'localhost', '::1']).toContain(new URL(baseURL).hostname);
+    const user = await loginWithWallet(baseURL, env.ROUTER_WALLET_PRIVATE_KEY!);
+    const userID = user.userId.trim();
+    const admin = await createAdminContext(baseURL, env.ROUTER_ADMIN_PRIVATE_KEY!);
+    const id = 'pay' + Date.now();
+    expect(userID).toMatch(/^[a-zA-Z0-9-]+$/);
+    executeDisposableDatabaseStatement(
+      `INSERT INTO topup_orders (id,user_id,source,provider_name,provider_order_id,transaction_id,status,yyc_version,created_at,updated_at) VALUES ('${id}','${userID}','top_up_api','yeying-node','','${id}','created',2,EXTRACT(EPOCH FROM NOW())::bigint,EXTRACT(EPOCH FROM NOW())::bigint)`,
+    );
+    try {
+      const read = async () =>
+        (await admin.get(`/api/v1/admin/flow/topup-orders/${id}`)).json();
+      const first = await read();
+      expect(first.data).toMatchObject({
+        status: 'created',
+        reconcile_status: 'review_required',
+      });
+      expect((await read()).data).toEqual(first.data);
+      expect(
+        executeDisposableDatabaseStatement(
+          `SELECT count(*) FROM user_balance_lots WHERE source_id='${id}'`,
+        ).trim(),
+      ).toBe('0');
+    } finally {
+      await admin.dispose();
+      executeDisposableDatabaseStatement(`DELETE FROM topup_orders WHERE id='${id}'`);
+    }
+  },
+);
+
+routeTest(
+  localizedTitle(
+    'FIN-E2E-002 用量查询缺失时完成消费和采购补偿',
+    'FIN-E2E-002 Usage capability gaps do not block charging or duplicate procurement',
+  ),
+  async ({ route }) => {
+    requireDisposablePostgres();
+    const { admin, firstGroupFixture, userContext, orderAFirst, logicalModel, firstGroup, userID } =
+      route;
+    const channel = firstGroupFixture.channelsByName.primary;
+    expect(channel).toMatch(/^[a-zA-Z0-9-]+$/);
+    const batch = 'batch' + Date.now();
+    const sql = executeDisposableDatabaseStatement;
+    sql(
+      `INSERT INTO channel_provider_usage_sync_states (channel_id,adapter,"cursor",last_error,updated_at) VALUES ('${channel}','openai','fixture-secret','usage_unsupported: unsupported',1)`,
+    );
+    try {
+      const state = await (
+        await admin.get(`${ADMIN_CHANNELS}/${channel}/billing/usage/state?adapter=openai`)
+      ).json();
+      expect(state.data).toMatchObject({
+        status: 'usage_unsupported',
+        cursor_present: true,
+        consecutive_failures: 0,
+      });
+      expect(JSON.stringify(state)).not.toContain('fixture-secret');
+      const before = groupCounters(userID, [firstGroup], 'consumed_quota');
+      const relay = await requestWithGroupOrder(userContext, orderAFirst, logicalModel);
+      expect(relay.status).toBe(200);
+      const logs = await waitForUserLogs(userContext, relay.tokenName, (rows) =>
+        rows.some((item) => Number(item.type) === 2),
+      );
+      const id = String(logs.find((item) => Number(item.type) === 2)?.id).trim();
+      expect(id).toMatch(/^[a-f0-9-]{32,36}$/);
+      const after = groupCounters(userID, [firstGroup], 'consumed_quota');
+      expect(after.get(firstGroup)).toBeGreaterThan(before.get(firstGroup) ?? 0);
+      const retries = '/api/v1/admin/billing/procurement/retries';
+      const list = await (await admin.get(`${retries}?channel_id=${channel}`)).json();
+      expect(list.data.items).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id, cost_status: 'unconfigured' })]),
+      );
+      sql(
+        `INSERT INTO channel_procurement_batches (id,channel_id,resource_type,quota_type,scope_type,capacity_unit,capacity_total,capacity_effective,capacity_remaining,cost_per_unit_amount,cost_source,cost_status,valid_from,expire_at) VALUES ('${batch}','${channel}','quota','total','global','token',100,100,100,0.01,'actual','active',0,0)`,
+      );
+      const retry = async () => (await admin.post(`${retries}/${id}/retry`)).json();
+      const response = await retry();
+      expect(response.data?.item?.cost_status, response.message).toBe('actual');
+      expect((await retry()).success).toBe(false);
+      expect(
+        sql(
+          `SELECT count(*) FROM request_procurement_consumptions WHERE request_log_id='${id}'`,
+        ).trim(),
+      ).toBe('1');
+      expect(groupCounters(userID, [firstGroup], 'consumed_quota')).toEqual(after);
+    } finally {
+      sql(
+        `DELETE FROM channel_provider_usage_sync_states WHERE channel_id='${channel}' AND adapter='openai'`,
+      );
+      sql(`DELETE FROM channel_procurement_batches WHERE id='${batch}'`);
     }
   },
 );
