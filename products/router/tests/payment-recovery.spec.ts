@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { localizedTitle } from '../../../shared/title';
@@ -85,20 +85,35 @@ test('FIN-E2E-008 支付返回页和订单详情自动轮询只读本地订单',
   }
 });
 
+async function paymentSource(project: 'router' | 'node', marker: string) {
+  const variable = `${project.toUpperCase()}_REPO_PATH`;
+  const checkout = process.env[variable]?.trim();
+  if (!checkout && process.env.TESTER_LOCAL_SOURCE_MODE === '1') {
+    throw new Error(`Payment fixture requires ${variable} from the local-source runner`);
+  }
+  const root = process.env.YEYING_SOURCE_ROOT || join(import.meta.dirname, '../../../..');
+  const path = resolve(checkout || join(root, project));
+  try {
+    await access(join(path, marker));
+  } catch {
+    throw new Error(`Payment fixture missing ${project}/${marker}. Check ${variable} and dependencies.`);
+  }
+  return path;
+}
+
 for (const [id, scenario, zh, en] of cases) {
   test(localizedTitle(`FIN-E2E-${id} ${zh}`, `FIN-E2E-${id} ${en}`), async () => {
     const recoveryOnly = id === '003';
     const testName = 'TestCashier' + scenario;
     test.setTimeout(150_000);
-    const root = resolve(
-      process.env.YEYING_SOURCE_ROOT || join(import.meta.dirname, '../../../..'),
-    );
+    const router = await paymentSource('router', 'go.mod');
+    const node = await paymentSource('node', 'node_modules/ts-node/package.json');
     const helpers = resolve(import.meta.dirname, '../helpers/payment');
     const work = await mkdtemp(join(tmpdir(), 'cashier-'));
     try {
       // Use an overlay so the two product checkouts and their runtime configuration stay intact.
       const overlay = join(work, 'overlay.json');
-      const target = join(root, 'router/internal/admin/controller/cashier_recovery_test.go');
+      const target = join(router, 'internal/admin/controller/cashier_recovery_test.go');
       const config = join(work, 'node.json');
       await writeFile(
         config,
@@ -125,13 +140,13 @@ for (const [id, scenario, zh, en] of cases) {
           './internal/admin/controller',
         ],
         {
-          cwd: join(root, 'router'),
+          cwd: router,
           timeout: 120_000,
           env: {
             ...process.env,
             NODE_ENV: 'test',
             APP_CONFIG_PATH: config,
-            CASHIER_NODE_ROOT: join(root, 'node'),
+            CASHIER_NODE_ROOT: node,
             CASHIER_NODE_FIXTURE: join(helpers, recoveryOnly ? 'cashier.cjs' : 'checkout.cjs'),
           },
         },
