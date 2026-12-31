@@ -30,9 +30,9 @@ type checkoutFixture struct {
 	url        string
 }
 type checkoutEvidence struct {
-	Trade                     string
-	Creates, Count, Delivered int
-	Requests                  []struct {
+	Trade                                               string
+	Creates, Count, Delivered, Queries, ProviderQueries int
+	Requests                                            []struct {
 		Body  map[string]any
 		Nonce string
 	}
@@ -82,7 +82,7 @@ func newCheckoutFixture(t *testing.T) *checkoutFixture {
 	model.DB = db
 	model.LOG_DB = db
 	mustCheckout(t, db.AutoMigrate(&model.Log{}))
-	mustCheckout(t, db.AutoMigrate(&model.TopupOrder{}, &model.UserBalanceLot{}, &model.UserBalanceLotTransaction{}, &model.UserNotificationEvent{},
+	mustCheckout(t, db.AutoMigrate(&model.TopupOrder{}, &model.NodeRefundEvent{}, &model.UserBalanceLot{}, &model.UserBalanceLotTransaction{}, &model.UserNotificationEvent{},
 		&model.User{}, &model.GroupCatalog{}, &model.GroupModel{}, &model.TopupPlan{}, &model.TopupPlanVisibleUser{}, &model.BillingCurrency{},
 		&model.ServicePackage{}, &model.ServicePackageVisibleUser{}, &model.UserPackageSubscription{}, &model.UserPackageUsageCounter{}, &model.GroupQuotaCounter{}, &model.UserQuotaCounter{}, &model.EntitlementConcurrencyCounter{}))
 	mustCheckout(t, db.Create(&model.GroupCatalog{Id: "g", Name: "test", Enabled: true}).Error)
@@ -199,12 +199,123 @@ func TestCashierResume(t *testing.T) {
 		t.Fatal("missing creating trade")
 	}
 	f.control("pay", retry.Id)
+	mustCheckout(t, f.db.Model(&retry).UpdateColumn("node_check_until", time.Now().Unix()-1).Error)
 	paid, err := model.RefreshTopupOrderStatusWithDB(f.db, o.Id, o.UserID)
 	mustCheckout(t, err)
 	if paid.Status != "fulfilled" || paid.RedirectURL != "" {
 		t.Fatal("payment without URL not fulfilled")
 	}
 	f.credits(paid, 1)
+}
+
+func TestCashierCheck(t *testing.T) {
+	f := newCheckoutFixture(t)
+	a := f.create("first", "pc")
+	b := f.create("second", "pc")
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	go func() {
+		<-start
+		_, err := model.RefreshTopupOrderStatusWithDB(f.db, a.Id, a.UserID)
+		done <- err
+	}()
+	go func() {
+		<-start
+		_, err := model.ReconcileTopupOrderWithDB(f.second, a.Id, a.UserID)
+		done <- err
+	}()
+	close(start)
+	mustCheckout(t, <-done)
+	mustCheckout(t, <-done)
+	_, err := model.RefreshTopupOrderStatusWithDB(f.second, a.Id, a.UserID)
+	mustCheckout(t, err)
+	if f.control("", a.Id).Queries != 1 {
+		t.Fatal("duplicate query during cooldown")
+	}
+	_, err = model.RefreshTopupOrderStatusWithDB(f.db, b.Id, b.UserID)
+	mustCheckout(t, err)
+	mustCheckout(t, f.db.Model(&a).UpdateColumns(map[string]any{"node_check_until": time.Now().Unix() - 1, "node_next_check_at": 0}).Error)
+	_, err = model.ReconcileTopupOrderWithDB(f.second, a.Id, a.UserID)
+	mustCheckout(t, err)
+	if s := f.control("", a.Id); s.Queries != 3 || s.ProviderQueries > s.Queries {
+		t.Fatal("independent query or lease takeover failed", s.Queries, s.ProviderQueries)
+	}
+	f.control("pay", a.Id)
+	f.control("deliver", a.Id)
+	f.credits(a, 1)
+	if f.order("first").Status != "fulfilled" {
+		t.Fatal("cooldown blocked callback")
+	}
+}
+
+func TestCashierRefund(t *testing.T) {
+	f := newCheckoutFixture(t)
+	before := f.create("before", "pc")
+	f.control("pay", before.Id)
+	mustCheckout(t, f.db.Exec("CREATE TRIGGER reject_event BEFORE INSERT ON node_refund_events BEGIN SELECT RAISE(ABORT,'failure'); END").Error)
+	f.control("refundWriteFailure", before.Id)
+	mustCheckout(t, f.db.Exec("DROP TRIGGER reject_event").Error)
+	f.control("repeatRefund", before.Id)
+	f.control("repeatRefund", before.Id)
+	if f.order("before").NodeRefundState != "refund_verifying" {
+		t.Fatal("refund did not pause fulfillment")
+	}
+	f.control("refundOffline", before.Id)
+	if model.ReconcileNodeRefundsWithDB(f.db, 20) == nil {
+		t.Fatal("expected refund query failure")
+	}
+	mustCheckout(t, f.db.Model(&model.NodeRefundEvent{}).Where("trade_no=?", before.ProviderOrderID).UpdateColumn("next_check_at", 0).Error)
+	f.control("deliver", before.Id)
+	mustCheckout(t, model.ReconcileNodeRefundsWithDB(f.second, 20))
+	if got := f.order("before"); got.NodeRefundedMinor != 40 || got.NodeRefundState != "refund_partial" {
+		t.Fatal("incorrect partial refund", got.NodeRefundedMinor, got.NodeRefundState)
+	}
+	f.control("refund:60", before.Id)
+	mustCheckout(t, model.ReconcileNodeRefundsWithDB(f.db, 20))
+	f.control("repeatRefund", before.Id)
+	if got := f.order("before"); got.NodeRefundedMinor != 100 || got.NodeRefundState != "refund_full" {
+		t.Fatal("incorrect full refund", got.NodeRefundedMinor, got.NodeRefundState)
+	}
+	if _, _, err := model.FulfillTopupOrderWithDB(f.db, before.Id); err == nil {
+		t.Fatal("manual fulfillment after refund")
+	}
+	f.credits(before, 0)
+	f.control("", "")
+	after := f.create("after", "package")
+	f.control("pay", after.Id)
+	f.control("deliver", after.Id)
+	f.control("refund:100", after.Id)
+	mustCheckout(t, model.ReconcileNodeRefundsWithDB(f.second, 20))
+	var count int64
+	mustCheckout(t, f.db.Model(&model.UserPackageSubscription{}).Where("user_id=?", "after").Count(&count).Error)
+	if got := f.order("after"); got.Status != "fulfilled" || got.NodeRefundedMinor != 100 || count != 1 {
+		t.Fatal("refund changed fulfilled package", got.Status, got.NodeRefundedMinor, count)
+	}
+	f.control("drop", "")
+	early := f.create("earlyRefund", "pc")
+	f.control("pay", early.Id)
+	f.control("refund:50", early.Id)
+	f.control("deliver", early.Id)
+	mustCheckout(t, model.ReconcileNodeRefundsWithDB(f.second, 20))
+	if got := f.order("earlyRefund"); got.NodeRefundedMinor != 50 || got.ProviderOrderID == "" {
+		t.Fatal("early refund lost", got.NodeRefundedMinor)
+	}
+	f.credits(early, 0)
+	retry := f.create("failedRefund", "pc")
+	f.control("pay", retry.Id)
+	f.control("refundProcessing", retry.Id)
+	if _, err := model.RefreshTopupOrderStatusWithDB(f.second, retry.Id, retry.UserID); model.TopupErrorCode(err) != model.TopupErrorPaymentRefundPending {
+		t.Fatal("expected pending refund", err)
+	}
+	f.credits(retry, 0)
+	f.control("refundFailed", retry.Id)
+	mustCheckout(t, f.db.Model(&retry).UpdateColumn("node_check_until", time.Now().Unix()-1).Error)
+	confirmed, err := model.RefreshTopupOrderStatusWithDB(f.db, retry.Id, retry.UserID)
+	mustCheckout(t, err)
+	if confirmed.Status != "fulfilled" {
+		t.Fatal("failed refund did not unblock verified payment")
+	}
+	f.credits(retry, 1)
 }
 
 func TestCashierEarly(t *testing.T) {

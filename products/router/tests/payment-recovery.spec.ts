@@ -27,7 +27,64 @@ const cases = [
     '取消、过期和付款竞争时保留真实结果',
     'Cancel and expire without losing payments',
   ],
+  [
+    '008',
+    'Check',
+    '跨实例合并查单并恢复过期租约',
+    'Coalesce order checks and reclaim expired leases',
+  ],
+  ['009', 'Refund', '退款只累计一次并保护履约', 'Deduplicate refunds and guard fulfillment'],
 ];
+
+test('FIN-E2E-008 支付返回页和订单详情自动轮询只读本地订单', async ({ page, baseURL }) => {
+  test.skip(!baseURL, 'ROUTER_WEB_URL not configured');
+  test.setTimeout(60_000);
+  const user = { id: 'cashier-test', username: 'cashier', role: 1, status: 1 };
+  await page.addInitScript((profile) => {
+    const expires = Date.now() + 3600_000;
+    const token = `header.${btoa(JSON.stringify({ exp: Math.floor(expires / 1000) }))}.signature`;
+    localStorage.setItem('wallet_token', token);
+    localStorage.setItem('wallet_token_expires_at', new Date(expires).toISOString());
+    localStorage.setItem('user', JSON.stringify({ ...profile, token }));
+  }, user);
+  await page.route('**/api/**', (route) => route.fulfill({ json: { success: true, data: {} } }));
+  await page.route('**/api/v1/public/user/self', (route) =>
+    route.fulfill({ json: { success: true, data: user } }),
+  );
+  const methods: string[] = [];
+  await page.route('**/api/v1/public/user/topup/orders/fin008**', (route) => {
+    methods.push(route.request().method());
+    const data = {
+      id: 'fin008',
+      status: 'created',
+      business_type: 'balance_topup',
+      currency: 'CNY',
+      amount: 1,
+    };
+    return route.fulfill({ json: { success: true, data } });
+  });
+  for (const [path, name] of [
+    ['/workspace/topup/return?order=fin008', /重新同步|Re-sync/],
+    ['/workspace/topup/orders/fin008', /同步支付状态|Sync Payment Status/],
+  ] as const) {
+    methods.length = 0;
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    const sync = page.getByRole('button', { name });
+    await expect(sync).toBeEnabled({ timeout: 15_000 });
+    const initial = methods.length;
+    await expect
+      .poll(() => methods.length, { timeout: 10_000, intervals: [5200, 500] })
+      .toBeGreaterThan(initial);
+    const polled = methods.length;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => methods.length, { timeout: 2000 }).toBeGreaterThan(polled);
+    expect(methods.every((method) => method === 'GET')).toBeTruthy();
+    await expect(page.getByRole('button', { name: /继续支付|Continue Payment/ })).toHaveCount(0);
+    await sync.click();
+    await expect.poll(() => methods.filter((method) => method === 'POST').length).toBe(1);
+  }
+});
+
 for (const [id, scenario, zh, en] of cases) {
   test(localizedTitle(`FIN-E2E-${id} ${zh}`, `FIN-E2E-${id} ${en}`), async () => {
     const recoveryOnly = id === '003';
