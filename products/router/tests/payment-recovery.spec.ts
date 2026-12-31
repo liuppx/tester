@@ -34,7 +34,13 @@ const cases = [
     'Coalesce order checks and reclaim expired leases',
   ],
   ['009', 'Refund', '退款只累计一次并保护履约', 'Deduplicate refunds and guard fulfillment'],
-  ['010', 'Renew', '套餐续费去重与时长累计', 'Deduplicate renewals and accumulate entitlement time'],
+  [
+    '010',
+    'Renew',
+    '套餐续费去重与时长累计',
+    'Deduplicate renewals and accumulate entitlement time',
+  ],
+  ['011', 'Audit', '新订单履约核对与差异恢复', 'Audit order grants and resolve differences'],
 ];
 
 test('FIN-E2E-008 支付返回页和订单详情自动轮询只读本地订单', async ({ page, baseURL }) => {
@@ -86,6 +92,46 @@ test('FIN-E2E-008 支付返回页和订单详情自动轮询只读本地订单',
   }
 });
 
+test('FIN-E2E-011 管理员查看履约核对差异与原订单', async ({ page, baseURL }) => {
+  test.skip(!baseURL, 'ROUTER_WEB_URL not configured');
+  const user = { id: 'audit-admin', username: 'auditor', role: 10, status: 1, token: 'test-token' };
+  await page.addInitScript((profile) => {
+    localStorage.setItem('user', JSON.stringify(profile));
+    localStorage.setItem('i18nextLng', 'zh');
+  }, user);
+  await page.route('**/api/**', (route) => route.fulfill({ json: { success: true, data: {} } }));
+  await page.route('**/api/v1/public/user/self', (route) =>
+    route.fulfill({ json: { success: true, data: user } }),
+  );
+  await page.route('**/api/v1/admin/flow/payment/audit**', (route) => {
+    const resolved = new URL(route.request().url()).searchParams.get('status') === 'resolved';
+    return route.fulfill({
+      json: {
+        success: true,
+        data: {
+          summary: { from_at: 1798646400, through: 1798732800, checked_at: 1798733160, orders: 4 },
+          open: 1,
+          total: 1,
+          items: [
+            {
+              order_id: resolved ? 'fin-resolved' : 'fin-open',
+              reason: 'credit_count',
+              evidence: '1 / 0',
+              detected_at: 1798733160,
+              resolved_at: resolved ? 1798733200 : 0,
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.goto('/admin/finance?tab=records&flow=audit');
+  await expect(page.getByRole('link', { name: 'fin-open' })).toBeVisible();
+  await page.getByText('已恢复', { exact: true }).first().click();
+  await page.getByRole('link', { name: 'fin-resolved' }).click();
+  await expect(page).toHaveURL(/\/admin\/entitlement\/topup\/payment\/fin-resolved/);
+});
+
 async function paymentSource(project: 'router' | 'node', marker: string) {
   const variable = `${project.toUpperCase()}_REPO_PATH`;
   const checkout = process.env[variable]?.trim();
@@ -97,7 +143,9 @@ async function paymentSource(project: 'router' | 'node', marker: string) {
   try {
     await access(join(path, marker));
   } catch {
-    throw new Error(`Payment fixture missing ${project}/${marker}. Check ${variable} and dependencies.`);
+    throw new Error(
+      `Payment fixture missing ${project}/${marker}. Check ${variable} and dependencies.`,
+    );
   }
   return path;
 }
