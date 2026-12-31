@@ -117,6 +117,9 @@ func (f *checkoutFixture) create(buyer, client string) model.TopupOrder {
 		mustCheckout(f.t, f.db.Create(&model.User{Id: buyer, Username: buyer, Status: model.UserStatusEnabled}).Error)
 		body = `{"business_type":"package_purchase","package_id":"package","client_type":"pc"}`
 	}
+	if client == "renew" {
+		body = `{"business_type":"package_purchase","operation_type":"renew","package_id":"package","client_type":"pc"}`
+	}
 	request := httptest.NewRequest("POST", "/orders", strings.NewReader(body))
 	request.Header.Set("Buyer", buyer)
 	request.Header.Set("Content-Type", "application/json")
@@ -145,6 +148,31 @@ func (f *checkoutFixture) credits(o model.TopupOrder, want int64) {
 		mustCheckout(f.t, f.db.Model(table).Where("user_id = ? AND source_id = ?", o.UserID, o.Id).Count(&count).Error)
 		if count != want {
 			f.t.Fatalf("%T count=%d want=%d", table, count, want)
+		}
+	}
+}
+
+func TestCashierRenew(t *testing.T) {
+	f := newCheckoutFixture(t)
+	purchase := f.create("buyer", "package")
+	f.control("pay", purchase.Id)
+	f.control("deliver", purchase.Id)
+	var sub model.UserPackageSubscription
+	mustCheckout(t, f.db.Where("user_id = ?", purchase.UserID).First(&sub).Error)
+	before := sub.ExpiresAt
+	for i := 1; i <= 2; i++ {
+		o := f.create("buyer", "renew")
+		if f.create("buyer", "renew").Id != o.Id || f.control("", o.Id).Creates != i+1 {
+			t.Fatal("duplicate renewal checkout")
+		}
+		f.control("pay", o.Id)
+		f.control("deliver", o.Id)
+		if _, changed, err := model.FulfillTopupOrderWithDB(f.second, o.Id); err != nil || changed {
+			t.Fatalf("replayed fulfillment changed=%v err=%v", changed, err)
+		}
+		mustCheckout(t, f.db.First(&sub).Error)
+		if f.order("buyer").Status != "fulfilled" || sub.ExpiresAt != before+int64(i)*30*86400 {
+			t.Fatal("renewal did not extend the original subscription exactly once")
 		}
 	}
 }

@@ -34,6 +34,7 @@ const cases = [
     'Coalesce order checks and reclaim expired leases',
   ],
   ['009', 'Refund', '退款只累计一次并保护履约', 'Deduplicate refunds and guard fulfillment'],
+  ['010', 'Renew', '套餐续费去重与时长累计', 'Deduplicate renewals and accumulate entitlement time'],
 ];
 
 test('FIN-E2E-008 支付返回页和订单详情自动轮询只读本地订单', async ({ page, baseURL }) => {
