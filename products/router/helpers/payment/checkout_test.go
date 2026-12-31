@@ -1,0 +1,369 @@
+package controller
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/yeying-community/router/common/config"
+	"github.com/yeying-community/router/common/ctxkey"
+	userapi "github.com/yeying-community/router/internal/admin/controller/user"
+	"github.com/yeying-community/router/internal/admin/model"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+type checkoutFixture struct {
+	t          *testing.T
+	db, second *gorm.DB
+	api        *gin.Engine
+	url        string
+}
+type checkoutEvidence struct {
+	Trade                     string
+	Creates, Count, Delivered int
+	Requests                  []struct {
+		Body  map[string]any
+		Nonce string
+	}
+}
+
+func mustCheckout(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newCheckoutFixture(t *testing.T) *checkoutFixture {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	api := gin.New()
+	api.POST("/callback", ProcessNodePaymentWebhook)
+	api.POST("/orders", func(c *gin.Context) {
+		c.Set(ctxkey.Id, c.GetHeader("Buyer"))
+		c.Set(ctxkey.Username, "tester")
+		userapi.CreateTopUpOrder(c)
+	})
+	server := httptest.NewServer(api)
+	t.Cleanup(server.Close)
+	cmd := exec.Command("node", os.Getenv("CASHIER_NODE_FIXTURE"), server.URL+"/callback")
+	cmd.Dir = os.Getenv("CASHIER_NODE_ROOT")
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	mustCheckout(t, err)
+	mustCheckout(t, cmd.Start())
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	var f struct{ URL, Merchant, Secret string }
+	mustCheckout(t, json.NewDecoder(out).Decode(&f))
+	config.TopUpMode, config.TopUpNodeURL, config.TopUpNodeMerchantID, config.TopUpNodeMerchantSecret = config.TopUpModeNode, f.URL, f.Merchant, f.Secret
+	config.ServerAddress = server.URL
+	path := filepath.Join(t.TempDir(), "orders.db") + "?_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"
+	open := func() *gorm.DB {
+		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+		mustCheckout(t, err)
+		conn, err := db.DB()
+		mustCheckout(t, err)
+		conn.SetMaxOpenConns(1)
+		t.Cleanup(func() { conn.Close() })
+		return db
+	}
+	db := open()
+	model.DB = db
+	model.LOG_DB = db
+	mustCheckout(t, db.AutoMigrate(&model.Log{}))
+	mustCheckout(t, db.AutoMigrate(&model.TopupOrder{}, &model.UserBalanceLot{}, &model.UserBalanceLotTransaction{}, &model.UserNotificationEvent{},
+		&model.User{}, &model.GroupCatalog{}, &model.GroupModel{}, &model.TopupPlan{}, &model.TopupPlanVisibleUser{}, &model.BillingCurrency{},
+		&model.ServicePackage{}, &model.ServicePackageVisibleUser{}, &model.UserPackageSubscription{}, &model.UserPackageUsageCounter{}, &model.GroupQuotaCounter{}, &model.UserQuotaCounter{}, &model.EntitlementConcurrencyCounter{}))
+	mustCheckout(t, db.Create(&model.GroupCatalog{Id: "g", Name: "test", Enabled: true}).Error)
+	mustCheckout(t, db.Create(&model.BillingCurrency{Code: "CNY", ChargeRate: 100, Status: model.BillingCurrencyStatusEnabled}).Error)
+	mustCheckout(t, db.Create(&model.TopupPlan{Id: "plan", Name: "Sample", Amount: 1, AmountCurrency: "CNY", QuotaAmount: 1, QuotaCurrency: "CNY", GroupID: "g", Enabled: true, PublicVisible: true}).Error)
+	mustCheckout(t, db.Create(&model.ServicePackage{Id: "package", Name: "Demo", SalePrice: 1, SaleCurrency: "CNY", DailyQuotaLimit: 1000, DurationDays: 30, GroupID: "g", Enabled: true}).Error)
+	return &checkoutFixture{t, db, open(), api, f.URL}
+}
+
+func (f *checkoutFixture) control(mode, id string) checkoutEvidence {
+	f.t.Helper()
+	body, _ := json.Marshal(map[string]string{"mode": mode, "id": id})
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Post(f.url+"/control", "application/json", bytes.NewReader(body))
+	mustCheckout(f.t, err)
+	defer resp.Body.Close()
+	var evidence checkoutEvidence
+	mustCheckout(f.t, json.NewDecoder(resp.Body).Decode(&evidence))
+	return evidence
+}
+
+func (f *checkoutFixture) order(buyer string) model.TopupOrder {
+	f.t.Helper()
+	var o model.TopupOrder
+	mustCheckout(f.t, f.db.Where("user_id = ?", buyer).Order("rowid desc").First(&o).Error)
+	return o
+}
+
+func (f *checkoutFixture) create(buyer, client string) model.TopupOrder {
+	f.t.Helper()
+	body := fmt.Sprintf(`{"business_type":"balance_topup","plan_id":"plan","client_type":%q,"return_url":"https://router.example/pay"}`, client)
+	if client == "package" {
+		mustCheckout(f.t, f.db.Create(&model.User{Id: buyer, Username: buyer, Status: model.UserStatusEnabled}).Error)
+		body = `{"business_type":"package_purchase","package_id":"package","client_type":"pc"}`
+	}
+	request := httptest.NewRequest("POST", "/orders", strings.NewReader(body))
+	request.Header.Set("Buyer", buyer)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	f.api.ServeHTTP(recorder, request)
+	var result struct {
+		Success bool
+		Message string
+		Data    struct{ Id, Status string }
+	}
+	mustCheckout(f.t, json.Unmarshal(recorder.Body.Bytes(), &result))
+	if !result.Success {
+		f.t.Fatal("checkout failed", result.Message)
+	}
+	o := f.order(buyer)
+	if result.Data.Id != o.Id || result.Data.Status != o.Status {
+		f.t.Fatal("response diverged from saved order")
+	}
+	return o
+}
+
+func (f *checkoutFixture) credits(o model.TopupOrder, want int64) {
+	f.t.Helper()
+	for _, table := range []any{&model.UserBalanceLot{}, &model.UserBalanceLotTransaction{}} {
+		var count int64
+		mustCheckout(f.t, f.db.Model(table).Where("user_id = ? AND source_id = ?", o.UserID, o.Id).Count(&count).Error)
+		if count != want {
+			f.t.Fatalf("%T count=%d want=%d", table, count, want)
+		}
+	}
+}
+
+func TestCashierResume(t *testing.T) {
+	f := newCheckoutFixture(t)
+	for i, client := range []string{"pc", "mobile"} {
+		f.control("drop", "")
+		o := f.create(client, client)
+		if o.Status != "created" || o.ProviderOrderID != "" || o.RedirectURL != "" {
+			t.Fatal("lost response closed order")
+		}
+		f.credits(o, 0)
+		f.control("", o.Id)
+		other, err := model.CreateTopupOrderWithDB(f.second, client, "tester", model.CreateTopupOrderInput{BusinessType: "balance_topup", PlanID: "plan", ClientType: "pc"})
+		mustCheckout(t, err)
+		if other.Id != o.Id || other.Status != "pending" || other.RedirectURL == "" {
+			t.Fatal("did not resume original checkout")
+		}
+		state := f.control("", o.Id)
+		a, b := state.Requests[i*2], state.Requests[i*2+1]
+		if state.Count != i+1 || state.Creates != i+1 || a.Nonce == b.Nonce || !reflect.DeepEqual(a.Body, b.Body) || a.Body["clientType"] != []string{"native", "h5"}[i] || (i == 1 && a.Body["returnUrl"] != "https://router.example/pay") {
+			t.Fatal("checkout snapshot or idempotency violated")
+		}
+	}
+	// Two independent database connections compete for one user purchase.
+	start := make(chan struct{})
+	type checkoutResult struct {
+		o   model.TopupOrder
+		err error
+	}
+	responses := make(chan checkoutResult, 2)
+	for _, db := range []*gorm.DB{f.db, f.second} {
+		go func() {
+			<-start
+			o, err := model.CreateTopupOrderWithDB(db, "pair", "tester", model.CreateTopupOrderInput{BusinessType: "balance_topup", PlanID: "plan", ClientType: "pc"})
+			responses <- checkoutResult{o, err}
+		}()
+	}
+	close(start)
+	a, b := <-responses, <-responses
+	mustCheckout(t, a.err)
+	mustCheckout(t, b.err)
+	if a.o.Id != b.o.Id || f.control("", a.o.Id).Creates != 3 {
+		t.Fatal("concurrent submission created a duplicate")
+	}
+	f.control("timeout", "")
+	o := f.create("timeout", "pc")
+	retry, err := model.RefreshTopupOrderStatusWithDB(f.second, o.Id, o.UserID)
+	mustCheckout(t, err)
+	if retry.Status != "created" || retry.ProviderOrderID == "" || retry.RedirectURL != "" {
+		t.Fatal("missing creating trade")
+	}
+	f.control("pay", retry.Id)
+	paid, err := model.RefreshTopupOrderStatusWithDB(f.db, o.Id, o.UserID)
+	mustCheckout(t, err)
+	if paid.Status != "fulfilled" || paid.RedirectURL != "" {
+		t.Fatal("payment without URL not fulfilled")
+	}
+	f.credits(paid, 1)
+}
+
+func TestCashierEarly(t *testing.T) {
+	f := newCheckoutFixture(t)
+	f.control("early", "")
+	o := f.create("early", "pc")
+	if o.Status != "fulfilled" || o.ProviderOrderID == "" || o.NodeUpstreamID == "" || o.RedirectURL != "" {
+		t.Fatal("late create response changed a confirmed payment")
+	}
+	f.credits(o, 1)
+	if f.control("", o.Id).Delivered != 1 {
+		t.Fatal("early callback not acknowledged")
+	}
+	f.control("drop", "")
+	missing := f.create("already-paid", "pc")
+	f.control("pay", missing.Id)
+	recovered, err := model.RefreshTopupOrderStatusWithDB(f.db, missing.Id, missing.UserID)
+	mustCheckout(t, err)
+	if recovered.Status != "fulfilled" || recovered.PaymentLink() != "" {
+		t.Fatal("replayed paid result should not require checkout")
+	}
+	f.credits(recovered, 1)
+	f.control("deliver", missing.Id)
+	o = f.create("retry", "pc")
+	f.control("pay", o.Id)
+	mustCheckout(t, f.db.Exec("CREATE TRIGGER interrupt_credit BEFORE INSERT ON user_balance_lots BEGIN SELECT RAISE(ABORT,'simulated credit failure'); END").Error)
+	if _, err = model.RefreshTopupOrderStatusWithDB(f.second, o.Id, o.UserID); err == nil || f.order(o.UserID).Status != "paid" {
+		t.Fatal("lost paid state on failed fulfillment")
+	}
+	f.credits(o, 0)
+	mustCheckout(t, f.db.Exec("DROP TRIGGER interrupt_credit").Error)
+	f.control("deliver", o.Id)
+	f.credits(o, 1)
+	p := f.create("package", "package")
+	f.control("midnight", p.Id)
+	paid, err := model.RefreshTopupOrderStatusWithDB(f.second, p.Id, p.UserID)
+	mustCheckout(t, err)
+	f.control("deliver", p.Id)
+	row := f.order(p.UserID)
+	if row.Status != "fulfilled" || row.PaidAt != time.Date(2026, 1, 1, 15, 59, 59, 0, time.UTC).Unix() || row.RedeemedAt <= row.PaidAt || paid.RedeemedAt != row.RedeemedAt {
+		t.Fatal("invalid cross-day timestamps", row.Status, row.PaidAt, row.RedeemedAt)
+	}
+	var count int64
+	mustCheckout(t, f.db.Model(&model.UserPackageSubscription{}).Where("user_id = ?", p.UserID).Count(&count).Error)
+	if count != 1 {
+		t.Fatal("subscription count", count)
+	}
+}
+
+func TestCashierConflict(t *testing.T) {
+	f := newCheckoutFixture(t)
+	owner := f.create("owner", "pc")
+	f.control("invalidSignature", owner.Id)
+	f.control("otherMerchant", owner.Id)
+	f.credits(owner, 0)
+	for i, mode := range []string{"wrong:amountMinor", "reusedTrade"} {
+		buyer := fmt.Sprint("tampered", i)
+		f.control(mode, "")
+		_, err := model.CreateTopupOrderWithDB(f.db, buyer, "tester", model.CreateTopupOrderInput{BusinessType: "balance_topup", PlanID: "plan"})
+		failed := f.order(buyer)
+		if err == nil || failed.ProviderOrderID != "" || failed.PaymentLink() != "" || failed.StatusMessage != "payment_evidence_review" {
+			t.Fatal("accepted wrong creation evidence", mode)
+		}
+		f.credits(failed, 0)
+	}
+	f.control("", "")
+	wrongClose := f.create("wrongClose", "pc")
+	f.control("wrongClose", wrongClose.Id)
+	if _, err := model.CancelTopupOrderWithDB(f.db, wrongClose.Id, wrongClose.UserID); err == nil || f.order("wrongClose").Status == "canceled" {
+		t.Fatal("accepted wrong cancel evidence")
+	}
+	for _, field := range []string{"externalOrderId", "merchantId", "tradeNo", "amountMinor", "currency"} {
+		f.control("", "")
+		o := f.create(field, "pc")
+		f.control("wrong:"+field, o.Id)
+		if _, err := model.RefreshTopupOrderStatusWithDB(f.db, o.Id, o.UserID); err == nil {
+			t.Fatal("accepted wrong", field)
+		}
+		current := f.order(field)
+		if current.ProviderOrderID != o.ProviderOrderID || current.RedirectURL != "" || current.Status != "pending" {
+			t.Fatal("mismatch changed transaction")
+		}
+		f.credits(o, 0)
+	}
+	f.control("drop", "")
+	mismatch := f.create("mismatch", "pc")
+	f.control("conflict", mismatch.Id)
+	if _, err := model.RefreshTopupOrderStatusWithDB(f.db, mismatch.Id, mismatch.UserID); err == nil || f.order(mismatch.UserID).ProviderOrderID != "" {
+		t.Fatal("accepted conflicting request")
+	}
+	f.control("drop", "")
+	o := f.create("other", "pc")
+	before := f.control("", o.Id)
+	config.TopUpNodeMerchantID = "other"
+	if _, err := model.RefreshTopupOrderStatusWithDB(f.db, o.Id, o.UserID); err == nil || len(f.control("", o.Id).Requests) != len(before.Requests) {
+		t.Fatal("replayed after merchant switch")
+	}
+}
+
+func TestCashierCancel(t *testing.T) {
+	f := newCheckoutFixture(t)
+	f.control("drop", "")
+	o := f.create("cancel", "pc")
+	canceled, err := model.CancelTopupOrderWithDB(f.db, o.Id, o.UserID)
+	mustCheckout(t, err)
+	if canceled.Status == "canceled" || !canceled.NodeCancelRequested {
+		t.Fatal("cancelled an unverified trade")
+	}
+	f.control("", o.Id)
+	_, err = model.RefreshTopupOrderStatusWithDB(f.second, o.Id, o.UserID)
+	mustCheckout(t, err)
+	if len(f.control("", o.Id).Requests) != 1 {
+		t.Fatal("cancellation created a trade")
+	}
+	f.control("pay", o.Id)
+	f.control("deliver", o.Id)
+	f.credits(o, 1)
+	lost := f.create("closeLost", "pc")
+	f.control("closeLost", lost.Id)
+	if _, err := model.CancelTopupOrderWithDB(f.db, lost.Id, lost.UserID); err == nil {
+		t.Fatal("acknowledged a lost close response")
+	}
+	if stored := f.order(lost.UserID); stored.Status != "pending" || stored.PaymentLink() != "" {
+		t.Fatal("lost close left a payable link")
+	}
+	f.control("", lost.Id)
+	verified, err := model.RefreshTopupOrderStatusWithDB(f.second, lost.Id, lost.UserID)
+	mustCheckout(t, err)
+	if verified.Status != "canceled" {
+		t.Fatal("failed to reconcile confirmed close")
+	}
+	race := f.create("race", "pc")
+	f.control("paidAtClose", race.Id)
+	confirmed, err := model.CancelTopupOrderWithDB(f.second, race.Id, race.UserID)
+	mustCheckout(t, err)
+	if confirmed.Status != "fulfilled" {
+		t.Fatal("cancel hid a payment")
+	}
+	f.credits(race, 1)
+	f.control("drop", "")
+	unknown := f.create("unknown", "pc")
+	mustCheckout(t, f.db.Model(&unknown).UpdateColumn("created_at", time.Now().Unix()-1000).Error)
+	before := f.control("", unknown.Id)
+	_, err = model.RefreshTopupOrderStatusWithDB(f.db, unknown.Id, unknown.UserID)
+	mustCheckout(t, err)
+	if len(f.control("", unknown.Id).Requests) != len(before.Requests) {
+		t.Fatal("expired trade recreated")
+	}
+	expired := f.create("expired", "pc")
+	mustCheckout(t, f.db.Model(&expired).UpdateColumn("node_expires_at", time.Now().Unix()-1).Error)
+	if f.order("expired").PaymentLink() != "" {
+		t.Fatal("expired payment link")
+	}
+	closed, err := model.CancelTopupOrderWithDB(f.db, expired.Id, expired.UserID)
+	mustCheckout(t, err)
+	if closed.Status != "canceled" {
+		t.Fatal("confirmed close not applied")
+	}
+	if f.create("expired", "pc").Id == expired.Id {
+		t.Fatal("closed order reused")
+	}
+}
