@@ -1514,6 +1514,7 @@ test.describe(
           await decision.getByLabel('结论与证据').fill(reason);
           await decision.getByRole('button', { name: '确认退回' }).click();
           await expect(entries.first().locator('.timeline-evidence')).toHaveText(reason);
+          await expect(entries.first().locator('.timeline-wait')).toContainText('提交至决定');
           expect((await summary(f, f.member)).review.gates.solution.status).toBe('rejected');
 
           const second = await publishSolution(f, '先灰度验证，异常时回滚至上一版本');
@@ -1528,6 +1529,8 @@ test.describe(
             '评审退回',
             '已提交评审',
           ]);
+          await expect(entries.first().locator('.timeline-wait')).toContainText('退回至重提');
+          await expect(entries.nth(1).locator('.timeline-wait')).toContainText('提交至决定');
           const overview = panel.locator('.proposal-overview');
           await expect(overview.locator('.feedback')).toContainText(reason);
           await overview.locator('.changes summary').click();
@@ -1552,6 +1555,9 @@ test.describe(
             '评审退回',
             '已提交评审',
           ]);
+          await expect(entries.first().locator('.timeline-wait')).toContainText('提交至决定');
+          await expect(entries.nth(1).locator('.timeline-wait')).toContainText('退回至重提');
+          await expect(entries.nth(2).locator('.timeline-wait')).toContainText('提交至决定');
           await entries.first().getByRole('button', { name: '查看该版本方案' }).click();
           await inspect(second);
           const history = await apiGet<{ kind: string }[]>(
@@ -1567,14 +1573,20 @@ test.describe(
               decided_by: f.member.userid,
               evidence: `${approval}\n\nsolution:${second.lifecycle_version}`,
               proposal_snapshot: second,
+              wait: { phase: 'review', seconds: expect.any(Number) },
             },
-            { action: 'submitted', proposal_snapshot: second },
+            {
+              action: 'submitted',
+              proposal_snapshot: second,
+              wait: { phase: 'revision', seconds: expect.any(Number) },
+            },
             {
               action: 'decision',
               status: 'rejected',
               decided_by: f.member.userid,
               evidence: reason,
               proposal_snapshot: first,
+              wait: { phase: 'review', seconds: expect.any(Number) },
             },
             { action: 'submitted', proposal_snapshot: first },
           ]);
