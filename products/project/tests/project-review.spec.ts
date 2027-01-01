@@ -1,4 +1,4 @@
-/** Requires an isolated Project with the 2027-01-01 migration. No model or deployment. */
+/** Requires an isolated Project with the 2027-01-01 migrations. No model or deployment. */
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { request as playwrightRequest, type Page } from '@playwright/test';
 import { localizedTitle } from '../../../shared/title';
@@ -312,6 +312,33 @@ async function structuredSolution(f: Fixture) {
       },
     ],
   };
+}
+
+async function proposalMessages(who: RegisteredUser) {
+  const dialogs = await apiGet(baseURL!, '/api/dialog/lists', who.token);
+  expect(dialogs.ret, dialogs.msg).toBe(1);
+  const alerts = dialogs.data.data.find(
+    (item: { type: string; name: string }) => item.type === 'user' && item.name === '任务提醒',
+  );
+  if (!alerts) return [];
+  const response = await apiGet(baseURL!, `/api/dialog/msg/list?dialog_id=${alerts.id}`, who.token);
+  expect(response.ret, response.msg).toBe(1);
+  return response.data.list.filter(
+    (item: { type: string; msg: { type: string } }) =>
+      item.type === 'template' && item.msg.type === 'proposal_review',
+  );
+}
+
+async function openProposalChat(client: Page, who: RegisteredUser) {
+  await expect.poll(async () => (await proposalMessages(who)).length).toBe(1);
+  const [message] = await proposalMessages(who);
+  expect(Object.keys(message.msg).sort()).toEqual(['source', 'title', 'type']);
+  await uiLogin(client, who.email, who.password);
+  await client.goto('/manage/messenger', { waitUntil: 'domcontentloaded' });
+  const row = client.locator(`.messenger-list li[data-id="${message.dialog_id}"]`);
+  await expect(row).toContainText('任务提醒', { timeout: 15_000 });
+  await row.click();
+  return message.id;
 }
 
 async function reportSuccessfulRun(
@@ -1101,6 +1128,204 @@ test.describe(
             expect(removed.ret, removed.msg).toBe(1);
           }
         }, '<p>需要控制上线风险</p>');
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-022 站内方案提醒按版本流转并在撤权后隐藏',
+        'PJ-AUTO-022 open the correct proposal from chat, revise, approve and revoke access',
+      ),
+      async ({ page, browser }, testInfo) => {
+        testInfo.setTimeout(60_000);
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          const first = await structuredSolution(f);
+          const submit = async (doc: typeof first, revision: number) => {
+            const document = canonical(doc);
+            const result = await apiPost(
+              baseURL!,
+              '/api/project/gates/submit',
+              {
+                task_id: f.taskId,
+                revision,
+                document,
+                sha256: createHash('sha256').update(document).digest('hex'),
+              },
+              f.member.token,
+            );
+            expect(result.ret, result.msg).toBe(1);
+            return result.data;
+          };
+          const revision = (await summary(f)).review.gates.solution.revision;
+          const one = (await submit(first, revision)).gate;
+          expect((await submit(first, revision)).created).toBe(false);
+          const message = await openProposalChat(page, f.owner);
+          const other = await apiGet(
+            baseURL!,
+            `/api/project/gates/alerts?message_ids=${message}&open=1`,
+            f.member.token,
+          );
+          expect(other.ret, other.msg).toBe(1);
+          expect(other.data).toEqual([]);
+          const cards = page.locator('.proposal-alert:visible');
+          const prompt = page.locator('.proposal-alert[data-state="review"]:visible');
+          const form = page.locator('.ivu-modal-content:visible:has(.decision-target)');
+          await expect(cards).toHaveCount(1);
+          await expect(prompt).toContainText(first.decision_points[0]);
+          await prompt.screenshot({ path: testInfo.outputPath('pj-auto-022-review.png') });
+          await prompt.getByRole('button', { name: '查看并评审' }).click();
+          await expect(form.locator('.solution-flow li span:last-child')).toHaveText(first.flow);
+          const reason = '请说明灰度失败时的回滚阈值';
+          await form.getByText('退回', { exact: true }).click();
+          await form.getByLabel('结论与证据').fill(reason);
+          await form.getByRole('button', { name: '确认退回' }).click();
+          await expect(cards).toHaveAttribute('data-state', 'rejected');
+          const author = await browser.newPage({ baseURL });
+          try {
+            const returned = await openProposalChat(author, f.member);
+            const feedback = author.locator('.proposal-alert:visible');
+            await expect(feedback).toContainText(reason);
+            await feedback.screenshot({ path: testInfo.outputPath('pj-auto-022-return.png') });
+            await feedback.getByRole('button', { name: '查看退回详情' }).click();
+            const original = author.locator('.ivu-modal-content:visible:has(.snapshot-detail)');
+            await expect(original).toContainText(first.rollback);
+            await expect(original).toContainText(reason);
+            await original.locator('.ivu-modal-close').click();
+            const rejected = (await summary(f, f.member)).review.gates.solution;
+            const second = {
+              ...first,
+              revision_note: '补充了停止灰度的错误率阈值',
+              rollback: '错误率超过 1% 立即回滚',
+            };
+            const two = (await submit(second, rejected.revision)).gate;
+            await expect.poll(async () => (await proposalMessages(f.owner)).length).toBe(2);
+            await page.goto('/manage/messenger', { waitUntil: 'domcontentloaded' });
+            await page.locator('.messenger-list li').filter({ hasText: '任务提醒' }).click();
+            await expect(cards).toHaveCount(2);
+            await expect(prompt).toContainText(second.revision_note);
+            await prompt.screenshot({ path: testInfo.outputPath('pj-auto-022-revision.png') });
+            const past = page.locator('.proposal-alert[data-state="superseded"]:visible');
+            await past.getByRole('button', { name: '查看该版本方案' }).click();
+            const detail = page.locator('.ivu-modal-content:visible:has(.snapshot-detail)');
+            await expect(detail).toContainText(first.rollback);
+            await expect(detail).not.toContainText(second.rollback);
+            await expect(form).toHaveCount(0);
+            await detail.locator('.ivu-modal-close').click();
+            await prompt.getByRole('button', { name: '查看并评审' }).click();
+            await expect(form.locator('.feedback').first()).toContainText(reason);
+            await expect(form.locator('.feedback.response')).toContainText(second.revision_note);
+            await expect(form.locator('.impact')).toContainText(second.rollback);
+            await form.getByText('通过', { exact: true }).click();
+            await form.getByLabel('结论与证据').fill('已核验回滚阈值');
+            await form.getByRole('button', { name: '确认通过' }).click();
+            await expect(
+              page.locator('.proposal-alert[data-state="approved"]:visible'),
+            ).toHaveCount(1);
+            expect((await summary(f)).review.gates.solution).toMatchObject({
+              status: 'approved',
+              proposal_id: two.proposal_id,
+              proposal_sha256: two.proposal_sha256,
+              decided_by: f.owner.userid,
+            });
+            expect(two.proposal_id).not.toBe(one.proposal_id);
+            const removed = await apiPost(
+              baseURL!,
+              '/api/project/user',
+              { project_id: f.projectId, userid: [f.owner.userid] },
+              f.owner.token,
+            );
+            expect(removed.ret, removed.msg).toBe(1);
+            await feedback.getByRole('button').first().click();
+            await expect(feedback).toContainText('方案已不可用或你已无权查看');
+            await expect(feedback).not.toContainText(reason);
+            const hidden = await apiGet(
+              baseURL!,
+              `/api/project/gates/alerts?message_ids=${returned}&open=1`,
+              f.member.token,
+            );
+            expect(hidden.ret, hidden.msg).toBe(1);
+            expect(hidden.data).toEqual([]);
+          } finally {
+            await author.close();
+          }
+        }, '<p>需要控制上线风险</p>');
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-023 已打开的方案在改派后禁止原确认人提交',
+        'PJ-AUTO-023 reassignment prevents a stale review from chat even for the same version',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          const published = await publishSolution(f, '先向内部用户开放');
+          const saved = await submitSolution(f, await previewSolution(f));
+          expect(saved.ret, saved.msg).toBe(1);
+          const repeated = await submitSolution(f, await previewSolution(f));
+          expect(repeated.ret, repeated.msg).toBe(1);
+          expect(repeated.data.solution).toEqual(saved.data.solution);
+          await page.setViewportSize({ width: 390, height: 844 });
+          await openProposalChat(page, f.member);
+          const card = page.locator('.proposal-alert:visible');
+          await expect(card).toContainText('先向内部用户开放');
+          await expect(card).not.toContainText('[lifecycle:');
+          // Wait for the messenger's slide-in transition before measuring the visible card.
+          await expect
+            .poll(() =>
+              card.evaluate((el) => {
+                const bounds = el.getBoundingClientRect();
+                return {
+                  overflow: Math.max(0, el.scrollWidth - el.clientWidth - 1),
+                  clipped: Math.max(0, bounds.right - window.innerWidth - 1, -bounds.left - 1),
+                };
+              }),
+            )
+            .toEqual({ overflow: 0, clipped: 0 });
+          await card.screenshot({ path: testInfo.outputPath('pj-auto-023-mobile.png') });
+          await card.getByRole('button', { name: '查看并评审' }).click();
+          const form = page.locator('.ivu-modal-content:visible:has(.decision-target)');
+          await form.getByText('通过', { exact: true }).click();
+          await form.getByLabel('结论与证据').fill('已核验');
+          const preview = await previewSolution(f);
+          const moved = await apiPost(
+            baseURL!,
+            '/api/project/gates/save',
+            {
+              task_id: f.taskId,
+              kind: 'solution',
+              reviewer_id: f.owner.userid,
+              revision: preview.revision,
+              preview_id: preview.preview_id,
+            },
+            f.owner.token,
+          );
+          expect(moved.ret, moved.msg).toBe(1);
+          await form.getByRole('button', { name: '确认通过' }).click();
+          await expect(form).toContainText('关卡已更新');
+          await form.getByRole('button', { name: '重新读取' }).click();
+          await expect(card).toHaveAttribute('data-state', 'reassigned');
+          await expect(card.getByRole('button', { name: '查看并评审' })).toHaveCount(0);
+          await expect.poll(async () => (await proposalMessages(f.owner)).length).toBe(1);
+          const [message] = await proposalMessages(f.owner);
+          const current = await apiGet(
+            baseURL!,
+            `/api/project/gates/alerts?message_ids=${message.id}&open=1`,
+            f.owner.token,
+          );
+          expect(current.ret, current.msg).toBe(1);
+          expect(current.data).toMatchObject([
+            { state: 'review', event: 'reassigned', snapshot: { sha256: published.sha256 } },
+          ]);
+          expect((await summary(f)).review.gates.solution).toMatchObject({
+            status: 'pending',
+            reviewer_id: f.owner.userid,
+            proposal_sha256: published.sha256,
+            decided_by: null,
+          });
+        });
       },
     );
 
