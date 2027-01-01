@@ -63,7 +63,7 @@ async function withTask(
       owner.token,
     );
     expect(members.ret, members.msg).toBe(1);
-    const name = `审核本轮交付 ${id}`;
+    const name = memberGoal ? `确认登录页灰度发布范围 ${id}` : `审核本轮交付 ${id}`;
     const task = await apiPost(
       baseURL,
       '/api/project/task/add',
@@ -283,6 +283,7 @@ async function structuredSolution(f: Fixture) {
     agent: { source_tool: 'tester', models: [] },
     background: '降低新版本的上线风险',
     recommendation: '小流量灰度',
+    decision_points: ['是否先向内部成员开放？'] as const,
     options: ['全部上线', '小流量灰度'],
     comparison: '灰度可以减少影响',
     change_scope: ['登录页面'],
@@ -882,7 +883,7 @@ test.describe(
         'PJ-AUTO-021 结构化方案退回、修订并按原文确认',
         'PJ-AUTO-021 review immutable structured proposals and reject stale decisions',
       ),
-      async ({ page }, testInfo) => {
+      async ({ page, browser }, testInfo) => {
         await withTask(async (f) => {
           await setHighRisk(f);
           const initial = await summary(f);
@@ -947,11 +948,25 @@ test.describe(
             const denied = await signedAgentPost('/api/project/gates/decide', decision, ak, sk);
             expect(denied.ret).toBe(0);
             expect(denied.msg).toContain('实际审核人');
+            const pending = (await inbox(f, f.owner, 'review')).items[0];
+            expect(pending.solution_review).toMatchObject({
+              action: 'review',
+              owner_ids: [f.owner.userid],
+              proposal_id: one.proposal_id,
+              summary: first.recommendation,
+              decision_point: first.decision_points[0],
+              waiting_since: pending.waiting_since,
+            });
+            expect(pending.task).not.toHaveProperty('delivery_gates');
+            expect(pending.solution_review).not.toHaveProperty('document');
             await uiLogin(page, f.owner.email, f.owner.password);
-            const open = page
-              .locator('.agent-workbench li')
-              .filter({ hasText: f.name })
-              .getByRole('button', { name: '查看摘要', exact: true });
+            const row = page.locator('.agent-workbench li').filter({ hasText: f.name });
+            const card = row.locator('.solution-inbox');
+            await expect(card).toContainText('等你审核方案');
+            await expect(card).toContainText(first.decision_points[0]);
+            await expect(card.locator('time')).toHaveAttribute('datetime', pending.waiting_since);
+            await row.screenshot({ path: testInfo.outputPath('pj-auto-021-inbox.png') });
+            const open = row.getByRole('button', { name: '查看摘要', exact: true });
             const panel = page.locator('.task-review-summary:visible');
             const overview = panel.locator('.proposal-overview');
             const form = page
@@ -973,11 +988,27 @@ test.describe(
             await form.getByRole('button', { name: '确认退回' }).click();
             await expect(entries.first().locator('.timeline-evidence')).toHaveText(reason);
             const rejected = (await summary(f, f.member)).review.gates.solution;
+            expect((await inbox(f, f.member, 'waiting')).items[0].solution_review).toMatchObject({
+              action: 'revise',
+              owner_ids: [f.member.userid],
+              return_reason: reason,
+              proposal_id: one.proposal_id,
+            });
             expect(rejected).toMatchObject({
               status: 'rejected',
               evidence: reason,
               proposal_id: one.proposal_id,
             });
+            const author = await browser.newPage({ baseURL });
+            try {
+              await uiLogin(author, f.member.email, f.member.password);
+              const returned = author.locator('.agent-workbench li').filter({ hasText: f.name });
+              await expect(returned.locator('.solution-inbox')).toContainText('请按意见修订方案');
+              await expect(returned.locator('.solution-inbox')).toContainText(reason);
+              await returned.screenshot({ path: testInfo.outputPath('pj-auto-021-returned.png') });
+            } finally {
+              await author.close();
+            }
             const second = {
               ...first,
               rollback: '错误率超过 1% 立即回滚',
@@ -999,6 +1030,9 @@ test.describe(
             );
             expect(stale.ret).toBe(0);
             await page.reload({ waitUntil: 'domcontentloaded' });
+            await expect(card).toContainText(second.revision_note);
+            await expect(card).not.toContainText(reason);
+            await row.screenshot({ path: testInfo.outputPath('pj-auto-021-revised.png') });
             await open.click();
             await expect(overview.locator('.feedback.response')).toContainText(
               second.revision_note,
@@ -1013,7 +1047,11 @@ test.describe(
             expect(await overview.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(
               true,
             );
+            // Keep the narrow layout and fit the entire scrollable card in the evidence image.
+            const height = await overview.evaluate((el) => el.scrollHeight + 380);
+            await page.setViewportSize({ width: 390, height });
             await overview.screenshot({ path: testInfo.outputPath('pj-auto-021-structured.png') });
+            await page.setViewportSize({ width: 390, height: 844 });
             await entries.nth(1).getByRole('button', { name: '查看该版本方案' }).click();
             const detail = page
               .locator('.ivu-modal-content:visible')
@@ -1057,6 +1095,7 @@ test.describe(
               },
             });
             expect((await submit(first, two.revision + 1)).ret).toBe(0);
+            expect((await inbox(f, f.member, 'all')).items[0].solution_review).toBeNull();
           } finally {
             const removed = await apiPost(baseURL!, '/api/token/delete', { id }, f.member.token);
             expect(removed.ret, removed.msg).toBe(1);
