@@ -8,7 +8,7 @@ load('reflect-metadata');
 const express = load('express');
 const { PaymentService } = load('./src/domain/service/payment');
 const { MockPaymentProvider } = load('./src/domain/service/paymentProvider');
-const { PaymentTransactionDO, PaymentWebhookDeliveryDO } = load('./src/domain/mapper/entity');
+const { PaymentRefundDO, PaymentTransactionDO, PaymentWebhookDeliveryDO } = load('./src/domain/mapper/entity');
 const { registerPublicPaymentGatewayRoutes } = load('./src/routes/public/paymentGateway');
 const { createInMemoryDataSource } = load('./tests/helpers/inMemoryDataSource');
 
@@ -36,6 +36,7 @@ async function main() {
   let creates = 0;
   let queries = 0;
   let providerQueries = 0;
+  let listFailureOnSecondPage = false;
   const queryPayment = provider.queryPayment.bind(provider);
   provider.queryPayment = async (...args) => {
     providerQueries++;
@@ -48,6 +49,8 @@ async function main() {
   });
   let lastRefund;
   let processingRefund;
+  let lastAuditRefund = '';
+  let auditTargetTrade = '';
   const requests = [];
   const create = provider.createPayment.bind(provider);
   provider.createPayment = async (input) => {
@@ -69,8 +72,28 @@ async function main() {
   }
   app.post('/control', async (req, res) => {
     mode = req.body.mode;
+    if (mode === 'auditPageFailure') listFailureOnSecondPage = true;
     const rows = await trades.find();
     const row = rows.find((r) => r.externalOrderId === req.body.id);
+    if (mode === 'auditListCheck') {
+      const storedMerchant = await db.getRepository(load('./src/domain/mapper/entity').PaymentMerchantDO)
+        .findOneBy({ merchantId: merchant.merchantId });
+      const checkFrom = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const checkUntil = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+      let cursor = '';
+      let matching = false;
+      let count = 0;
+      for (let page = 0; page < 10; page++) {
+        const result = await service.listTransactions(storedMerchant, {
+          changedFrom: checkFrom, changedUntil: checkUntil, limit: 100, cursor,
+        });
+        count += result.items.length;
+        matching ||= result.items.some(item => item.tradeNo === auditTargetTrade);
+        if (!result.hasMore) break;
+        cursor = result.nextCursor;
+      }
+      return res.json({ auditCount: count, auditMatch: matching, merchantRows: rows.filter(item => item.merchantId === merchant.merchantId).length });
+    }
     if (mode === 'refundProcessing') {
       processingRefund = await service.requestRefund(merchant, {
         tradeNo: row.tradeNo,
@@ -143,11 +166,63 @@ async function main() {
     }
     if (mode === 'conflict')
       await trades.update({ tradeNo: row.tradeNo }, { requestHash: 'different' });
+    if (mode === 'auditBackdate' && row) {
+      auditTargetTrade = row.tradeNo;
+      await trades.update({ tradeNo: row.tradeNo }, { updatedAt: req.body.updatedAt });
+    }
+    if (mode === 'auditNodeOnly') {
+      const created = await service.createTransaction(merchant, {
+        externalOrderId: 'node-only-' + Date.now(), amountMinor: '321', currency: 'CNY',
+        description: 'Audit fixture', idempotencyKey: 'audit-node-only-' + Date.now(),
+      });
+      await trades.update({ tradeNo: created.tradeNo }, { updatedAt: req.body.updatedAt });
+    }
+    if (mode === 'auditAlternate') {
+      const created = await service.createTransaction(alternate, {
+        externalOrderId: 'alternate-only-' + Date.now(), amountMinor: '222', currency: 'CNY',
+        description: 'Other merchant audit fixture', idempotencyKey: 'audit-alternate-' + Date.now(),
+      });
+      await trades.update({ tradeNo: created.tradeNo }, { updatedAt: req.body.updatedAt });
+    }
+    if (mode === 'auditBatch') {
+      for (let i = 0; i < 101; i++) {
+        const created = await service.createTransaction(merchant, {
+          externalOrderId: `audit-batch-${i}-${Date.now()}`, amountMinor: '200', currency: 'CNY',
+          description: 'Audit pagination fixture', idempotencyKey: `audit-batch-${Date.now()}-${i}`,
+        });
+        await trades.update({ tradeNo: created.tradeNo }, { updatedAt: req.body.updatedAt });
+      }
+    }
+    if (mode === 'auditDelete' && row) await trades.delete({ tradeNo: row.tradeNo });
+    if (mode === 'auditNodeOnlyRefund') {
+      const created = await service.createTransaction(merchant, {
+        externalOrderId: 'node-refund-only-' + Date.now(), amountMinor: '500', currency: 'CNY',
+        description: 'Audit refund fixture', idempotencyKey: 'audit-refund-only-' + Date.now(),
+      });
+      await pay(created.tradeNo);
+      const refund = await service.requestRefund(merchant, {
+        tradeNo: created.tradeNo, amountMinor: '125', idempotencyKey: 'audit-refund-' + created.tradeNo,
+      });
+      await service.queryRefund(merchant, refund.refundNo);
+      await trades.update({ tradeNo: created.tradeNo }, { updatedAt: req.body.updatedAt });
+      const refundRepository = db.getRepository(PaymentRefundDO);
+      await refundRepository.update({ refundNo: refund.refundNo }, { updatedAt: req.body.updatedAt });
+    }
+    if (mode === 'auditMatchingRefund' && row) {
+      const refund = await service.requestRefund(merchant, {
+        tradeNo: row.tradeNo, amountMinor: '25', idempotencyKey: 'audit-matching-refund-' + row.tradeNo,
+      });
+      await service.queryRefund(merchant, refund.refundNo);
+      lastAuditRefund = refund.refundNo;
+      await trades.update({ tradeNo: row.tradeNo }, { updatedAt: req.body.updatedAt });
+      await db.getRepository(PaymentRefundDO).update({ refundNo: refund.refundNo }, { updatedAt: req.body.updatedAt });
+    }
     if (mode === 'deliver') await service.deliverCallbacksOnce();
     res.json({
       creates,
       queries,
       providerQueries,
+      auditRefund: lastAuditRefund,
       count: rows.length,
       requests,
       trade: row?.tradeNo,
@@ -156,6 +231,10 @@ async function main() {
   });
   app.use((req, res, next) => {
     if (req.path.endsWith('/transactions/query')) queries++;
+    if (req.path.endsWith('/transactions/list') && listFailureOnSecondPage && req.body.cursor) {
+      listFailureOnSecondPage = false;
+      return res.sendStatus(503);
+    }
     if (req.path.endsWith('/refunds/query') && mode === 'refundOffline') return res.destroy();
     const reply = res.json.bind(res);
     if (req.path.endsWith('/transactions')) {
