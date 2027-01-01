@@ -1331,6 +1331,132 @@ test.describe(
 
     test(
       localizedTitle(
+        'PJ-AUTO-024 方案待办按当前处理人分流并在通过后清空',
+        'PJ-AUTO-024 route proposal queues by current handler and clear them after approval',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          const bench = page.locator('.agent-workbench');
+          const queues = bench.getByRole('group', { name: '方案待办' });
+          const mine = queues.getByRole('button', { name: /等我处理/ });
+          const others = queues.getByRole('button', { name: /等他人处理/ });
+          const row = bench.locator('li').filter({ hasText: f.name });
+          const refresh = () => bench.getByRole('button', { name: '刷新', exact: true }).click();
+          const checkQueue = async (
+            who: RegisteredUser,
+            queue: 'mine' | 'others',
+            actor: number,
+          ) => {
+            const result = await inbox(f, who, 'solution_' + queue);
+            expect(result).toMatchObject({
+              solution_counts: {
+                mine: Number(queue === 'mine'),
+                others: Number(queue === 'others'),
+              },
+              total: 1,
+              last_page: 1,
+              page: 1,
+            });
+            const card = result.items[0].solution_review;
+            expect(card).toMatchObject({ queue, owner_ids: [actor] });
+            expect(card.waiting_seconds).toBe(
+              Math.floor((Date.parse(result.server_time) - Date.parse(card.waiting_since)) / 1000),
+            );
+            expect(card).not.toHaveProperty('document');
+            return card;
+          };
+          const decide = async (revision: number, status: 'approved' | 'rejected') => {
+            const result = await apiPost(
+              baseURL!,
+              '/api/project/gates/decide',
+              {
+                task_id: f.taskId,
+                kind: 'solution',
+                revision,
+                status,
+                evidence: status === 'approved' ? '已核对回退条件' : '请补充回退条件',
+              },
+              f.member.token,
+            );
+            expect(result.ret, result.msg).toBe(1);
+          };
+          expect((await checkQueue(f.owner, 'mine', f.owner.userid)).action).toBe(
+            'submit_solution',
+          );
+          await uiLogin(page, f.owner.email, f.owner.password);
+          await expect(mine).toContainText('1');
+          await mine.click();
+          await expect(mine).toHaveAttribute('aria-pressed', 'true');
+          await expect(row).toContainText('请提交评审方案');
+          await publishSolution(f, '先向内部成员开放');
+          const first = await submitSolution(f, await previewSolution(f));
+          expect(first.ret, first.msg).toBe(1);
+          const assigned = await checkQueue(f.owner, 'others', f.member.userid);
+          expect(assigned.action).toBe('review');
+          expect(await checkQueue(f.member, 'mine', f.member.userid)).toMatchObject({
+            revision: assigned.revision,
+            waiting_since: assigned.waiting_since,
+          });
+          await refresh();
+          await expect(mine).toContainText('0');
+          await expect(bench).toContainText('当前分类暂无事项');
+          await expect(row).toHaveCount(0);
+          await others.click();
+          await expect(others).toHaveAttribute('aria-pressed', 'true');
+          await expect(row).toContainText('等待审核方案');
+          await expect(row.locator('.solution-step time')).toHaveAttribute(
+            'datetime',
+            assigned.waiting_since,
+          );
+          await expect(row).toContainText('先向内部成员开放');
+          await bench.screenshot({ path: testInfo.outputPath('pj-auto-024-others.png') });
+
+          await decide(assigned.revision, 'rejected');
+          const returned = await checkQueue(f.owner, 'mine', f.owner.userid);
+          expect(returned).toMatchObject({ action: 'revise', return_reason: '请补充回退条件' });
+          expect((await inbox(f, f.member, 'solution_mine')).total).toBe(0);
+          await refresh();
+          await expect(others).toContainText('0');
+          await expect(bench).toContainText('当前分类暂无事项');
+          await page.setViewportSize({ width: 390, height: 844 });
+          await mine.click();
+          await expect(row).toContainText('请按意见修订方案');
+          await expect(row).toContainText('请补充回退条件');
+          await expect(row.locator('.solution-step time')).toHaveAttribute(
+            'datetime',
+            returned.waiting_since,
+          );
+          expect(
+            await queues.evaluate((el) => el.scrollWidth - el.clientWidth),
+          ).toBeLessThanOrEqual(1);
+          await bench.screenshot({ path: testInfo.outputPath('pj-auto-024-mine-mobile.png') });
+
+          await publishSolution(f, '错误率超过 1% 时回退');
+          const revised = await submitSolution(f, await previewSolution(f));
+          expect(revised.ret, revised.msg).toBe(1);
+          const review = await checkQueue(f.member, 'mine', f.member.userid);
+          expect(review.revision).toBeGreaterThan(returned.revision);
+          await decide(review.revision, 'approved');
+          const done = await inbox(f, f.owner, 'solution_mine');
+          expect(done).toMatchObject({
+            solution_counts: { mine: 0, others: 0 },
+            total: 0,
+            items: [],
+          });
+          await refresh();
+          await expect(mine).toContainText('0');
+          await expect(bench).toContainText('当前分类暂无事项');
+          await bench.getByRole('button', { name: '查看全部' }).click();
+          await expect(row).toBeVisible();
+          await expect(queues).toHaveCount(0);
+          await expect(row.locator('.solution-inbox')).toHaveCount(0);
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
         'PJ-AUTO-020 多轮方案评审查看对应版本快照',
         'PJ-AUTO-020 review each solution version from the multi-round timeline',
       ),
