@@ -41,6 +41,7 @@ const cases = [
     'Deduplicate renewals and accumulate entitlement time',
   ],
   ['011', 'Audit', '新订单履约核对与差异恢复', 'Audit order grants and resolve differences'],
+  ['012', 'GatewayAudit', 'Node 商户明细双向核对', 'Reconcile Node merchant records both ways'],
 ];
 
 test('FIN-E2E-008 支付返回页和订单详情自动轮询只读本地订单', async ({ page, baseURL }) => {
@@ -132,6 +133,48 @@ test('FIN-E2E-011 管理员查看履约核对差异与原订单', async ({ page,
   await expect(page).toHaveURL(/\/admin\/entitlement\/topup\/payment\/fin-resolved/);
 });
 
+test('FIN-E2E-012 管理员能够查看 Node 独有交易与 Router 订单差异', async ({ page, baseURL }) => {
+  test.skip(!baseURL, 'ROUTER_WEB_URL not configured');
+  const user = { id: 'audit-admin', username: 'auditor', role: 10, status: 1, token: 'test-token' };
+  await page.addInitScript((profile) => {
+    localStorage.setItem('user', JSON.stringify(profile));
+    localStorage.setItem('i18nextLng', 'zh');
+  }, user);
+  await page.route('**/api/**', (route) => route.fulfill({ json: { success: true, data: {} } }));
+  await page.route('**/api/v1/public/user/self', (route) =>
+    route.fulfill({ json: { success: true, data: user } }),
+  );
+  await page.route('**/api/v1/admin/flow/payment/audit**', (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        data: {
+          summary: { enabled_at: 1798646400, from_at: 1798646400, through: 1798732800, checked_at: 1798733160 },
+          merchant_audit: {
+            transaction: { id: 'transaction', enabled_at: 1798646400, through: 1798732800, checked_at: 1798733160, failed_at: 0 },
+            refund: { id: 'refund', enabled_at: 1798646400, through: 1798732800, checked_at: 0, failed_at: 0 },
+          },
+          open: 2,
+          total: 2,
+          items: [
+            { order_id: '', resource_type: 'transaction', record_id: 'node-trade-only', reason: 'node_only_transaction', evidence: 'Node transaction has no matching Router order', detected_at: 1798733160, resolved_at: 0 },
+            { order_id: 'router-order-only', resource_type: 'transaction', record_id: 'node-trade-missing', reason: 'router_transaction_missing_node', evidence: 'Router trade is absent from Node', detected_at: 1798733160, resolved_at: 0 },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/admin/finance?tab=records&flow=audit');
+  const transactionScan = page.locator('.ant-tag').filter({ hasText: '交易明细' });
+  const refundScan = page.locator('.ant-tag').filter({ hasText: '退款明细' });
+  await expect(transactionScan).toContainText('已检查');
+  await expect(refundScan).toContainText('待检查');
+  await expect(page.getByText('node-trade-only', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'node-trade-only' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'router-order-only' })).toBeVisible();
+  await expect(page.getByText('Node 有交易，Router 无订单', { exact: true })).toBeVisible();
+});
+
 async function paymentSource(project: 'router' | 'node', marker: string) {
   const variable = `${project.toUpperCase()}_REPO_PATH`;
   const checkout = process.env[variable]?.trim();
@@ -176,30 +219,36 @@ for (const [id, scenario, zh, en] of cases) {
           },
         }),
       );
-      const { stdout } = await promisify(execFile)(
-        'go',
-        [
-          'test',
-          '-overlay',
-          overlay,
-          '-v',
-          '-count=1',
-          '-run',
-          `^${testName}$`,
-          './internal/admin/controller',
-        ],
-        {
-          cwd: router,
-          timeout: 120_000,
-          env: {
-            ...process.env,
-            NODE_ENV: 'test',
-            APP_CONFIG_PATH: config,
-            CASHIER_NODE_ROOT: node,
-            CASHIER_NODE_FIXTURE: join(helpers, recoveryOnly ? 'cashier.cjs' : 'checkout.cjs'),
+      let stdout = '';
+      try {
+        ({ stdout } = await promisify(execFile)(
+          'go',
+          [
+            'test',
+            '-overlay',
+            overlay,
+            '-v',
+            '-count=1',
+            '-run',
+            `^${testName}$`,
+            './internal/admin/controller',
+          ],
+          {
+            cwd: router,
+            timeout: 120_000,
+            env: {
+              ...process.env,
+              NODE_ENV: 'test',
+              APP_CONFIG_PATH: config,
+              CASHIER_NODE_ROOT: node,
+              CASHIER_NODE_FIXTURE: join(helpers, recoveryOnly ? 'cashier.cjs' : 'checkout.cjs'),
+            },
           },
-        },
-      );
+        ));
+      } catch (error) {
+        const failure = error as Error & { stdout?: string; stderr?: string };
+        throw new Error([failure.message, failure.stdout, failure.stderr].filter(Boolean).join('\n'));
+      }
       expect(stdout).toContain(`--- PASS: ${testName}`);
     } finally {
       await rm(work, { recursive: true, force: true });

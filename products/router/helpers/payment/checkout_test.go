@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/yeying-community/router/internal/admin/model"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 type checkoutFixture struct {
@@ -32,6 +34,10 @@ type checkoutFixture struct {
 }
 type checkoutEvidence struct {
 	Trade                                               string
+	AuditRefund                                         string
+	AuditCount                                          int
+	AuditMatch                                          bool
+	MerchantRows                                        int
 	Creates, Count, Delivered, Queries, ProviderQueries int
 	Requests                                            []struct {
 		Body  map[string]any
@@ -71,7 +77,7 @@ func newCheckoutFixture(t *testing.T) *checkoutFixture {
 	config.ServerAddress = server.URL
 	path := filepath.Join(t.TempDir(), "orders.db") + "?_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"
 	open := func() *gorm.DB {
-		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 		mustCheckout(t, err)
 		conn, err := db.DB()
 		mustCheckout(t, err)
@@ -94,11 +100,19 @@ func newCheckoutFixture(t *testing.T) *checkoutFixture {
 }
 
 func (f *checkoutFixture) control(mode, id string) checkoutEvidence {
+	return f.controlAt(mode, id, "")
+}
+
+func (f *checkoutFixture) controlAt(mode, id, updatedAt string) checkoutEvidence {
 	f.t.Helper()
-	body, _ := json.Marshal(map[string]string{"mode": mode, "id": id})
+	body, _ := json.Marshal(map[string]string{"mode": mode, "id": id, "updatedAt": updatedAt})
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Post(f.url+"/control", "application/json", bytes.NewReader(body))
 	mustCheckout(f.t, err)
 	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		payload, _ := io.ReadAll(resp.Body)
+		f.t.Fatalf("Node control returned HTTP %d: %s", resp.StatusCode, payload)
+	}
 	var evidence checkoutEvidence
 	mustCheckout(f.t, json.NewDecoder(resp.Body).Decode(&evidence))
 	return evidence
@@ -157,7 +171,7 @@ func TestCashierAudit(t *testing.T) {
 	f := newCheckoutFixture(t)
 	f.api.GET("/audit", flow.GetFulfillmentAudit)
 	start := time.Now().Unix() - 60
-	mustCheckout(t, f.db.AutoMigrate(&model.NodeAuditState{}, &model.NodeAuditIssue{}))
+	mustCheckout(t, f.db.AutoMigrate(&model.NodeAuditState{}, &model.NodeAuditIssue{}, &model.NodeMerchantRecord{}, &model.NodeGatewayAuditCheckpoint{}, &model.NodeMerchantAuditIssue{}))
 	mustCheckout(t, f.db.Create(&model.NodeAuditState{ID: 1, EnabledAt: start, Through: start}).Error)
 	for _, buyer := range []string{"balance", "package"} {
 		client := "pc"
@@ -217,6 +231,156 @@ func TestCashierAudit(t *testing.T) {
 	audit(4, "open", 0)
 	audit(4, "resolved", 2)
 	f.credits(balance, 1)
+}
+
+func TestCashierGatewayAudit(t *testing.T) {
+	f := newCheckoutFixture(t)
+	mustCheckout(t, f.db.AutoMigrate(&model.NodeAuditState{}, &model.NodeAuditIssue{}, &model.NodeMerchantRecord{}, &model.NodeGatewayAuditCheckpoint{}, &model.NodeMerchantAuditIssue{}))
+	start := time.Now().Unix() - 3600
+	mustCheckout(t, f.db.Create(&model.NodeAuditState{ID: 1, EnabledAt: start, Through: start}).Error)
+	for _, kind := range []string{"transaction", "refund"} {
+		mustCheckout(t, f.db.Create(&model.NodeGatewayAuditCheckpoint{ID: kind, EnabledAt: start, Through: start}).Error)
+	}
+
+	order := f.create("audit-mismatch", "pc")
+	f.control("pay", order.Id)
+	backdated := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339Nano)
+	backdatedUnix := time.Now().Unix() - 600
+	backdateResult := f.controlAt("auditBackdate", order.Id, backdated)
+	if backdateResult.Trade != order.ProviderOrderID {
+		t.Fatalf("Node backdate trade=%q, Router trade=%q", backdateResult.Trade, order.ProviderOrderID)
+	}
+	// This real Node merchant transaction has no corresponding Router order.
+	f.controlAt("auditNodeOnly", "", backdated)
+	f.controlAt("auditNodeOnlyRefund", "", backdated)
+	f.controlAt("auditAlternate", "", backdated)
+	refundControl := f.controlAt("auditMatchingRefund", order.Id, backdated)
+	f.controlAt("auditBatch", "", backdated)
+	listCheck := f.controlAt("auditListCheck", "", "")
+	if !listCheck.AuditMatch {
+		t.Fatalf("Node merchant listing omitted the Router trade among %d of %d merchant rows", listCheck.AuditCount, listCheck.MerchantRows)
+	}
+	mustCheckout(t, f.db.Model(&model.TopupOrder{}).Where("id=?", order.Id).Updates(map[string]any{
+		"status": model.TopupOrderStatusPending, "amount": 2, "created_at": backdatedUnix,
+	}).Error)
+	mustCheckout(t, f.db.Create(&model.NodeRefundEvent{
+		MerchantID: config.TopUpNodeMerchantID, RefundNo: refundControl.AuditRefund,
+		TradeNo: "conflicting-trade", AmountMinor: 999, State: "verified", Gateway: model.NodePaymentProviderName(),
+		CreatedAt: backdatedUnix, UpdatedAt: backdatedUnix,
+	}).Error)
+
+	routerOrder := f.create("audit-router-only", "pc")
+	f.control("auditDelete", routerOrder.Id)
+	mustCheckout(t, f.db.Model(&model.TopupOrder{}).Where("id=?", routerOrder.Id).Updates(map[string]any{
+		"created_at": backdatedUnix, "updated_at": backdatedUnix,
+	}).Error)
+
+	beforeReadOnlyAudit := f.order("audit-mismatch")
+	f.control("auditPageFailure", "")
+	now := time.Now().Unix()
+	if err := model.RunNodeGatewayAudit(f.second, now); err == nil {
+		t.Fatal("expected transaction pagination to fail")
+	}
+	var transactions, refunds model.NodeGatewayAuditCheckpoint
+	mustCheckout(t, f.db.First(&transactions, "id=?", "transaction").Error)
+	mustCheckout(t, f.db.First(&refunds, "id=?", "refund").Error)
+	if transactions.Through != start || transactions.FailedAt != now || refunds.Through <= start || refunds.FailedAt != 0 {
+		t.Fatalf("failed transaction scan changed independent checkpoints: tx=%+v refund=%+v", transactions, refunds)
+	}
+	if err := model.RunNodeGatewayAudit(f.second, now+60); err != nil {
+		t.Fatal(err)
+	}
+	var savedCount int64
+	mustCheckout(t, f.db.Model(&model.NodeMerchantRecord{}).Where("resource_type=?", "transaction").Count(&savedCount).Error)
+	var snapshot model.NodeMerchantRecord
+	mustCheckout(t, f.db.Where("resource_type=? AND record_id=?", "transaction", order.ProviderOrderID).Take(&snapshot).Error)
+	var mismatch model.NodeMerchantAuditIssue
+	mustCheckout(t, f.db.Where("resource_type=? AND record_id=? AND reason=?", "transaction", order.ProviderOrderID, "transaction_status").Take(&mismatch).Error)
+	var amountMismatch model.NodeMerchantAuditIssue
+	mustCheckout(t, f.db.Where("resource_type=? AND record_id=? AND reason=?", "transaction", order.ProviderOrderID, "transaction_amount").Take(&amountMismatch).Error)
+	var nodeOnly model.NodeMerchantAuditIssue
+	mustCheckout(t, f.db.Where("reason=?", "node_only_transaction").Take(&nodeOnly).Error)
+	var refundOnly model.NodeMerchantAuditIssue
+	mustCheckout(t, f.db.Where("reason=?", "node_refund_without_router_event").Take(&refundOnly).Error)
+	var routerIssue model.NodeMerchantAuditIssue
+	mustCheckout(t, f.db.Where("order_id=? AND reason=?", routerOrder.Id, "router_transaction_missing_node").Take(&routerIssue).Error)
+	var refundTradeMismatch model.NodeMerchantAuditIssue
+	mustCheckout(t, f.db.Where("record_id=? AND reason=?", refundControl.AuditRefund, "refund_trade_number").Take(&refundTradeMismatch).Error)
+	var refundAmountMismatch model.NodeMerchantAuditIssue
+	mustCheckout(t, f.db.Where("record_id=? AND reason=?", refundControl.AuditRefund, "refund_amount").Take(&refundAmountMismatch).Error)
+	if mismatch.ResolvedAt != 0 || amountMismatch.ResolvedAt != 0 || nodeOnly.ResolvedAt != 0 || refundOnly.ResolvedAt != 0 || routerIssue.ResolvedAt != 0 || refundTradeMismatch.ResolvedAt != 0 || refundAmountMismatch.ResolvedAt != 0 {
+		t.Fatal("audit did not preserve open discrepancies")
+	}
+	afterReadOnlyAudit := f.order("audit-mismatch")
+	if beforeReadOnlyAudit.Status != afterReadOnlyAudit.Status || beforeReadOnlyAudit.Amount != afterReadOnlyAudit.Amount || beforeReadOnlyAudit.NodeRefundedMinor != afterReadOnlyAudit.NodeRefundedMinor {
+		t.Fatal("merchant reconciliation changed payment order state")
+	}
+	mustCheckout(t, f.db.Model(&model.TopupOrder{}).Where("id=?", order.Id).UpdateColumns(map[string]any{
+		"status": model.TopupOrderStatusPaid, "amount": 1, "node_refunded_minor": 25, "node_refund_state": "refund_partial", "updated_at": now - 480,
+	}).Error)
+	mustCheckout(t, f.db.Model(&model.NodeRefundEvent{}).Where("merchant_id=? AND refund_no=?", config.TopUpNodeMerchantID, refundControl.AuditRefund).UpdateColumns(map[string]any{
+		"trade_no": order.ProviderOrderID, "amount_minor": 25, "updated_at": now - 480,
+	}).Error)
+	if err := model.RunNodeGatewayAudit(f.second, now+120); err != nil {
+		t.Fatal(err)
+	}
+	mustCheckout(t, f.db.First(&refundTradeMismatch, "record_id=? AND reason=?", refundControl.AuditRefund, "refund_trade_number").Error)
+	mustCheckout(t, f.db.First(&refundAmountMismatch, "record_id=? AND reason=?", refundControl.AuditRefund, "refund_amount").Error)
+	if refundTradeMismatch.ResolvedAt == 0 || refundAmountMismatch.ResolvedAt == 0 {
+		t.Fatal("corrected refund evidence was not marked resolved")
+	}
+	mustCheckout(t, f.db.First(&mismatch, "resource_type=? AND record_id=? AND reason=?", "transaction", order.ProviderOrderID, "transaction_status").Error)
+	mustCheckout(t, f.db.First(&amountMismatch, "resource_type=? AND record_id=? AND reason=?", "transaction", order.ProviderOrderID, "transaction_amount").Error)
+	if mismatch.ResolvedAt == 0 || amountMismatch.ResolvedAt == 0 {
+		currentOrder := f.order("audit-mismatch")
+		t.Fatalf("corrected payment evidence was not marked resolved: status=%s amount=%v refunded=%d state=%s mismatch=%+v amountMismatch=%+v", currentOrder.Status, currentOrder.Amount, currentOrder.NodeRefundedMinor, currentOrder.NodeRefundState, mismatch, amountMismatch)
+	}
+	f.api.GET("/audit", flow.GetFulfillmentAudit)
+	var auditReport struct {
+		Success bool
+		Data    struct {
+			Open         int
+			Total        int
+			Items        []model.NodeAuditIssueView
+			MerchantAudit map[string]model.NodeGatewayAuditCheckpoint `json:"merchant_audit"`
+		}
+	}
+	response := httptest.NewRecorder()
+	f.api.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/audit?status=open&page_size=100", nil))
+	mustCheckout(t, json.Unmarshal(response.Body.Bytes(), &auditReport))
+	if !auditReport.Success || auditReport.Data.Open < 100 {
+		t.Fatalf("admin payment audit did not include merchant differences: %+v", auditReport.Data)
+	}
+	if auditReport.Data.MerchantAudit["transaction"].CheckedAt == 0 || auditReport.Data.MerchantAudit["refund"].CheckedAt == 0 {
+		t.Fatalf("admin payment audit omitted independent merchant scan status: %+v", auditReport.Data.MerchantAudit)
+	}
+	foundNodeOnly := false
+	pages := (auditReport.Data.Total + 99) / 100
+	for page := 1; page <= pages && !foundNodeOnly; page++ {
+		response = httptest.NewRecorder()
+		f.api.ServeHTTP(response, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/audit?status=open&page_size=100&page=%d", page), nil))
+		mustCheckout(t, json.Unmarshal(response.Body.Bytes(), &auditReport))
+		for _, issue := range auditReport.Data.Items {
+			if issue.Reason == "node_only_transaction" {
+				foundNodeOnly = issue.ResourceType == "transaction" && issue.OrderID == "" && issue.RecordID != ""
+			}
+		}
+	}
+	if !foundNodeOnly {
+		t.Fatal("admin audit did not expose a Node-only transaction identifier")
+	}
+	var duplicateCount int64
+	mustCheckout(t, f.db.Model(&model.NodeMerchantAuditIssue{}).Where("record_id=? AND reason=?", nodeOnly.RecordID, nodeOnly.Reason).Count(&duplicateCount).Error)
+	if duplicateCount != 1 {
+		t.Fatalf("overlap scan created %d duplicate discrepancies", duplicateCount)
+	}
+	checkpoints, _, err := model.NodeGatewayAuditSummary(f.db)
+	mustCheckout(t, err)
+	for _, checkpoint := range checkpoints {
+		if checkpoint.Through <= start || checkpoint.FailedAt != 0 {
+			t.Fatalf("checkpoint did not finish: %+v", checkpoint)
+		}
+	}
 }
 
 func TestCashierRenew(t *testing.T) {
