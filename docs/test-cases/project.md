@@ -11,7 +11,7 @@
 
 | 模块 | 用例数 | 已实现 | 待实现 |
 | --- | --- | --- | --- |
-| 一、鉴权与会话守卫 | 22 | 22 | 0 |
+| 一、鉴权与会话守卫 | 20 | 20 | 0 |
 | 二、仪表盘 | 11 | 11 | 0 |
 | 三、导航与 SPA 布局 | 7 | 7 | 0 |
 | 四、项目管理 | 15 | 15 | 0 |
@@ -29,7 +29,7 @@
 | 十六、搜索 | 4 | 4 | 0 |
 | 十七、系统、健康与错误异常 | 6 | 6 | 0 |
 | 十八、Agent 协作与自动化配置 | 20 | 20 | 0 |
-| **合计** | **175** | **175** | **0** |
+| **合计** | **173** | **173** | **0** |
 
 ---
 
@@ -197,34 +197,6 @@
   2. 观察表单
 - 预期结果:出现"确认密码"输入框;当系统需要邀请码时出现邀请码输入框
 
-### PJ-018 钱包 SIWE challenge 返回挑战与 nonce
-- 优先级:P1
-- 类型:API
-- 状态:✅ 已实现 — products/project/tests/auth-session-p1.spec.ts
-- 前置条件:钱包登录已启用
-- 步骤:
-  1. `POST api/public/auth/challenge`,传入合法 `0x` 地址(40 位 hex)与 `chain_id`
-- 预期结果:`ret=1`,`data` 含 `challenge`(SIWE 文本)、`nonce`、`expires_at`;非法地址返回 HTTP 422 `钱包地址格式无效`
-
-### PJ-019 钱包 SIWE verify 签名不匹配被拒
-- 优先级:P1
-- 类型:API
-- 状态:✅ 已实现 — products/project/tests/auth-session-p1.spec.ts
-- 前置条件:已获取 challenge
-- 步骤:
-  1. 用另一把私钥对 challenge 签名
-  2. `POST api/public/auth/verify` 提交 address + 该签名
-- 预期结果:`ret=0`,`data.code=wallet_signature_mismatch`(`钱包签名地址不匹配`)
-
-### PJ-020 首次钱包登录要求补全邮箱
-- 优先级:P1
-- 类型:API
-- 状态:✅ 已实现 — products/project/tests/auth-session-p1.spec.ts
-- 前置条件:全新钱包地址,签名合法
-- 步骤:
-  1. 完成 challenge→verify(合法签名)
-- 预期结果:`ret=0`,`data.code=wallet_email_required`,返回 `setup_token`,提示先设置并验证邮箱
-
 ### PJ-021 passport 登录会话创建(未配置降级)
 - 优先级:P1
 - 类型:API
@@ -242,6 +214,18 @@
 - 步骤:
   1. `GET api/passport/login/status?session_id=<id>`
 - 预期结果:待确认时 `ret=1` `data.status=pending`;过期 `data.code=expired`;确认后 `data.status=approved` 且含 `token`
+
+### PJ-142 首次 Wallet Identity 登录创建 Project 账号并在重复登录时复用
+- 优先级:P0
+- 类型:E2E local
+- 状态:✅ 已实现 — products/project/tests/wallet-identity-login.spec.ts
+- 前置条件:Tester 本地源码模式已启动隔离 Project、Node、Mailpit 和真实 Wallet 扩展；Project 与 Node 均使用回环地址。测试使用随机钱包身份、账号、邮箱和用户名。
+- 步骤:
+  1. 在真实 Wallet 扩展中创建钱包和 Wallet Identity。
+  2. 通过本地 Node 完成钱包地址绑定，并经 Mailpit 完成邮箱、用户名和头像凭证验证。
+  3. 通过真实 Wallet Identity presentation 调用 Project 的 `identity/login/session` 和 `identity/login/verify`。
+  4. 使用同一 DID 和钱包地址再次创建登录会话并完成 presentation 登录。
+- 预期结果:首次登录返回 Project token 并自动创建账号，返回的 DID 和钱包地址与 presentation 一致；能够查询到钱包绑定；重复登录成功且复用首次登录的 `userid`。该用例禁止连接生产 Node 或真实邮箱，核心凭证链路不使用 stub。
 
 ---
 

@@ -647,7 +647,7 @@ test.describe(
             f.owner.token,
           );
           expect(updated.ret, updated.msg).toBe(1);
-          await save.click();
+          // The stale form is disabled as soon as the newer task revision loads.
           await expect(modal.getByText('任务版本已更新，请刷新后重试')).toBeVisible();
           await expect(save).toBeDisabled();
           expect((await summary(f)).budget.limits).toMatchObject({

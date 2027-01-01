@@ -1,30 +1,22 @@
 /**
  * project — authentication & session (P1).
  *
- * Covers PJ-007, PJ-008, PJ-010, PJ-014, PJ-016, PJ-017(UI),
- * PJ-018, PJ-019, PJ-020, PJ-021.
+ * Covers PJ-007, PJ-008, PJ-010, PJ-014, PJ-016, PJ-017(UI), PJ-021.
  *
  * Auth strategy mirrors the P0 auth spec: throwaway accounts registered over the
  * open registration path yield a usable, non-captcha-locked token immediately.
- * Wallet SIWE cases drive the real challenge/verify endpoints and sign with
- * ethers; they only assert the challenge/verify *shapes* (a first wallet login
- * intentionally stops at the email-setup gate, which is the documented contract).
  *
  * Env vars consumed:
  *   - PROJECT_BASE_URL
  */
 import { localizedTitle } from '../../../shared/title';
-import { request } from '@playwright/test';
-import { Wallet } from 'ethers';
 import { test, expect, baseURLFor } from '../fixtures';
 import { registerUser, loginPassword, apiGet, apiPost } from '../helpers/api';
-import { uiLogin } from '../helpers/session';
 
 const baseURL = baseURLFor('project');
 
-// Registration and first-time wallet verify both insert into the shared
-// notification dialog, which can trip a MySQL deadlock when many accounts are
-// created concurrently across workers. Retry those raw calls on that transient.
+// Registration inserts into the shared notification dialog, which can trip a
+// MySQL deadlock when many accounts are created concurrently across workers.
 const isDeadlock = (msg?: string) => /deadlock|serialization/i.test(msg ?? '');
 async function retryOnDeadlock<T extends { ret: number; msg: string }>(fn: () => Promise<T>): Promise<T> {
   let body = await fn();
@@ -109,71 +101,6 @@ test.describe(localizedTitle("【鉴权与会话守卫】项目认证与会话�
 
     const after = await apiGet(baseURL!, '/api/users/info', user.token);
     expect(after.ret).toBe(-1);
-  });
-
-  // PJ-018 钱包 SIWE challenge 返回挑战与 nonce
-  test(localizedTitle("【鉴权与会话守卫 / API】 PJ-018 钱包 SIWE challenge 返回挑战与 nonce", "PJ-018 wallet SIWE challenge returns the challenge, nonce and expiry"), async () => {
-    const wallet = Wallet.createRandom();
-    const ok = await apiPost(baseURL!, '/api/public/auth/challenge', {
-      address: wallet.address,
-      chain_id: '1',
-    });
-    expect(ok.ret).toBe(1);
-    for (const key of ['challenge', 'nonce', 'expires_at']) {
-      expect(ok.data, `challenge missing ${key}`).toHaveProperty(key);
-    }
-    expect(typeof ok.data.challenge).toBe('string');
-    // The server echoes the address lower-cased in the SIWE message.
-    expect(ok.data.challenge.toLowerCase()).toContain(wallet.address.toLowerCase());
-
-    // An invalid address is rejected with HTTP 422.
-    const ctx = await request.newContext({ baseURL: baseURL! });
-    try {
-      const res = await ctx.post('/api/public/auth/challenge', {
-        headers: { 'Content-Type': 'application/json' },
-        data: { address: '0xbad' },
-      });
-      expect(res.status()).toBe(422);
-    } finally {
-      await ctx.dispose();
-    }
-  });
-
-  // PJ-019 钱包 SIWE verify 签名不匹配被拒
-  test(localizedTitle("【鉴权与会话守卫 / API】 PJ-019 钱包 SIWE verify 签名不匹配被拒", "PJ-019 wallet SIWE verify rejects a signature from the wrong key"), async () => {
-    const claimed = Wallet.createRandom();
-    const other = Wallet.createRandom();
-    const ch = await apiPost(baseURL!, '/api/public/auth/challenge', { address: claimed.address, chain_id: '1' });
-    expect(ch.ret).toBe(1);
-    // Sign the challenge with a DIFFERENT key so the recovered address mismatches.
-    const signature = await other.signMessage(ch.data.challenge);
-    const verify = await apiPost(baseURL!, '/api/public/auth/verify', {
-      address: claimed.address,
-      chain_id: '1',
-      signature,
-    });
-    expect(verify.ret).toBe(0);
-    expect(verify.data.code).toBe('wallet_signature_mismatch');
-  });
-
-  // PJ-020 首次钱包登录要求补全邮箱
-  test(localizedTitle("【鉴权与会话守卫 / API】 PJ-020 首次钱包登录要求补全邮箱", "PJ-020 first wallet login with a valid signature requires email setup"), async () => {
-    const verify = await retryOnDeadlock(async () => {
-      const wallet = Wallet.createRandom();
-      const ch = await apiPost(baseURL!, '/api/public/auth/challenge', { address: wallet.address, chain_id: '1' });
-      expect(ch.ret).toBe(1);
-      const signature = await wallet.signMessage(ch.data.challenge);
-      return apiPost(baseURL!, '/api/public/auth/verify', {
-        address: wallet.address,
-        chain_id: '1',
-        signature,
-      });
-    });
-    // A brand-new wallet is valid but has no email yet -> setup gate.
-    expect(verify.ret).toBe(0);
-    expect(verify.data.code).toBe('wallet_email_required');
-    expect(typeof verify.data.setup_token).toBe('string');
-    expect(verify.data.setup_token.length).toBeGreaterThan(0);
   });
 
   // PJ-021 passport 登录会话创建
