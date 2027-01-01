@@ -10,6 +10,7 @@ const { PaymentService } = load('./src/domain/service/payment');
 const { MockPaymentProvider } = load('./src/domain/service/paymentProvider');
 const { PaymentRefundDO, PaymentTransactionDO, PaymentWebhookDeliveryDO } = load('./src/domain/mapper/entity');
 const { registerPublicPaymentGatewayRoutes } = load('./src/routes/public/paymentGateway');
+const authenticateToken = load('./src/middleware/authMiddleware').default;
 const { createInMemoryDataSource } = load('./tests/helpers/inMemoryDataSource');
 
 async function main() {
@@ -30,6 +31,7 @@ async function main() {
   });
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', authenticateToken);
   const trades = db.getRepository(PaymentTransactionDO);
   const events = db.getRepository(PaymentWebhookDeliveryDO);
   let mode = '';
