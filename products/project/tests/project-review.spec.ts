@@ -119,6 +119,60 @@ async function setHighRisk(f: Fixture) {
   expect(plan.ret, plan.msg).toBe(1);
 }
 
+async function publishSolution(f: Fixture, title: string) {
+  const dialog = await apiGet(
+    baseURL!,
+    `/api/project/task/dialog?task_id=${f.taskId}`,
+    f.owner.token,
+  );
+  expect(dialog.ret, dialog.msg).toBe(1);
+  const body = `**推荐方案** ${title}\n\n**验收标准**\n- 能够核对评审依据`;
+  const lifecycleVersion = createHash('sha256').update(body).digest('hex').slice(0, 16);
+  const content = `${body}\n\n[lifecycle:${f.taskId}:solution:${lifecycleVersion}]`;
+  const sent = await apiPost(
+    baseURL!,
+    '/api/dialog/msg/sendtext',
+    { dialog_id: Number(dialog.data.dialog_id), text: content, text_type: 'md' },
+    f.owner.token,
+  );
+  expect(sent.ret, sent.msg).toBe(1);
+  const sha256 = createHash('sha256').update(`${f.name}\n${content}`).digest('hex');
+  return {
+    source: 'lifecycle_message',
+    source_message_id: Number(sent.data.id),
+    content,
+    lifecycle_version: lifecycleVersion,
+    sha256,
+    proposal_version: sha256.slice(0, 16),
+  };
+}
+
+async function previewSolution(f: Fixture) {
+  const result = await apiGet(
+    baseURL!,
+    `/api/project/gates/preview?task_id=${f.taskId}`,
+    f.owner.token,
+  );
+  expect(result.ret, result.msg).toBe(1);
+  expect(result.data.preview_id).toMatch(/^[0-9a-f]{64}$/);
+  return result.data;
+}
+
+async function submitSolution(f: Fixture, preview: { revision: number; preview_id: string }) {
+  return apiPost(
+    baseURL!,
+    '/api/project/gates/save',
+    {
+      task_id: f.taskId,
+      kind: 'solution',
+      reviewer_id: f.member.userid,
+      revision: preview.revision,
+      preview_id: preview.preview_id,
+    },
+    f.owner.token,
+  );
+}
+
 async function taskPanel(page: Page, f: Fixture) {
   await page.goto(`/manage/project/${f.projectId}`, { waitUntil: 'domcontentloaded' });
   const row = page
@@ -264,7 +318,15 @@ test.describe(
             can_approve: false,
             blocker: 'evidence',
           });
-          expect((await inbox(f, f.owner, 'waiting')).total).toBe(0);
+          expect(initial.review.next_step).toMatchObject({
+            action: 'submit_solution',
+            owner_ids: [f.owner.userid],
+          });
+          expect((await inbox(f, f.owner, 'auto')).items[0]).toMatchObject({
+            needs_proposal: true,
+            reviews: [],
+          });
+          expect((await inbox(f, f.owner, 'review')).total).toBe(0);
           expect((await inbox(f, f.member, 'all')).total).toBe(0);
           const save = (who: RegisteredUser, revision: number) =>
             apiPost(
@@ -519,13 +581,21 @@ test.describe(
           await uiLogin(page, f.owner.email, f.owner.password);
           const workbench = page.locator('.agent-workbench');
           const row = workbench.locator('li').filter({ hasText: f.name });
-          await expect(row.getByText('方案评审', { exact: true })).toBeVisible();
+          await expect(row.getByText('待发起方案评审', { exact: true })).toBeVisible();
           const open = row.getByRole('button', { name: '查看摘要', exact: true });
           await open.focus();
           await page.keyboard.press('Enter');
           const summaryPanel = page.locator('.task-review-summary:visible');
           await expect(summaryPanel.getByText('能够核验当前版本的测试结果')).toBeVisible();
           await expect(summaryPanel.getByText('待当前版本的必需证据全部通过')).toBeVisible();
+          await expect(summaryPanel.getByRole('button', { name: '记录关卡结论' })).toHaveCount(0);
+          await summaryPanel.getByRole('button', { name: '发起方案评审', exact: true }).click();
+          const configuration = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ hasText: '后续讨论不会改变已提交的方案' });
+          await expect(configuration.getByText('任务标题与摘要', { exact: true })).toBeVisible();
+          await configuration.getByRole('button', { name: '确认发起' }).click();
+          await expect(row.getByText('方案评审', { exact: true })).toBeVisible();
           await summaryPanel.getByRole('button', { name: '记录关卡结论', exact: true }).click();
           const decision = page
             .locator('.ivu-modal-content:visible')
@@ -561,11 +631,9 @@ test.describe(
           const current = (await summary(f)).review;
           expect(current.follow_up).toBeNull();
           expect(current.gates.solution.status).toBe('rejected');
-          await summaryPanel.getByRole('button', { name: '重新发起' }).click();
-          const reopen = page
-            .locator('.ivu-modal-content:visible')
-            .filter({ hasText: '重新发起会保留历史日志' });
-          await reopen.getByRole('button', { name: '保存', exact: true }).click();
+          await summaryPanel.getByRole('button', { name: '重新发起方案评审' }).click();
+          await expect(configuration.getByText('与上一轮相比，标题和正文没有变化。')).toBeVisible();
+          await configuration.getByRole('button', { name: '确认发起' }).click();
           await summaryPanel.getByRole('button', { name: '记录关卡结论' }).click();
           await decision.getByText('通过', { exact: true }).click();
           const approve = decision.getByRole('button', { name: '确认通过' });
@@ -734,6 +802,131 @@ test.describe(
             );
             expect(removed.ret, removed.msg).toBe(1);
           }
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-020 多轮方案评审查看对应版本快照',
+        'PJ-AUTO-020 review each solution version from the multi-round timeline',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          const previewBefore = await previewSolution(f);
+          const first = await publishSolution(f, '先发布到全部实例');
+          const stale = await submitSolution(f, previewBefore);
+          expect(stale.ret).toBe(0);
+          expect(stale.msg).toContain('重新预览');
+          const preview = await previewSolution(f);
+          expect(preview.revision).toBe(previewBefore.revision);
+          expect(preview.proposal).toMatchObject(first);
+          const submitted = await submitSolution(f, preview);
+          expect(submitted.ret, submitted.msg).toBe(1);
+          expect(
+            (await summary(f, f.member)).review.gates.solution.proposal_snapshot,
+          ).toMatchObject(first);
+
+          await uiLogin(page, f.member.email, f.member.password);
+          const row = page.locator('.agent-workbench li').filter({ hasText: f.name });
+          const open = row.getByRole('button', { name: '查看摘要', exact: true });
+          const panel = page.locator('.task-review-summary:visible');
+          const entries = panel.locator('.gate-timeline .timeline-item');
+          const decision = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ has: page.locator('.decision-target') });
+          const detail = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ has: page.locator('.snapshot-detail') });
+          const inspect = async (proposal: typeof first) => {
+            await expect(detail.locator('.snapshot-meta')).toContainText(
+              proposal.proposal_version.slice(0, 12),
+            );
+            await expect(detail.locator('.dialog-markdown')).toContainText('能够核对评审依据');
+            await expect(detail.locator('.dialog-markdown')).not.toContainText('[lifecycle:');
+            const source = detail.locator('details');
+            await source.locator('summary').click();
+            await expect(source.locator('pre')).toHaveText(proposal.content);
+            await source.locator('summary').click();
+            await detail.locator('.ivu-modal-close').click();
+            await expect(detail).toHaveCount(0);
+          };
+
+          await open.click();
+          await expect(entries).toHaveCount(1);
+          await panel.getByRole('button', { name: '查看方案详情' }).click();
+          await inspect(first);
+          await panel.getByRole('button', { name: '记录关卡结论' }).click();
+          await decision.getByText('退回', { exact: true }).click();
+          const reason = '请补充回滚步骤';
+          await decision.getByLabel('结论与证据').fill(reason);
+          await decision.getByRole('button', { name: '确认退回' }).click();
+          await expect(entries.first().locator('.timeline-evidence')).toHaveText(reason);
+          expect((await summary(f, f.member)).review.gates.solution.status).toBe('rejected');
+
+          const second = await publishSolution(f, '先灰度验证，异常时回滚至上一版本');
+          const next = await previewSolution(f);
+          expect(next.proposal).toMatchObject(second);
+          const resubmitted = await submitSolution(f, next);
+          expect(resubmitted.ret, resubmitted.msg).toBe(1);
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await open.click();
+          await expect(entries.locator('.timeline-heading strong')).toHaveText([
+            '已提交评审',
+            '评审退回',
+            '已提交评审',
+          ]);
+          const overview = panel.locator('.proposal-overview');
+          await expect(overview.locator('.feedback')).toContainText(reason);
+          await overview.locator('.changes summary').click();
+          await expect(overview.locator('.removed')).toContainText('先发布到全部实例');
+          await expect(overview.locator('.added')).toContainText('异常时回滚至上一版本');
+          await overview.screenshot({
+            path: testInfo.outputPath('pj-auto-020-review-changes.png'),
+          });
+          await entries.nth(1).getByRole('button', { name: '查看该版本方案' }).click();
+          await inspect(first);
+
+          await panel.getByRole('button', { name: '记录关卡结论' }).click();
+          await decision.getByRole('button', { name: '查看方案详情' }).click();
+          await inspect(second);
+          await decision.getByText('通过', { exact: true }).click();
+          const approval = '已核对灰度与回滚条件';
+          await decision.getByLabel('结论与证据').fill(approval);
+          await decision.getByRole('button', { name: '确认通过' }).click();
+          await expect(entries.locator('.timeline-heading strong')).toHaveText([
+            '评审通过',
+            '已提交评审',
+            '评审退回',
+            '已提交评审',
+          ]);
+          await entries.first().getByRole('button', { name: '查看该版本方案' }).click();
+          await inspect(second);
+          const history = await apiGet<{ kind: string }[]>(
+            baseURL!,
+            `/api/project/gates/history?task_id=${f.taskId}`,
+            f.member.token,
+          );
+          expect(history.ret, history.msg).toBe(1);
+          expect(history.data.filter((item) => item.kind === 'solution')).toMatchObject([
+            {
+              action: 'decision',
+              status: 'approved',
+              decided_by: f.member.userid,
+              evidence: `${approval}\n\nsolution:${second.lifecycle_version}`,
+              proposal_snapshot: second,
+            },
+            { action: 'submitted', proposal_snapshot: second },
+            {
+              action: 'decision',
+              status: 'rejected',
+              decided_by: f.member.userid,
+              evidence: reason,
+              proposal_snapshot: first,
+            },
+            { action: 'submitted', proposal_snapshot: first },
+          ]);
         });
       },
     );
