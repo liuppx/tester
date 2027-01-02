@@ -745,6 +745,7 @@ test.describe(
           await save.click();
           await expect(summaryPanel.getByText('补充回滚演练记录')).toBeVisible();
           await expect(summaryPanel.getByText('演练通过并重新审核')).toBeVisible();
+          await expect(summaryPanel.locator('.suggestion')).toHaveCount(0);
           await expect(follow).toHaveCount(0);
           await summaryPanel.screenshot({ path: testInfo.outputPath('pj-auto-017-follow-up.png') });
           expect((await summary(f)).review.follow_up.owner_id).toBe(f.owner.userid);
@@ -1503,6 +1504,206 @@ test.describe(
             path: testInfo.outputPath('pj-auto-024-delegated-mobile.png'),
             animations: 'disabled',
           });
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-025 按需查看最长等待并核对审核和修订用时',
+        'PJ-AUTO-025 load proposal waits on demand and verify review and revision intervals',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          await nameReviewers(f);
+          const path = '/api/project/execution/workbench?view=solution_waits';
+          const scoped = `${path}&project_id=${f.projectId}`;
+          const waits = async (user: RegisteredUser) => {
+            const response = await apiGet(baseURL!, scoped, user.token);
+            expect(response.ret, response.msg).toBe(1);
+            expect(response.data).toMatchObject({
+              view: 'solution_waits',
+              project_id: f.projectId,
+            });
+            expect(JSON.stringify(response.data)).not.toMatch(
+              /proposal_snapshot|evidence|return_reason|审批依据|回退条件|lifecycle:|session_id/,
+            );
+            return response.data;
+          };
+          let requests = 0;
+          page.on('request', (request) => {
+            const url = new URL(request.url());
+            if (
+              url.pathname.endsWith('/execution/workbench') &&
+              url.searchParams.get('view') === 'solution_waits'
+            )
+              requests++;
+          });
+          await publishSolution(f, '先向内部成员开放');
+          const first = await submitSolution(f, await previewSolution(f));
+          expect(first.ret, first.msg).toBe(1);
+          const assigned = (await waits(f.owner)).queues.others.oldest;
+          expect(assigned).toMatchObject({
+            task_id: f.taskId,
+            action: 'review',
+            owner_ids: [f.member.userid],
+          });
+          expect((await waits(f.member)).queues.mine.oldest).toMatchObject({
+            task_id: f.taskId,
+            action: 'review',
+            owner_ids: [f.member.userid],
+            waiting_since: assigned.waiting_since,
+          });
+          await uiLogin(page, f.owner.email, f.owner.password);
+          const bench = page.locator('.agent-workbench');
+          const toggle = bench.getByRole('button', { name: '评审用时' });
+          const panel = bench.getByRole('region', { name: '评审用时' });
+          const mine = panel.locator('[data-queue="mine"]');
+          const others = panel.locator('[data-queue="others"]');
+          const review = panel.locator('[data-phase="review"] td');
+          const revision = panel.locator('[data-phase="revision"] td');
+          await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+          await expect(panel).toHaveCount(0);
+          expect(requests).toBe(0);
+          await toggle.focus();
+          await page.keyboard.press('Enter');
+          await expect(others.locator('time')).toHaveAttribute('datetime', assigned.waiting_since);
+          await expect(others).toContainText('陈悦');
+          await expect(panel).toContainText('暂无完整的审核或修订记录');
+          expect(requests).toBe(1);
+          await others.getByRole('button', { name: new RegExp(f.name) }).click();
+          const detail = page.locator('.task-review-summary:visible');
+          const next = detail.locator('.suggestion');
+          await expect(next).toContainText('陈悦');
+          await expect(next).toContainText('核对本轮方案和待确认事项');
+          expect(await next.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(
+            await detail
+              .locator('.proposal-overview')
+              .first()
+              .evaluate((el) => el.getBoundingClientRect().top),
+          );
+          await detail.screenshot({
+            path: testInfo.outputPath('pj-auto-025-next.png'),
+            animations: 'disabled',
+          });
+          await detail.getByRole('button', { name: '记录关卡结论' }).click();
+          const decision = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ has: page.locator('.decision-target') });
+          await decision.getByText('退回', { exact: true }).click();
+          await decision.getByLabel('结论与证据').fill('请补充回退条件');
+          await decision.getByRole('button', { name: '确认退回' }).click();
+          await expect(next).toContainText('林舟');
+          await expect(next).toContainText('按退回意见修订方案');
+          await expect(mine).toContainText('请按意见修订方案');
+          await expect(revision).toHaveText(['0', '—', '—']);
+          await page
+            .locator('.ivu-modal-content:visible')
+            .filter({ has: detail })
+            .locator('.ivu-modal-close')
+            .first()
+            .click();
+          await expect(detail).toHaveCount(0);
+          await publishSolution(f, '异常时切回旧版');
+          const second = await submitSolution(f, await previewSolution(f));
+          expect(second.ret, second.msg).toBe(1);
+          const refresh = bench.getByRole('button', { name: '刷新', exact: true });
+          await refresh.click();
+          await expect(others).toContainText('等待审核方案');
+          await expect(revision.first()).toHaveText('1');
+          await expect(review.first()).toHaveText('1');
+          await bench.screenshot({
+            path: testInfo.outputPath('pj-auto-025-waits.png'),
+            animations: 'disabled',
+          });
+          await page.setViewportSize({ width: 390, height: 844 });
+          await expect(others).toContainText('陈悦');
+          expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+            1,
+          );
+          await panel.screenshot({
+            path: testInfo.outputPath('pj-auto-025-waits-mobile.png'),
+            animations: 'disabled',
+          });
+          const approved = await apiPost(
+            baseURL!,
+            '/api/project/gates/decide',
+            {
+              task_id: f.taskId,
+              kind: 'solution',
+              revision: second.data.solution.revision,
+              status: 'approved',
+              evidence: '审批依据已经核对',
+            },
+            f.member.token,
+          );
+          expect(approved.ret, approved.msg).toBe(1);
+          await refresh.click();
+          await expect(review.first()).toHaveText('2');
+          await expect(panel.locator('.open-wait')).toHaveCount(0);
+          const logs = await apiGet<{ kind: string; created_at: string }[]>(
+            baseURL!,
+            `/api/project/gates/history?task_id=${f.taskId}`,
+            f.owner.token,
+          );
+          expect(logs.ret, logs.msg).toBe(1);
+          const times = logs.data
+            .filter((item) => item.kind === 'solution')
+            .map((item) => Date.parse(item.created_at) / 1000);
+          expect(times).toHaveLength(4);
+          const a = times[2]! - times[3]!;
+          const b = times[0]! - times[1]!;
+          const gap = times[1]! - times[2]!;
+          const result = await waits(f.owner);
+          expect(result.history).toMatchObject({
+            events: 4,
+            tasks: 1,
+            unpaired_decisions: 0,
+            truncated: false,
+            review: { count: 2, median_seconds: (a + b) / 2, max_seconds: Math.max(a, b) },
+            revision: { count: 1, median_seconds: gap, max_seconds: gap },
+          });
+          await expect(review.nth(1)).toHaveAttribute('title', `${(a + b) / 2} 秒`);
+          await expect(revision.nth(2)).toHaveAttribute('title', `${gap} 秒`);
+          await toggle.click();
+          await expect(panel).toHaveCount(0);
+          const before = requests;
+          await Promise.all([page.waitForResponse(/\/execution\/workbench/), refresh.click()]);
+          expect(requests).toBe(before);
+          // A rolling upgrade can route the next request to a server that ignores
+          // the view. Exercise the actual ordinary endpoint, then retry the view.
+          await page.route(
+            (url) =>
+              url.pathname.endsWith('/execution/workbench') &&
+              url.searchParams.get('view') === 'solution_waits',
+            async (route) => {
+              const url = new URL(route.request().url());
+              url.searchParams.delete('view');
+              await route.continue({ url: url.toString() });
+            },
+            { times: 1 },
+          );
+          await toggle.click();
+          await expect(panel.getByRole('alert')).toContainText('请核对服务版本');
+          await expect(panel.getByRole('table')).toHaveCount(0);
+          await panel.getByRole('button', { name: '重新读取' }).click();
+          await expect(review.first()).toHaveText('2');
+          await expect(panel.getByRole('alert')).toHaveCount(0);
+          const removed = await apiPost(
+            baseURL!,
+            '/api/project/user',
+            {
+              project_id: f.projectId,
+              userid: [f.owner.userid],
+            },
+            f.owner.token,
+          );
+          expect(removed.ret, removed.msg).toBe(1);
+          expect((await apiGet(baseURL!, scoped, f.member.token)).ret).toBe(-4001);
+          const personal = await apiGet(baseURL!, path, f.member.token);
+          expect(personal.ret, personal.msg).toBe(1);
+          expect(personal.data.history.events).toBe(0);
         });
       },
     );
