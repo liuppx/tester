@@ -468,6 +468,8 @@ test.describe(localizedTitle('Agent 协作与配置版本', 'Agent collaboration
   });
 
   test(localizedTitle('PJ-AUTO-007 工作台分类在分页前筛选', 'PJ-AUTO-007 workbench filters before pagination'), async () => {
+    // This case creates a full page through the real task API before querying the workbench.
+    test.setTimeout(120_000);
     const owner = await registerUser(baseURL!);
     let projectId: number | undefined;
     let agentTokenId: number | undefined;
@@ -507,11 +509,23 @@ test.describe(localizedTitle('Agent 协作与配置版本', 'Agent collaboration
         }, owner.token);
         expect(task.ret, task.msg).toBe(1);
       }
+      // Verify the pagination boundary independently so a changed page size or sort
+      // cannot turn this into a false positive.
+      const taskIds = (items: { task: { id: number } }[]) => items.map(({ task }) => Number(task.id));
+      const first = await apiGet(baseURL!, '/api/project/execution/workbench?page=1&filter=all', owner.token);
+      expect(first.ret, first.msg).toBe(1);
+      expect(first.data.items).toHaveLength(50);
+      expect(taskIds(first.data.items)).not.toContain(taskId);
+      const second = await apiGet(baseURL!, '/api/project/execution/workbench?page=2&filter=all', owner.token);
+      expect(second.ret, second.msg).toBe(1);
+      expect(second.data.page).toBe(2);
+      expect(taskIds(second.data.items)).toContain(taskId);
+
       const filtered = await apiGet(baseURL!, `/api/project/execution/workbench?page=1&filter=running`, owner.token);
       expect(filtered.ret, filtered.msg).toBe(1);
       expect(filtered.data.filter).toBe('running');
       expect(filtered.data.total).toBe(1);
-      expect(filtered.data.items.map((item: { task: { id: number } }) => Number(item.task.id))).toEqual([taskId]);
+      expect(taskIds(filtered.data.items)).toEqual([taskId]);
     } finally {
       try {
         if (agentTokenId) {
