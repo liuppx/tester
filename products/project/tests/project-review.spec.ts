@@ -188,6 +188,48 @@ async function submitSolution(f: Fixture, preview: { revision: number; preview_i
   );
 }
 
+const proposalForReview = (task: Fixture) => `分批验证「${task.name}」`;
+
+async function assignedReviews(f: Fixture): Promise<[Fixture, Fixture, Fixture]> {
+  await nameReviewers(f);
+  const tasks = [f];
+  const column = await firstColumnId(baseURL!, f.owner.token, f.projectId);
+  for (const name of ['核对支付灰度范围', '检查异常回退流程']) {
+    const task = await apiPost(
+      baseURL!,
+      '/api/project/task/add',
+      {
+        project_id: f.projectId,
+        column_id: column,
+        name,
+        owner: [f.owner.userid],
+      },
+      f.owner.token,
+    );
+    expect(task.ret, task.msg).toBe(1);
+    tasks.push({ ...f, name, taskId: Number(task.data.id) });
+  }
+  for (const task of tasks) {
+    await setHighRisk(task);
+    await publishSolution(task, proposalForReview(task));
+    const submitted = await submitSolution(task, await previewSolution(task));
+    expect(submitted.ret, submitted.msg).toBe(1);
+  }
+  const list = await inbox(f, f.member, 'review');
+  expect(list.review_queue_available).toBe(true);
+  const ids: number[] = list.items.map((item: { task: { id: number } }) => item.task.id);
+  expect([...ids].sort()).toEqual(tasks.map((task) => task.taskId).sort());
+  // Several assignments may share a timestamp. Follow Project's current order.
+  const at = (index: number) => tasks.find((task) => task.taskId === ids[index])!;
+  return [at(0), at(1), at(2)];
+}
+
+function queueRequest(url: URL) {
+  return (
+    url.pathname.endsWith('/execution/workbench') && url.searchParams.get('view') === 'review_queue'
+  );
+}
+
 async function taskPanel(page: Page, f: Fixture) {
   await page.goto(`/manage/project/${f.projectId}`, { waitUntil: 'domcontentloaded' });
   const row = page
@@ -1704,6 +1746,280 @@ test.describe(
           const personal = await apiGet(baseURL!, path, f.member.token);
           expect(personal.ret, personal.msg).toBe(1);
           expect(personal.data.history.events).toBe(0);
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-026 连续审核重新选取待审任务并隔离每次决定',
+        'PJ-AUTO-026 reselect the next assigned review and keep decisions independent',
+      ),
+      async ({ page }, testInfo) => {
+        await withTask(async (f) => {
+          const [first, moved, last] = await assignedReviews(f);
+          const daily = async () => {
+            const result = await apiGet(
+              baseURL!,
+              `/api/project/execution/workbench?view=daily&project_id=${f.projectId}`,
+              f.member.token,
+            );
+            expect(result.ret, result.msg).toBe(1);
+            expect(result.data).toMatchObject({
+              project_id: f.projectId,
+              view: 'daily',
+              limit: 5,
+              follow_ups: { total: 0, items: [] },
+              blocked: { total: 0, items: [] },
+            });
+            expect(JSON.stringify(result.data)).not.toMatch(
+              /proposal_snapshot|evidence|session_id|分批验证|lifecycle:/,
+            );
+            return result.data.reviews;
+          };
+          expect(await daily()).toMatchObject({
+            total: 3,
+            items: [first, moved, last].map(({ taskId }) => ({
+              task_id: taskId,
+              reviews: ['solution'],
+            })),
+          });
+          const reads: string[] = [];
+          let writes = 0;
+          page.on('request', (request) => {
+            const url = new URL(request.url());
+            if (queueRequest(url)) reads.push(url.searchParams.get('open')!);
+            if (url.pathname.endsWith('/gates/decide')) writes++;
+          });
+          await uiLogin(page, f.member.email, f.member.password);
+          const bench = page.locator('.agent-workbench');
+          await expect(bench.locator('.review-order')).toContainText('复查逾期');
+          const row = bench.locator('li').filter({ hasText: first.name });
+          await row.getByRole('button', { name: '查看摘要' }).click();
+          const detail = page.locator('.task-review-summary:visible');
+          const modal = page.locator('.ivu-modal-content:visible').filter({ has: detail });
+          const receipt = modal.locator('.review-continuation');
+          const next = receipt.getByRole('button', { name: '审核下一项' });
+          const form = page.locator('.ivu-modal-content:visible:has(.decision-target)');
+          const reason = '请补充本轮的回退指标';
+          const approval = '已核对本次灰度和回退条件';
+          await expect(detail).toContainText(proposalForReview(first));
+          await expect(receipt).toHaveCount(0);
+          await detail.getByRole('button', { name: '记录关卡结论' }).click();
+          await form.getByText('退回', { exact: true }).click();
+          await form.getByLabel('结论与证据').fill(reason);
+          // Simulate an older backend ignoring the view once. Recovery must only reread.
+          await page.route(
+            queueRequest,
+            async (route) => {
+              const url = new URL(route.request().url());
+              url.searchParams.delete('view');
+              await route.continue({ url: url.toString() });
+            },
+            { times: 1 },
+          );
+          await form.getByRole('button', { name: '确认退回' }).click();
+          await expect(receipt).toContainText('已退回 · 方案评审');
+          await expect(receipt.getByRole('alert')).toContainText('无法核对待审队列');
+          await expect(next).toHaveCount(0);
+          await expect(form).toHaveCount(0);
+          expect(await page.getByText('保存成功', { exact: true }).count()).toBe(0);
+          await expect(receipt).toBeInViewport({ ratio: 1 });
+          await receipt.getByRole('button', { name: '重新读取' }).click();
+          await expect(receipt).toContainText('另有 2 个任务待你审核');
+          await expect(detail).toContainText(reason);
+          await expect(next).toBeEnabled();
+          expect(reads).toEqual(['0', '0']);
+          expect(writes).toBe(1);
+          const captureResult = async (name: string) => {
+            await expect(form).toHaveCount(0);
+            expect(await page.getByText('保存成功', { exact: true }).count()).toBe(0);
+            await expect(receipt).toBeInViewport({ ratio: 1 });
+            await expect(detail.locator('h3').first()).toBeInViewport();
+            // Capture the visible result and the start of the task without scrolling
+            // the tall modal or including unrelated content from the dashboard.
+            await expect(detail.locator('.proposal-overview').first()).toBeVisible();
+            const clip = await receipt.evaluate((el) => {
+              const { x, y, width } = el.getBoundingClientRect();
+              const end = el.parentElement!.querySelector(
+                innerWidth < 540 ? '.proposal-overview' : '.timeline-item',
+              )!;
+              return {
+                x: x - 12,
+                y: y - 10,
+                width: width + 24,
+                height: Math.min(end.getBoundingClientRect().bottom - y + 17, innerHeight - y - 8),
+              };
+            });
+            await page.screenshot({
+              path: testInfo.outputPath(name),
+              clip,
+              animations: 'disabled',
+            });
+          };
+          await captureResult('pj-auto-026-return.png');
+
+          const preview = await previewSolution(moved);
+          const reassigned = await apiPost(
+            baseURL!,
+            '/api/project/gates/save',
+            {
+              task_id: moved.taskId,
+              kind: 'solution',
+              reviewer_id: f.owner.userid,
+              revision: preview.revision,
+              preview_id: preview.preview_id,
+            },
+            f.owner.token,
+          );
+          expect(reassigned.ret, reassigned.msg).toBe(1);
+          expect(await daily()).toMatchObject({ total: 1, items: [{ task_id: last.taskId }] });
+          await next.focus();
+          await page.keyboard.press('Enter');
+          const title = detail.locator('h3').first();
+          await expect(title).toContainText(last.name);
+          await expect(title).toBeFocused();
+          await expect(detail).toContainText(proposalForReview(last));
+          await expect(detail).not.toContainText(reason);
+          await expect(receipt).toHaveCount(0);
+          expect((await summary(last)).review.gates.solution.status).toBe('pending');
+          expect(writes).toBe(1);
+          await detail.getByRole('button', { name: '记录关卡结论' }).click();
+          await expect(form.getByLabel('结论与证据')).toHaveValue('');
+          await expect(form.getByRole('button', { name: '提交结论' })).toBeDisabled();
+          await form.getByText('通过', { exact: true }).click();
+          await form.getByLabel('结论与证据').fill(approval);
+          await form.getByRole('button', { name: '确认通过' }).click();
+          await expect(receipt).toContainText('已通过 · 方案评审');
+          await expect(receipt).toContainText('当前没有其他待审任务');
+          await expect(next).toHaveCount(0);
+          await page.setViewportSize({ width: 390, height: 844 });
+          await expect
+            .poll(() =>
+              receipt.evaluate((el) => {
+                const bounds = el.getBoundingClientRect();
+                return Math.max(
+                  el.scrollWidth - el.clientWidth,
+                  bounds.right - innerWidth,
+                  -bounds.left,
+                );
+              }),
+            )
+            .toBeLessThanOrEqual(1);
+          await captureResult('pj-auto-026-done-mobile.png');
+          await receipt.getByRole('button', { name: '返回工作台' }).click();
+          await expect(detail).toHaveCount(0);
+          expect(reads).toEqual(['0', '0', '1', '0']);
+          expect(writes).toBe(2);
+          expect(await daily()).toEqual({ total: 0, items: [] });
+          expect((await summary(first)).review.gates.solution).toMatchObject({
+            status: 'rejected',
+            evidence: reason,
+          });
+          expect((await summary(moved)).review.gates.solution).toMatchObject({
+            status: 'pending',
+            reviewer_id: f.owner.userid,
+          });
+          const approved = (await summary(last)).review.gates.solution;
+          expect(approved.status).toBe('approved');
+          expect(approved.evidence).toContain(approval);
+          expect(approved.evidence).not.toContain(reason);
+        });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-027 关闭后忽略迟到的审核摘要并识别队列清空',
+        'PJ-AUTO-027 ignore a late review after closing and handle an emptied queue',
+      ),
+      async ({ page }) => {
+        await withTask(async (f) => {
+          const [first, second, third] = await assignedReviews(f);
+          await uiLogin(page, f.member.email, f.member.password);
+          const bench = page.locator('.agent-workbench');
+          const detail = page.locator('.task-review-summary:visible');
+          const modal = page.locator('.ivu-modal-content:visible').filter({ has: detail });
+          const receipt = modal.locator('.review-continuation');
+          const next = receipt.getByRole('button', { name: '审核下一项' });
+          const form = page.locator('.ivu-modal-content:visible:has(.decision-target)');
+          const open = async (task: Fixture) => {
+            await bench
+              .locator('li')
+              .filter({ hasText: task.name })
+              .getByRole('button', { name: '查看摘要' })
+              .click();
+            await expect(detail.locator('h3').first()).toContainText(task.name);
+            await expect(receipt).toHaveCount(0);
+          };
+          const reject = async (task: Fixture, remaining: number) => {
+            await detail.getByRole('button', { name: '记录关卡结论' }).click();
+            await form.getByText('退回', { exact: true }).click();
+            await form.getByLabel('结论与证据').fill(`请复核「${task.name}」的验收条件`);
+            await form.getByRole('button', { name: '确认退回' }).click();
+            await expect(form).toHaveCount(0);
+            await expect(receipt).toContainText(`另有 ${remaining} 个任务待你审核`);
+          };
+          await open(first);
+          await reject(first, 2);
+          // Delay the actual server response until the user has opened a different task.
+          let release!: () => void;
+          const resume = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          let selected = 0;
+          const picking = (url: URL) => queueRequest(url) && url.searchParams.get('open') === '1';
+          await page.route(
+            picking,
+            async (route) => {
+              const response = await route.fetch();
+              selected = (await response.json()).data.next.review.task_id;
+              await resume;
+              await route.fulfill({ response });
+            },
+            { times: 1 },
+          );
+          let lateResponse;
+          try {
+            await next.click();
+            await expect.poll(() => selected).toBe(second.taskId);
+            await expect(next).toBeDisabled();
+            await modal.locator('.ivu-modal-close').first().click();
+            await expect(detail).toHaveCount(0);
+            await open(third);
+            lateResponse = page.waitForResponse((response) => picking(new URL(response.url())));
+          } finally {
+            release();
+          }
+          const late = await lateResponse;
+          expect((await late.json()).data.next.review.task_id).toBe(second.taskId);
+          await expect(detail).toContainText(proposalForReview(third));
+          await reject(third, 1);
+          const gate = (await summary(second)).review.gates.solution;
+          expect(gate.status).toBe('pending');
+          const handled = await apiPost(
+            baseURL!,
+            '/api/project/gates/decide',
+            {
+              task_id: second.taskId,
+              kind: 'solution',
+              revision: gate.revision,
+              status: 'approved',
+              evidence: '项目负责人已核对发布安排',
+            },
+            f.owner.token,
+          );
+          expect(handled.ret, handled.msg).toBe(1);
+          await next.click();
+          await expect(receipt).toContainText('当前没有其他待审任务');
+          await expect(receipt).toContainText('已退回 · 方案评审');
+          await expect(next).toHaveCount(0);
+          await expect(detail.locator('h3').first()).toContainText(third.name);
+          expect((await summary(second)).review.gates.solution).toMatchObject({
+            status: 'approved',
+            decided_by: f.owner.userid,
+          });
+          expect((await inbox(f, f.member, 'review')).total).toBe(0);
         });
       },
     );
