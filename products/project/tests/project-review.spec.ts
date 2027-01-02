@@ -123,6 +123,17 @@ async function setHighRisk(f: Fixture) {
   expect(plan.ret, plan.msg).toBe(1);
 }
 
+// New accounts have indistinguishable masked email labels until they set a nickname.
+async function nameReviewers(f: Fixture) {
+  const setName = async (user: RegisteredUser, nickname: string) => {
+    const result = await apiPost(baseURL!, '/api/users/editdata', { nickname }, user.token);
+    expect(result.ret, result.msg).toBe(1);
+    expect(result.data.nickname).toBe(nickname);
+  };
+  await setName(f.owner, '林舟');
+  await setName(f.member, '陈悦');
+}
+
 async function publishSolution(f: Fixture, title: string) {
   const dialog = await apiGet(
     baseURL!,
@@ -636,18 +647,32 @@ test.describe(
           await expect(amount).toHaveValue('0.000001');
           await amount.clear();
           await reason.fill('过期窗口不能解除上限');
-          const updated = await apiPost(
-            baseURL!,
-            '/api/project/execution/plan',
-            {
-              task_id: f.taskId,
-              revision: 2,
-              proposal: { budget: { max_runs: 3 }, reason: '其他窗口调整运行次数' },
+          // Let a concurrent edit commit after the browser submits its revision, before
+          // Project receives it. Both writes reach the real API regardless of push timing.
+          const plan = /\/api\/project\/execution\/plan(?:\?|$)/;
+          await page.route(
+            plan,
+            async (route) => {
+              const updated = await apiPost(
+                baseURL!,
+                '/api/project/execution/plan',
+                {
+                  task_id: f.taskId,
+                  revision: 2,
+                  proposal: { budget: { max_runs: 3 }, reason: '其他窗口调整运行次数' },
+                },
+                f.owner.token,
+              );
+              expect(updated.ret, updated.msg).toBe(1);
+              await route.continue();
             },
-            f.owner.token,
+            { times: 1 },
           );
-          expect(updated.ret, updated.msg).toBe(1);
-          // The stale form is disabled as soon as the newer task revision loads.
+          const [rejected] = await Promise.all([page.waitForResponse(plan), save.click()]);
+          expect(await rejected.json()).toMatchObject({
+            ret: 0,
+            msg: '任务版本已更新，请刷新后重试',
+          });
           await expect(modal.getByText('任务版本已更新，请刷新后重试')).toBeVisible();
           await expect(save).toBeDisabled();
           expect((await summary(f)).budget.limits).toMatchObject({
@@ -1337,6 +1362,7 @@ test.describe(
       async ({ page }, testInfo) => {
         await withTask(async (f) => {
           await setHighRisk(f);
+          await nameReviewers(f);
           const bench = page.locator('.agent-workbench');
           const queues = bench.getByRole('group', { name: '方案待办' });
           const mine = queues.getByRole('button', { name: /等我处理/ });
@@ -1366,7 +1392,11 @@ test.describe(
             expect(card).not.toHaveProperty('document');
             return card;
           };
-          const decide = async (revision: number, status: 'approved' | 'rejected') => {
+          const decide = async (
+            who: RegisteredUser,
+            revision: number,
+            status: 'approved' | 'rejected',
+          ) => {
             const result = await apiPost(
               baseURL!,
               '/api/project/gates/decide',
@@ -1377,7 +1407,7 @@ test.describe(
                 status,
                 evidence: status === 'approved' ? '已核对回退条件' : '请补充回退条件',
               },
-              f.member.token,
+              who.token,
             );
             expect(result.ret, result.msg).toBe(1);
           };
@@ -1412,7 +1442,7 @@ test.describe(
           await expect(row).toContainText('先向内部成员开放');
           await bench.screenshot({ path: testInfo.outputPath('pj-auto-024-others.png') });
 
-          await decide(assigned.revision, 'rejected');
+          await decide(f.member, assigned.revision, 'rejected');
           const returned = await checkQueue(f.owner, 'mine', f.owner.userid);
           expect(returned).toMatchObject({ action: 'revise', return_reason: '请补充回退条件' });
           expect((await inbox(f, f.member, 'solution_mine')).total).toBe(0);
@@ -1437,7 +1467,7 @@ test.describe(
           expect(revised.ret, revised.msg).toBe(1);
           const review = await checkQueue(f.member, 'mine', f.member.userid);
           expect(review.revision).toBeGreaterThan(returned.revision);
-          await decide(review.revision, 'approved');
+          await decide(f.owner, review.revision, 'approved');
           const done = await inbox(f, f.owner, 'solution_mine');
           expect(done).toMatchObject({
             solution_counts: { mine: 0, others: 0 },
@@ -1451,6 +1481,28 @@ test.describe(
           await expect(row).toBeVisible();
           await expect(queues).toHaveCount(0);
           await expect(row.locator('.solution-inbox')).toHaveCount(0);
+          await row.getByRole('button', { name: '查看摘要', exact: true }).click();
+          const timeline = page.locator(
+            '.task-review-summary:visible .gate-row:has(.proposal-overview) .gate-timeline',
+          );
+          const approval = timeline.locator('.timeline-item').first();
+          await expect(approval.locator('.timeline-heading strong')).toHaveText('评审通过');
+          await expect(approval.locator('.timeline-people > span')).toContainText([
+            /确认人\s*陈悦/,
+            /决定人\s*林舟/,
+          ]);
+          await expect(approval.locator('.timeline-evidence')).toHaveText('已核对回退条件');
+          expect((await summary(f)).review.gates.solution).toMatchObject({
+            reviewer_id: f.member.userid,
+            decided_by: f.owner.userid,
+          });
+          expect(
+            await timeline.evaluate((el) => el.scrollWidth - el.clientWidth),
+          ).toBeLessThanOrEqual(1);
+          await timeline.screenshot({
+            path: testInfo.outputPath('pj-auto-024-delegated-mobile.png'),
+            animations: 'disabled',
+          });
         });
       },
     );
@@ -1463,6 +1515,7 @@ test.describe(
       async ({ page }, testInfo) => {
         await withTask(async (f) => {
           await setHighRisk(f);
+          await nameReviewers(f);
           const previewBefore = await previewSolution(f);
           const first = await publishSolution(f, '先发布到全部实例');
           const stale = await submitSolution(f, previewBefore);
@@ -1481,9 +1534,8 @@ test.describe(
           const row = page.locator('.agent-workbench li').filter({ hasText: f.name });
           const open = row.getByRole('button', { name: '查看摘要', exact: true });
           const panel = page.locator('.task-review-summary:visible');
-          const entries = panel.locator(
-            '.gate-row:has(.proposal-overview) .gate-timeline .timeline-item',
-          );
+          const timeline = panel.locator('.gate-row:has(.proposal-overview) .gate-timeline');
+          const entries = timeline.locator('.timeline-item');
           const decision = page
             .locator('.ivu-modal-content:visible')
             .filter({ has: page.locator('.decision-target') });
@@ -1546,9 +1598,12 @@ test.describe(
           await decision.getByRole('button', { name: '查看方案详情' }).click();
           await inspect(second);
           await decision.getByText('通过', { exact: true }).click();
+          await expect(decision).toContainText('通过后，系统会自动关联本轮方案。');
+          await expect(decision).not.toContainText('solution:');
           const approval = '已核对灰度与回滚条件';
           await decision.getByLabel('结论与证据').fill(approval);
           await decision.getByRole('button', { name: '确认通过' }).click();
+          await expect(decision).toHaveCount(0);
           await expect(entries.locator('.timeline-heading strong')).toHaveText([
             '评审通过',
             '已提交评审',
@@ -1558,27 +1613,49 @@ test.describe(
           await expect(entries.first().locator('.timeline-wait')).toContainText('提交至决定');
           await expect(entries.nth(1).locator('.timeline-wait')).toContainText('退回至重提');
           await expect(entries.nth(2).locator('.timeline-wait')).toContainText('提交至决定');
+          await expect(entries.first().locator('.timeline-evidence')).toHaveText(approval);
+          await expect(entries.nth(2).locator('.timeline-evidence')).toHaveText(reason);
+          for (const item of [entries.first(), entries.nth(2)]) {
+            const people = item.locator('.timeline-people');
+            await expect(people).toContainText(/决定人\s*陈悦/);
+            await expect(people).not.toContainText('确认人');
+          }
+          await expect(timeline).not.toContainText('solution:');
+          await timeline.screenshot({
+            path: testInfo.outputPath('pj-auto-020-round-waits.png'),
+            animations: 'disabled',
+          });
           await entries.first().getByRole('button', { name: '查看该版本方案' }).click();
           await inspect(second);
-          const history = await apiGet<{ kind: string }[]>(
+          const history = await apiGet<{ id: number; kind: string; created_at: string }[]>(
             baseURL!,
             `/api/project/gates/history?task_id=${f.taskId}`,
             f.member.token,
           );
           expect(history.ret, history.msg).toBe(1);
-          expect(history.data.filter((item) => item.kind === 'solution')).toMatchObject([
+          const rounds = history.data.filter((item) => item.kind === 'solution');
+          expect(rounds).toHaveLength(4);
+          const elapsed = (end: number, phase: 'review' | 'revision') => {
+            const start = rounds[end + 1]!;
+            const seconds =
+              (Date.parse(rounds[end]!.created_at) - Date.parse(start.created_at)) / 1000;
+            expect(seconds).toBeGreaterThanOrEqual(0);
+            return { phase, from_id: start.id, seconds };
+          };
+          expect(rounds[3]).not.toHaveProperty('wait');
+          expect(rounds).toMatchObject([
             {
               action: 'decision',
               status: 'approved',
               decided_by: f.member.userid,
               evidence: `${approval}\n\nsolution:${second.lifecycle_version}`,
               proposal_snapshot: second,
-              wait: { phase: 'review', seconds: expect.any(Number) },
+              wait: elapsed(0, 'review'),
             },
             {
               action: 'submitted',
               proposal_snapshot: second,
-              wait: { phase: 'revision', seconds: expect.any(Number) },
+              wait: elapsed(1, 'revision'),
             },
             {
               action: 'decision',
@@ -1586,7 +1663,7 @@ test.describe(
               decided_by: f.member.userid,
               evidence: reason,
               proposal_snapshot: first,
-              wait: { phase: 'review', seconds: expect.any(Number) },
+              wait: elapsed(2, 'review'),
             },
             { action: 'submitted', proposal_snapshot: first },
           ]);
