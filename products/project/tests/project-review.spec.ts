@@ -2232,6 +2232,186 @@ test.describe(
 
     test(
       localizedTitle(
+        'PJ-AUTO-029 退回跟进拒绝旧表单并在重提后保留原始出处',
+        'PJ-AUTO-029 reject stale follow-ups and recheck the original proposal after resubmission',
+      ),
+      async ({ page }, testInfo) => {
+        testInfo.setTimeout(60_000);
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          await nameReviewers(f);
+          const first = await structuredSolution(f, 'PJ-AUTO-029');
+          const review = async () => (await summary(f)).review;
+          const submit = async (doc: typeof first, revision: number) => {
+            const document = canonical(doc);
+            const res = await apiPost(
+              baseURL!,
+              '/api/project/gates/submit',
+              {
+                task_id: f.taskId,
+                revision,
+                document,
+                sha256: createHash('sha256').update(document).digest('hex'),
+              },
+              f.member.token,
+            );
+            expect(res.ret, res.msg).toBe(1);
+            return res.data.gate;
+          };
+          const reject = async (evidence: string, itemized = false) => {
+            const current = (await review()).gates.solution;
+            const res = await apiPost(
+              baseURL!,
+              '/api/project/gates/decide',
+              {
+                task_id: f.taskId,
+                kind: 'solution',
+                status: 'rejected',
+                revision: current.revision,
+                proposal_id: current.proposal_id,
+                proposal_sha256: current.proposal_sha256,
+                evidence,
+                ...(itemized ? { feedback_mode: 'lines' } : {}),
+              },
+              f.owner.token,
+            );
+            expect(res.ret, res.msg).toBe(1);
+            return res.data.solution;
+          };
+          await submit(first, (await review()).gates.solution.revision);
+          const longReason =
+            '先核对以下发布条件。' + '分批核对。'.repeat(102) + '仍需补充回滚演练记录。';
+          const before = await reject(longReason);
+          // A returned proposal is in the task owner's queue, even when the project owner reviewed it.
+          await uiLogin(page, f.member.email, f.member.password);
+          const row = page.locator('.agent-workbench li').filter({ hasText: f.name });
+          const open = row.getByRole('button', { name: '查看摘要', exact: true });
+          const panel = page.locator('.task-review-summary:visible');
+          const assign = panel.getByRole('button', { name: '跟进退回意见' });
+          const form = page
+            .locator('.ivu-modal-content:visible')
+            .filter({ has: page.locator('form.follow-form') });
+          const save = form.getByRole('button', { name: '保存跟进' });
+          const cause = form.getByLabel('跟进原因');
+          await open.click();
+          await assign.click();
+          await expect(cause).toHaveValue('');
+          await expect(save).toBeDisabled();
+          await form.locator('.return-preview summary').click();
+          await expect(form.locator('.return-preview p')).toHaveText(longReason);
+          await cause.fill('补充回滚演练记录');
+          const second = {
+            ...first,
+            revision_note: '补充演练记录',
+            rollback: '按演练记录切回旧版',
+          };
+          await submit(second, before.revision);
+          await save.click();
+          await expect(form).toContainText('退回的方案或跟进已变化');
+          await expect(cause).toHaveValue('补充回滚演练记录');
+          expect((await review()).follow_up).toBeNull();
+          await form.getByRole('button', { name: '重新读取' }).click();
+          await expect(assign).toHaveCount(0);
+          const feedback = '补充错误率阈值\n核对旧客户端范围';
+          const returned = await reject(feedback, true);
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await open.click();
+          await assign.click();
+          await expect(form.locator('.return-preview')).toContainText(
+            returned.proposal_version.slice(0, 12),
+          );
+          await expect(cause).toHaveValue(feedback);
+          await expect(form.getByLabel('下一步')).toHaveValue(
+            '逐项回应 2 条退回意见，说明处理结果和依据',
+          );
+          await expect(form.getByLabel('恢复条件')).toHaveValue('修订方案已提交复审');
+          await expect(form.locator('.follow-actions')).toContainText('陈悦');
+          await form.getByLabel('下一步').fill('核对灰度停止条件和旧客户端覆盖范围');
+          await form.locator('form').screenshot({
+            animations: 'disabled',
+            path: testInfo.outputPath('pj-auto-029-assign.png'),
+          });
+          await save.click();
+          await expect(form).toHaveCount(0);
+          await expect(panel.locator('.return-source')).toContainText(
+            returned.proposal_version.slice(0, 12),
+          );
+          await expect(assign).toHaveCount(0);
+          const saved = await review();
+          const source = {
+            gate_revision: returned.revision,
+            proposal_id: returned.proposal_id,
+            proposal_version: returned.proposal_version,
+          };
+          expect(saved.follow_up).toMatchObject({
+            owner_id: f.member.userid,
+            returned_proposal: source,
+            proposal_changed: false,
+            reason: feedback,
+          });
+          expect(saved.gates.solution.status).toBe('rejected');
+          const third = {
+            ...second,
+            revision_note: '增加停止条件，保持验收范围',
+            rollback: '错误率超过 1% 即回滚',
+            revision_response: {
+              proposal_id: returned.proposal_id,
+              decision_revision: returned.revision,
+              items: [
+                {
+                  request: '补充错误率阈值',
+                  outcome: 'changed',
+                  response: '超过 1% 回滚',
+                  evidence: '回滚方案',
+                },
+                {
+                  request: '核对旧客户端范围',
+                  outcome: 'retained',
+                  response: '保留登录覆盖范围',
+                  evidence: 'AC-1',
+                },
+              ],
+            },
+          };
+          const pending = await submit(third, returned.revision);
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await expect(row.locator('.follow-note')).toContainText('需复核');
+          await open.click();
+          const current = panel.locator('.follow-current');
+          await expect(current).toContainText('方案已更新，请核对原跟进是否仍需处理。');
+          await expect(current.locator('.return-source')).toContainText(
+            returned.proposal_version.slice(0, 12),
+          );
+          await page.setViewportSize({ width: 390, height: 844 });
+          expect(await current.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+          await current.screenshot({
+            animations: 'disabled',
+            path: testInfo.outputPath('pj-auto-029-recheck.png'),
+          });
+          const changed = await review();
+          expect(changed.next_step.action).toBe('recheck_follow_up');
+          expect(changed.follow_up).toMatchObject({
+            returned_proposal: source,
+            proposal_changed: true,
+            stale: false,
+          });
+          await panel.getByRole('button', { name: '记录处理结果' }).click();
+          await form.getByLabel('处理结果').fill('已确认两项均有回应，留给审核人决定');
+          await form.getByRole('button', { name: '结束跟进' }).click();
+          await expect(current).toHaveCount(0);
+          const final = await review();
+          expect(final.follow_up).toBeNull();
+          expect(final.gates.solution).toMatchObject({
+            proposal_id: pending.proposal_id,
+            status: 'pending',
+          });
+          expect(final.next_step).toMatchObject({ action: 'review', owner_ids: [f.owner.userid] });
+        }, '<p>需要控制上线风险</p>');
+      },
+    );
+
+    test(
+      localizedTitle(
         'PJ-AUTO-020 多轮方案评审查看对应版本快照',
         'PJ-AUTO-020 review each solution version from the multi-round timeline',
       ),
