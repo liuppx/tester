@@ -44,6 +44,30 @@ class ServiceContractTests(unittest.TestCase):
                     "--config", str(config)], env=dict(os.environ, **overrides), capture_output=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux cron passes the lock via /proc/self/fd")
+    def test_stop_reuses_only_the_inherited_tester_run_lock(self):
+        import fcntl
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = root / "runtime.json"
+            config.write_text("{}")
+            lock = root / "run.lock"
+            env = dict(os.environ, TESTER_PID_FILE=str(root / "control.pid"),
+                       TESTER_LOCK_FILE=str(lock))
+            with lock.open("a") as owner, lock.open("a") as separate, (root / "other.lock").open("a") as other:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for source, expected in ((owner, 0), (separate, 3), (other, 3)):
+                    fd = source.fileno()
+                    result = subprocess.run(
+                        ["bash", "-c", 'exec bash "$1" stop --config "$2" 8>&"$3"',
+                         "upgrade", str(ROOT / "scripts/starter.sh"), str(config), str(fd)],
+                        env=env, pass_fds=(fd,), capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                # The upgrade still owns the lock after the stop hook exits.
+                with lock.open("a") as contender, self.assertRaises(BlockingIOError):
+                    fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_unknown_case_is_rejected_before_any_command(self):
         with patch.object(self.runtime, "run_command") as command:
             with self.assertRaises(ValueError):

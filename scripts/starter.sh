@@ -72,7 +72,11 @@ umask 077
 mkdir -p "$(dirname "$pidfile")"
 if [[ "$action" != start ]]; then
     mkdir -p "$(dirname "$run_lock")"
-    exec 8>>"$run_lock"
+    # Linux cron passes the run lock on fd 8. Reopening the same file would
+    # conflict with the parent. Always take the lock, even on an inherited fd.
+    if [[ ! /proc/self/fd/8 -ef "$run_lock" ]]; then
+        exec 8>>"$run_lock"
+    fi
     lock_fd -n 8 || runtime_error "Tester run is active; refusing to stop"
 fi
 lock_dir=$(dirname "$pidfile")

@@ -212,11 +212,22 @@ cd <deployer-checkout>/operator/upgrade
 ./upgrade.sh
 ```
 
-GPU 测试机由宿主机的 `/etc/cron.d/yeying-tester-upgrade` 每 5 分钟检查一次制品。任务先尝试获取 `/run/lock/yeying-tester-full.lock`。测试占用锁时跳过本轮，空闲时调用 Deployer 的 `operator/upgrade/upgrade.sh`。每日全量回归由 Tester 控制服务单独调度。排查自动升级时，依次核对任务定义、实际触发时间和版本比较结果。
+GPU 测试机通过 `/etc/cron.d/yeying-auto-upgrade` 每 5 分钟检查 Deployer 配置的全部服务和静态站点。Tester 控制服务单独调度每日全量回归。两者共用 `TESTER_LOCK_FILE` 指定的运行锁，测试占用时跳过本轮升级，下一轮再检查。
+
+Linux 主机使用 Bash 在文件描述符 8 上持锁，直到 `upgrade.sh` 结束。Tester 停服时核对该描述符和运行锁是否指向同一个文件，并再次执行非阻塞加锁。手动停服也会检查运行锁。以下为默认路径下的系统级 cron 配置。
+
+```cron
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/5 * * * * root cd /root/code/deployer/operator/upgrade && exec 8>>/run/lock/yeying-tester-full.lock && if flock -n 8; then trap 'flock -u 8' EXIT; ./upgrade.sh >/dev/null; else logger -t yeying-auto-upgrade 'Tester lock busy, skipping this cycle'; fi
+```
+
+排查自动升级时，分别检查调度记录、因锁忙跳过的记录和升级结果。
 
 ```bash
-cat /etc/cron.d/yeying-tester-upgrade
+cat /etc/cron.d/yeying-auto-upgrade
 journalctl -u cron --since today --grep='operator/upgrade'
+journalctl -t yeying-auto-upgrade --since today
 tail -n 50 /opt/logs/upgrade.log
 ```
 
