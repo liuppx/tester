@@ -52,7 +52,7 @@ export async function uiLogin(page: Page, email: string, password: string): Prom
   await passwordInput.press('Enter');
 
   // On success the app forwards to the dashboard route.
-  await page.waitForURL(/\/manage\/dashboard/, { timeout: 20_000 });
+  await page.waitForURL(/\/manage\/dashboard/, { timeout: 20_000, waitUntil: 'domcontentloaded' });
 }
 
 /**
