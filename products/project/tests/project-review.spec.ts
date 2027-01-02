@@ -311,7 +311,7 @@ function canonical(value: unknown): string {
   );
 }
 
-async function structuredSolution(f: Fixture) {
+async function structuredSolution(f: Fixture, caseId = 'PJ-AUTO-021') {
   const { review } = await summary(f, f.member);
   const content = await apiGet(
     baseURL!,
@@ -353,7 +353,7 @@ async function structuredSolution(f: Fixture) {
         acceptance_criteria: ['AC-1'],
         expected: '进入首页',
         repository: 'yeying-community/tester',
-        case_id: 'PJ-AUTO-021',
+        case_id: caseId,
       },
     ],
     design_scope: [
@@ -364,6 +364,32 @@ async function structuredSolution(f: Fixture) {
         review_required: true,
       },
     ],
+  };
+}
+
+function signedProposalSubmitter(f: Fixture, ak: string, sk: string) {
+  return (doc: Awaited<ReturnType<typeof structuredSolution>>, rev: number) => {
+    const document = canonical(doc);
+    return signedAgentPost<{
+      created: boolean;
+      gate: {
+        revision: number;
+        proposal_id: number;
+        proposal_sha256: string;
+        reviewer_id: number;
+        status: string;
+      };
+    }>(
+      '/api/project/gates/submit',
+      {
+        task_id: f.taskId,
+        revision: rev,
+        document,
+        sha256: createHash('sha256').update(document).digest('hex'),
+      },
+      ak,
+      sk,
+    );
   };
 }
 
@@ -996,29 +1022,7 @@ test.describe(
           expect(credential.ret, credential.msg).toBe(1);
           const { access_key: ak, secret_key: sk, id } = credential.data;
           try {
-            const submit = (doc: typeof first, rev: number) => {
-              const document = canonical(doc);
-              return signedAgentPost<{
-                created: boolean;
-                gate: {
-                  revision: number;
-                  proposal_id: number;
-                  proposal_sha256: string;
-                  reviewer_id: number;
-                  status: string;
-                };
-              }>(
-                '/api/project/gates/submit',
-                {
-                  task_id: f.taskId,
-                  revision: rev,
-                  document,
-                  sha256: createHash('sha256').update(document).digest('hex'),
-                },
-                ak,
-                sk,
-              );
-            };
+            const submit = signedProposalSubmitter(f, ak, sk);
             const result = await submit(first, revision);
             expect(result.ret, result.msg).toBe(1);
             expect(result.data.created).toBe(true);
@@ -2021,6 +2025,208 @@ test.describe(
           });
           expect((await inbox(f, f.member, 'review')).total).toBe(0);
         });
+      },
+    );
+
+    test(
+      localizedTitle(
+        'PJ-AUTO-028 退回意见逐项回应与人工对照复审',
+        'PJ-AUTO-028 require exact responses to human feedback and review each immutable version',
+      ),
+      async ({ page }, testInfo) => {
+        testInfo.setTimeout(60_000);
+        await withTask(async (f) => {
+          await setHighRisk(f);
+          await nameReviewers(f);
+          const first = await structuredSolution(f, 'PJ-AUTO-028');
+          const credential = await apiPost(
+            baseURL!,
+            '/api/token/create',
+            { name: `pj-auto-028-${randomBytes(6).toString('hex')}`, project_ids: [f.projectId] },
+            f.member.token,
+          );
+          expect(credential.ret, credential.msg).toBe(1);
+          const { access_key: ak, secret_key: sk, id } = credential.data;
+          try {
+            const submit = signedProposalSubmitter(f, ak, sk);
+            const gate = async () => (await summary(f, f.member)).review.gates.solution;
+            const initial = await submit(first, (await gate()).revision);
+            expect(initial.ret, initial.msg).toBe(1);
+            const one = initial.data.gate;
+            await uiLogin(page, f.owner.email, f.owner.password);
+            const row = page.locator('.agent-workbench li').filter({ hasText: f.name });
+            const open = row.getByRole('button', { name: '查看摘要', exact: true });
+            const panel = page.locator('.task-review-summary:visible');
+            const overview = panel.locator('.proposal-overview');
+            const entries = panel.locator(
+              '.gate-row:has(.proposal-overview) .gate-timeline .timeline-item',
+            );
+            const decide = panel.getByRole('button', { name: '记录关卡结论' });
+            const form = page
+              .locator('.ivu-modal-content:visible')
+              .filter({ has: page.locator('.decision-target') });
+            const reason = form.getByLabel('结论与证据');
+            const check = form.locator('.itemized-feedback input[type=checkbox]');
+            const toggle = form.getByText('要求逐项回应', { exact: true });
+            const reject = form.getByRole('button', { name: '确认退回' });
+            const requests = ['请补充停止放量的条件', '是否需要扩大验收范围？'] as const;
+            await open.click();
+            await expect(overview.locator('.impact')).toContainText(first.rollback);
+            await decide.click();
+            await expect(check).toHaveCount(0);
+            await form.getByText('退回', { exact: true }).click();
+            await toggle.click();
+            await expect(check).toBeChecked();
+            await expect(reject).toBeDisabled();
+            await reason.fill(requests[0] + '\n　\n  ' + requests[0]);
+            await expect(form.locator('.feedback-error')).toContainText('第 2 条意见重复');
+            await expect(reject).toBeDisabled();
+            await reason.fill('字'.repeat(501));
+            await expect(form.locator('.feedback-error')).toContainText('第 1 条意见超过 500 字');
+            await expect(reject).toBeDisabled();
+            await form.getByText('通过', { exact: true }).click();
+            await expect(check).toHaveCount(0);
+            await form.getByText('退回', { exact: true }).click();
+            await expect(check).not.toBeChecked();
+            await toggle.click();
+            await form.getByRole('button', { name: '取消' }).click();
+            await expect(form).toHaveCount(0);
+            await decide.click();
+            await form.getByText('退回', { exact: true }).click();
+            await expect(check).not.toBeChecked();
+            await expect(reason).toHaveValue('');
+            await toggle.click();
+            await reason.fill(requests.join('\n'));
+            await expect(check).toBeChecked();
+            await expect(form.locator('.itemized-feedback')).toContainText('2 / 12');
+            await expect(reject).toBeEnabled();
+            await form
+              .locator('form')
+              .last()
+              .screenshot({
+                animations: 'disabled',
+                path: testInfo.outputPath('pj-auto-028-return.png'),
+              });
+            await reject.click();
+            await expect(entries.first().locator('.timeline-evidence')).toHaveText(
+              requests.join('\n'),
+            );
+            const rejected = await gate();
+            const reference = { proposal_id: one.proposal_id, decision_revision: one.revision + 1 };
+            expect(rejected).toMatchObject({
+              status: 'rejected',
+              evidence: requests.join('\n'),
+              revision_request: { ...reference, count: 2 },
+            });
+            const revised = {
+              ...first,
+              rollback: '错误率超过 1% 时停止放量并回滚',
+              revision_note: '明确回滚阈值，保留旧客户端验收范围',
+            };
+            const items = [
+              {
+                request: requests[0],
+                outcome: 'changed',
+                response: '增加 1% 的错误率阈值。',
+                evidence: '回滚方案第一段',
+              },
+              {
+                request: requests[1],
+                outcome: 'retained',
+                response: '本轮只调整登录页灰度，仍按旧客户端登录结果验收。',
+                evidence: '验收标准 AC-1 和测试计划 TEST-1',
+              },
+            ] as const;
+            const second = { ...revised, revision_response: { ...reference, items } };
+            const missing = await submit(revised, rejected.revision);
+            expect(missing.ret).toBe(0);
+            expect(missing.msg).toContain('逐项回应');
+            const changed = {
+              ...second,
+              revision_response: {
+                ...reference,
+                items: [items[0], { ...items[1], request: '替换原意见' }],
+              },
+            };
+            const mismatch = await submit(changed, rejected.revision);
+            expect(mismatch.ret).toBe(0);
+            expect(mismatch.msg).toContain('按原顺序');
+            expect(await gate()).toMatchObject({
+              status: 'rejected',
+              revision: rejected.revision,
+              proposal_id: one.proposal_id,
+            });
+            const result = await submit(second, rejected.revision);
+            expect(result.ret, result.msg).toBe(1);
+            const two = result.data.gate;
+            expect(two.status).toBe('pending');
+            expect(two.proposal_id).not.toBe(one.proposal_id);
+            expect(JSON.stringify((await inbox(f, f.owner, 'review')).items)).not.toContain(
+              items[1].response,
+            );
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await expect(row.locator('.solution-inbox')).toContainText(revised.revision_note);
+            await open.click();
+            const responses = overview.locator('.proposal-responses');
+            await expect(responses.locator('header')).toContainText('已修改 1 条');
+            await expect(responses.locator('header')).toContainText('保留原方案 1 条');
+            await expect(responses.locator('.request span')).toHaveText(['已修改', '保留原方案']);
+            await expect(overview.locator('.feedback:not(.response)')).toHaveCount(0);
+            for (const [index, item] of items.entries()) {
+              const line = responses.locator('li').nth(index);
+              await expect(line.locator('.request')).toContainText(item.request);
+              await expect(line).toContainText(item.response);
+              await expect(line.locator('.basis')).toContainText(item.evidence);
+            }
+            await expect(overview.locator('.changes summary')).toBeVisible();
+            await responses.screenshot({ path: testInfo.outputPath('pj-auto-028-desktop.png') });
+            await page.setViewportSize({ width: 390, height: 844 });
+            await expect(overview.locator('.solution-flow')).toHaveCSS('flex-direction', 'column');
+            for (const block of [responses, overview]) {
+              expect(await block.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+            }
+            await responses.screenshot({ path: testInfo.outputPath('pj-auto-028-mobile.png') });
+            const detail = page.locator('.snapshot-detail:visible');
+            await entries.nth(1).getByRole('button', { name: '查看该版本方案' }).click();
+            await expect(detail.locator('.impact')).toContainText(first.rollback);
+            await expect(detail.locator('.proposal-responses')).toHaveCount(0);
+            await page
+              .locator('.ivu-modal-content:visible')
+              .filter({ has: detail })
+              .locator('.ivu-modal-close')
+              .click();
+            await expect(detail).toHaveCount(0);
+            await decide.click();
+            await expect(form.locator('.proposal-responses .request span')).toHaveText([
+              '已修改',
+              '保留原方案',
+            ]);
+            await expect(reason).toHaveValue('');
+            await form.getByText('通过', { exact: true }).click();
+            await reason.fill('已核对回滚阈值，同意保留验收范围');
+            await form.getByRole('button', { name: '确认通过' }).click();
+            await expect(entries.first().locator('.timeline-heading strong')).toHaveText(
+              '评审通过',
+            );
+            await expect(entries).toHaveCount(4);
+            const approved = await gate();
+            expect(approved).toMatchObject({
+              status: 'approved',
+              decided_by: f.owner.userid,
+              proposal_id: two.proposal_id,
+            });
+            expect(approved).not.toHaveProperty('revision_request');
+            await entries.nth(1).getByRole('button', { name: '查看该版本方案' }).click();
+            await expect(detail.locator('.proposal-responses .retained').last()).toHaveText(
+              '保留原方案',
+            );
+            await detail.locator('.snapshot-source summary').click();
+            expect(JSON.parse(await detail.locator('pre').innerText())).toEqual(second);
+          } finally {
+            const removed = await apiPost(baseURL!, '/api/token/delete', { id }, f.member.token);
+            expect(removed.ret, removed.msg).toBe(1);
+          }
+        }, '<p>需要控制上线风险</p>');
       },
     );
 
