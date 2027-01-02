@@ -708,6 +708,30 @@ class LocalSourceModeTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["env"]["HTTP_PROXY"], "socks5h://127.0.0.1:1080")
             self.assertEqual(run.call_args.kwargs["env"]["ALL_PROXY"], "socks5h://127.0.0.1:1080")
 
+    def test_source_build_cache_requires_the_actual_service_artifact(self):
+        manager = load_manager()
+        for project, output in (("node", "dist/server.js"), ("warehouse", "bin/warehouse"),
+                                ("router", "build/router"), ("project", "public/manifest.json")):
+            with self.subTest(project=project), tempfile.TemporaryDirectory() as folder:
+                repo = Path(folder)
+                artifact = repo / output
+                artifact.parent.mkdir()
+                stamps = repo / "stamps"
+                with mock.patch.object(manager, "git", return_value="a" * 40), \
+                     mock.patch.object(manager.subprocess, "run") as build:
+                    build.side_effect = lambda *args, **kwargs: artifact.touch()
+                    manager.build_for(project, repo, stamps, {})
+                    manager.build_for(project, repo, stamps, {})
+                    self.assertEqual(build.call_count, 1)
+                    artifact.unlink()
+                    build.side_effect = None
+                    with self.assertRaisesRegex(RuntimeError, "did not produce"):
+                        manager.build_for(project, repo, stamps, {})
+                    self.assertEqual(list(stamps.iterdir()), [])
+                    build.side_effect = lambda *args, **kwargs: artifact.touch()
+                    manager.build_for(project, repo, stamps, {})
+                    self.assertEqual(build.call_count, 3)
+
     def test_go_build_disables_worktree_vcs_stamp_only(self):
         source = (ROOT / "scripts/local-source-services.py").read_text()
         self.assertIn('"router": ["go", "build", "-buildvcs=false"', source)

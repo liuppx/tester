@@ -1484,24 +1484,35 @@ def prepare_dependencies(project: str, repo: Path, services: list[str], runtime:
 def build_for(project: str, repo: Path, stamps: Path, env: dict[str, str]) -> None:
     sha = git(repo, "rev-parse", "HEAD") or "unknown"
     stamp = stamps / f"{project}-{sha}-local-{BUILD_CACHE_SCHEMA}"
-    manifest = repo / "public/manifest.json"
-    if stamp.exists() and (project != "project" or manifest.is_file()):
+    outputs = {
+        "router": "build/router",
+        "warehouse": "bin/warehouse",
+        "node": "dist/server.js",
+        "project": "public/manifest.json",
+    }
+    if project not in outputs:
         return
+    output = repo / outputs[project]
+    if stamp.is_file() and output.is_file():
+        return
+    # A fresh worktree can have the same SHA as a previously removed one.
+    # Do not let a partially failed rebuild inherit its success marker.
+    stamp.unlink(missing_ok=True)
     commands = {
         "router": ["go", "build", "-buildvcs=false", "-o", "build/router", "./cmd/router"],
         "warehouse": ["go", "build", "-buildvcs=false", "-o", "bin/warehouse", "./cmd/warehouse"],
         "node": ["npm", "run", "build"],
         "project": ["node_modules/.bin/vite", "build", "--", "fromcmd"],
     }
-    command = commands.get(project)
-    if command and project == "node":
+    command = commands[project]
+    if project == "node":
         npm_env = dict(env)
         npm_env["NPM_CONFIG_REGISTRY"] = "https://registry.npmmirror.com"
         subprocess.run(command, cwd=repo, env=npm_env, check=True)
-    elif command:
+    else:
         subprocess.run(command, cwd=repo, env=env, check=True)
-    if project == "project" and not manifest.is_file():
-        raise RuntimeError("Project frontend build did not produce public/manifest.json")
+    if not output.is_file():
+        raise RuntimeError(f"{project} build did not produce {outputs[project]}")
     stamps.mkdir(parents=True, exist_ok=True)
     stamp.write_text("built\n", encoding="utf-8")
 
