@@ -191,12 +191,17 @@ def published_card(stamp: str, report_url: str,
             **{status: link(counts[status], f'p:{project}', f's:{status}')
                for status in STATUSES},
         })
-    result = '通过' if totals['failed'] == 0 else '有失败'
+    if totals['failed']:
+        result, color = '有失败', 'red'
+    elif totals['skipped']:
+        result, color = '已执行用例通过，存在跳过项，覆盖不完整', 'orange'
+    else:
+        result, color = '全部通过', 'green'
     return {
         'schema': '2.0',
         'config': {'width_mode': 'fill'},
         'header': {
-            'template': 'green' if totals['failed'] == 0 else 'red',
+            'template': color,
             'title': {'tag': 'plain_text', 'content': 'Tester 测试环境报告'},
         },
         'body': {'elements': [

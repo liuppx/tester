@@ -35,6 +35,37 @@ async function localOnly(context: BrowserContext) {
   );
 }
 
+// Keep failures local to these four cases. A shared setup failure would prevent
+// unrelated products from running in a full batch.
+const officeEnabled = process.env.PROJECT_ONLYOFFICE_E2E === '1';
+const managedSourceRun =
+  process.env.TESTER_SCHEDULED_FULL === '1' && process.env.TESTER_LOCAL_SOURCE_MODE === '1';
+
+async function checkOffice(context: BrowserContext) {
+  if (!officeEnabled) {
+    throw new Error(
+      '[ONLYOFFICE environment] Set PROJECT_ONLYOFFICE_E2E=1 for managed Project runs',
+    );
+  }
+  const url = process.env.PROJECT_ONLYOFFICE_URL || 'http://127.0.0.1:18088';
+  if (!/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/?$/.test(url)) {
+    throw new Error('[ONLYOFFICE environment] PROJECT_ONLYOFFICE_URL must be a local origin');
+  }
+  const options = { maxRedirects: 0, timeout: 5000 };
+  const health = await context.request
+    .get(new URL('/healthcheck', url).href, options)
+    .catch(() => null);
+  if (!health?.ok() || (await health.text()).trim() !== 'true') {
+    throw new Error('[ONLYOFFICE environment] Document Server healthcheck failed');
+  }
+  const api = await context.request
+    .get(new URL('/web-apps/apps/api/documents/api.js', url).href, options)
+    .catch(() => null);
+  if (!api?.ok() || !(await api.text()).includes('window.DocsAPI')) {
+    throw new Error('[ONLYOFFICE environment] Editor API is unavailable');
+  }
+}
+
 async function checkWarehouse(context: BrowserContext) {
   const endpoint = process.env.WAREHOUSE_ADMIN_URL;
   if (!endpoint || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(endpoint)) {
@@ -51,12 +82,21 @@ async function checkWarehouse(context: BrowserContext) {
 
 async function openEditor(page: Page, path: string) {
   const events = new Set<string>();
-  let socketOpened = false;
+  let phase = 'waiting for the editor script';
+  page.on('response', (response) => {
+    // Keep signed URLs and IDs out of failure messages.
+    const path = new URL(response.url()).pathname;
+    if (path.endsWith('/documents/api.js'))
+      phase = 'waiting after editor script HTTP ' + response.status();
+    if (path.endsWith('/file/office/token'))
+      phase = 'waiting after editor token HTTP ' + response.status();
+  });
   page.on('pageerror', (error) => {
     if (error.stack?.includes('ColorPaletteExt')) events.add('ColorPaletteExt');
   });
   page.on('websocket', (socket) => {
-    if (new URL(socket.url()).pathname.includes('/doc/')) socketOpened = true;
+    if (new URL(socket.url()).pathname.includes('/doc/'))
+      phase = 'waiting for document after socket opened';
   });
   let errorCode: number | undefined;
   await page.exposeFunction('observeOfficeEvent', (event: string, code?: number) => {
@@ -94,7 +134,7 @@ async function openEditor(page: Page, path: string) {
     if (events.has('ColorPaletteExt')) return 'ColorPaletteExt initialization failed';
     if (events.has('onError')) return 'editor error ' + (errorCode ?? 'unknown');
     if (events.has('onDocumentReady')) return 'ready';
-    return socketOpened ? 'waiting for document' : 'waiting for connection';
+    return phase;
   };
   await expect.poll(editorStatus, { timeout: 45_000 }).not.toMatch(/^waiting/);
   expect(editorStatus()).toBe('ready');
@@ -181,12 +221,9 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
 }
 
 test.describe('Project ONLYOFFICE', () => {
-  // The default project stack does not provision an Office instance.
+  // Developers can opt out locally. Managed source batches require real Office evidence.
   // eslint-disable-next-line playwright/no-skipped-test
-  test.skip(
-    process.env.PROJECT_ONLYOFFICE_E2E !== '1',
-    'Requires a dedicated local Office environment',
-  );
+  test.skip(!officeEnabled && !managedSourceRun, 'Requires a dedicated local Office environment');
   for (const format of formats) {
     const collaborative = format.id === 'PJ-OFFICE-004';
     test(
@@ -200,6 +237,7 @@ test.describe('Project ONLYOFFICE', () => {
           throw new Error('Set PROJECT_BASE_URL to a disposable loopback Project');
         }
         await localOnly(context);
+        await checkOffice(context);
         await checkWarehouse(context);
         const user = await seedUiSession(page, baseURL);
         const marker = 'Office' + randomBytes(6).toString('hex');
@@ -229,10 +267,13 @@ test.describe('Project ONLYOFFICE', () => {
             peerContext = await browser.newContext({ baseURL, viewport, serviceWorkers: 'block' });
             peerPage = await shareWithPeer(peerContext, baseURL, id, user.token);
           }
-          const state = await openEditor(page, path);
+          // Keep the signed-in dashboard open while closing the document tab,
+          // as in the file cabinet. Only closing the last editor triggers a save.
+          const editor = await context.newPage();
+          const state = await openEditor(editor, path);
           const peerState = peerPage && (await openEditor(peerPage, path));
-          await edit(page, state, format.type, marker);
-          await page.close();
+          await edit(editor, state, format.type, marker);
+          await editor.close();
           if (peerPage && peerState) {
             markers.push(await finishCoedit(peerPage, peerState, history, before));
           }

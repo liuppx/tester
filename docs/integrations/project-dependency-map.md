@@ -112,17 +112,17 @@ Project 源码批次在已有 PostgreSQL 和 MySQL 上创建临时数据库，�
 
 `PJ-OFFICE-001` 至 `004` 使用真实的 Project Web、API、MySQL、Redis、Warehouse S3 和 ONLYOFFICE Docs。文档服务需要能通过 `host.docker.internal` 下载文件并回调 Project 的本轮端口，Project 也需能下载文档服务返回的文件。两端配置相同的 Office 专用密钥，浏览器不读取密钥。请使用隔离数据库、独立端口和临时 S3 前缀。
 
-先在 Deployer 的 `middleware/onlyoffice` 下运行 `./status.sh`，确认字体初始化完成且编辑器脚本版本正确。Tester 的依赖预检只检查端口连通性，默认探测 18088。其他端口可通过 `PROJECT_ONLYOFFICE_URL` 指定回环地址，测试页面仍按 Project 的实际设置加载文档服务。若仅使用同源代理，浏览器通过 Project 域下的 `/office/` 加载编辑器。
+Linux Docker Bridge 环境按[回调接入手册](../operations/onlyoffice/README.md)配置容器到回环 Project 的通路。先在 Deployer 的 `middleware/onlyoffice` 下运行 `./status.sh`，确认字体初始化完成且编辑器脚本版本正确。Tester 的依赖预检只检查端口连通性，默认探测 18088。其他端口可通过 `PROJECT_ONLYOFFICE_URL` 指定回环地址，测试页面仍按 Project 的实际设置加载文档服务。若仅使用同源代理，浏览器通过 Project 域下的 `/office/` 加载编辑器。
 
 在[本地源码模式](../operations/local-source-mode.md)下，启动服务前设置 `PROJECT_ONLYOFFICE_E2E=1`，让启动器注入本轮下载和回调地址，运行器自动提供 `PROJECT_BASE_URL` 与 `WAREHOUSE_ADMIN_URL`。后者是 Warehouse 的 S3 监听地址，沿用 Tester 的配置名称。它与暴露授权接口的 `WAREHOUSE_WEBDAV_URL` 是两个端口。
 
-也可以在已准备隔离服务、Chromium 和 Python 3 的 Tester 根目录只执行这四条用例。下方端口是示例，需改为本批次实际值。直接运行 Playwright 不负责创建或清理服务，也不会启动后台签名探测，请先确认 Project 使用同一批次的 Warehouse。
+也可以在已准备隔离服务、Chromium 和 Python 3 的 Tester 根目录只执行这四条用例。在部署包中执行时，先设置 `export PLAYWRIGHT_BROWSERS_PATH="$PWD/browsers"`，并按环境设置 Node 的路径。下方端口是示例，需改为本批次实际值。直接运行 Playwright 不负责创建或清理服务，也不会启动后台签名探测，请先确认 Project 使用同一批次的 Warehouse。
 
 ```bash
 PROJECT_BASE_URL=http://127.0.0.1:12222 WAREHOUSE_ADMIN_URL=http://127.0.0.1:16066 \
   PROJECT_ONLYOFFICE_E2E=1 \
-  ./node_modules/.bin/playwright test --config=products/project/playwright.config.ts \
-  onlyoffice.spec.ts --workers=1 --retries=0
+  bash scripts/browser-runtime.sh node node_modules/@playwright/test/cli.js test --config=playwright.safe.config.ts --project=project \
+  onlyoffice.spec.ts --workers=1 --retries=0 --repeat-each=3
 ```
 
-未设置 `PROJECT_ONLYOFFICE_E2E=1` 时这四项跳过，不计入验收。开启后服务不可达、回调没有落盘、文件内容不匹配或历史预览失败均判失败。浏览器只放行本机请求，不模拟编辑器、回调或存储。用例创建临时账号，通过 API 新建文档，在界面编辑后独立下载并解包核对。结束后调用文件删除接口，临时账号、回收站和测试数据由本轮隔离环境统一回收。
+开发机直接运行时若未设置 `PROJECT_ONLYOFFICE_E2E=1`，这四项跳过。受管本地源码批次缺少开关、健康检查失败或编辑器脚本不可用时，相关用例记录为环境异常，其他项目继续执行。开启后服务不可达、回调没有落盘、文件内容不匹配或历史预览失败均判失败。浏览器只放行本机请求，不模拟编辑器、回调或存储。用例创建临时账号，通过 API 新建文档，在界面编辑后独立下载并解包核对。结束后调用文件删除接口，临时账号、回收站和测试数据由本轮隔离环境统一回收。

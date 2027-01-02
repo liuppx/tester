@@ -22,8 +22,16 @@ function selection() {
 }
 
 function previousProjectRun(project) {
-  const info = statusData?.projects?.[project];
-  return info?.last || overviewData?.history?.find((item) => item.project === project);
+  const info = project === "__full__" ? statusData?.full : statusData?.projects?.[project];
+  return info?.last?.results?.[project] || info?.last || overviewData?.history?.find((item) => item.project === project);
+}
+
+function displayResult(run) {
+  const status = run.result || run.status;
+  const incomplete = status === "passed" && Number(run.counts?.skipped ?? run.skipped) > 0;
+  const state = incomplete ? "incomplete" : status;
+  const labels = { passed: "通过", incomplete: "有跳过项", failed: "失败", pending: "等待测试" };
+  return { label: labels[state] || "运行异常", state };
 }
 
 function selectedBusy() {
@@ -56,9 +64,9 @@ function updateSelection() {
   }
 
   if (current.full) {
-    const lastRun = statusData?.full?.last || overviewData?.history?.find((item) => item.project === "__full__");
+    const lastRun = previousProjectRun("__full__");
     selectedStatus.textContent = lastRun
-      ? `全量测试上次运行：${lastRun.result || lastRun.status || "结果未知"} · ${lastRun.finished_at || "时间未知"}`
+      ? `全量测试上次运行：${displayResult(lastRun).label} · ${lastRun.finished_at || "时间未知"}`
       : "全量测试会运行安全配置中的全部项目。";
     return;
   }
@@ -66,7 +74,7 @@ function updateSelection() {
   selectedStatus.textContent = `${current.projects.length} 个项目将组成一个测试批次。`;
   if (hasHistory && current.projects.length === 1) {
     const lastRun = previousProjectRun(current.projects[0]);
-    selectedStatus.textContent = `上次运行：${lastRun.result || lastRun.status || "结果未知"} · ${lastRun.finished_at || "时间未知"}`;
+    selectedStatus.textContent = `上次运行：${displayResult(lastRun).label} · ${lastRun.finished_at || "时间未知"}`;
   }
 }
 
@@ -90,22 +98,23 @@ function renderQuality(data) {
   }
 
   const passedRun = full.last?.status === "passed";
-  state.textContent = passedRun ? "全量测试通过" : "全量测试未通过";
-  state.dataset.result = passedRun ? "passed" : "failed";
+  const incomplete = passedRun && skipped > 0;
+  state.textContent = incomplete ? "全量测试有跳过项" : passedRun ? "全量测试通过" : "全量测试未通过";
+  state.dataset.result = incomplete ? "incomplete" : passedRun ? "passed" : "failed";
   document.querySelector("#quality-summary").textContent =
     `${passed}/${total} 项通过 · ${failed} 项失败 · ${skipped} 项跳过 · ${full.last?.finished_at || "时间未知"}`;
-  document.querySelector("#quality-score").textContent = `${Math.round((passed * 100) / total)}%`;
+  const percent = Math.round((passed * 100) / total);
+  document.querySelector("#quality-score").textContent = passed < total && percent === 100 ? "<100%" : `${percent}%`;
 
   const report = overviewData?.history?.find((item) => item.project === "__full__")?.report;
   latestReport.hidden = !report;
   if (report) latestReport.href = report;
 }
 
-function projectStatusLabel(item) {
+function projectStatusLabel(name, item) {
   if (item.busy) return { label: item.busy, state: "busy" };
-  const result = item.status || "pending";
-  const labels = { passed: "通过", failed: "失败", pending: "等待测试" };
-  return { label: labels[result] || "运行失败", state: result };
+  const latest = previousProjectRun(name) || { status: item.status || "pending" };
+  return displayResult(latest);
 }
 
 function renderProjects(data) {
@@ -119,14 +128,14 @@ function renderProjects(data) {
     const title = document.createElement("strong");
     title.textContent = name;
 
-    const status = projectStatusLabel(item);
+    const status = projectStatusLabel(name, item);
     const badge = document.createElement("span");
     badge.className = `status status-${status.state}`;
     badge.textContent = status.label;
 
     const detail = document.createElement("span");
     detail.className = "project-detail muted";
-    detail.textContent = item.last?.finished_at || "暂无运行记录";
+    detail.textContent = previousProjectRun(name)?.finished_at || "暂无运行记录";
 
     row.append(title, detail, badge);
     grid.append(row);
@@ -212,7 +221,7 @@ function renderHistory(history) {
     title.textContent = item.project === "__full__" ? "全量测试" : item.project;
     const meta = document.createElement("span");
     meta.className = "muted";
-    meta.textContent = `${item.status || item.result || "结果未知"} · ${item.finished_at || "时间未知"}`;
+    meta.textContent = `${displayResult(item).label} · ${item.finished_at || "时间未知"}`;
     details.append(title, meta);
     row.append(details);
 

@@ -1,0 +1,9 @@
+services:
+  onlyoffice:
+    environment:
+      PLUGINS_ENABLED: "false"
+    extra_hosts: !override
+      - "host.docker.internal:127.0.0.1"
+    volumes:
+      - ./private/relay:/run/tester-project:ro
+      - ./project-callback.conf:/etc/nginx/conf.d/project-callback.conf:ro

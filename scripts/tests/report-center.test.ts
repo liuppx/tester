@@ -40,10 +40,10 @@ test('report center keeps filters and distinguishes historical, missing and rest
       ...item,
       run,
       report: `/report/projects/${item.project}/runs/${run}/index.html`,
-      status: 'failed',
+      status: item.project === 'project' ? 'failed' : 'passed',
       passed: 140,
-      failed: 12,
-      skipped: 3,
+      failed: item.project === 'project' ? 12 : 0,
+      skipped: item.project === 'router' ? 3 : 0,
     }));
     await page.route('**/*', (route) => {
       const path = new URL(route.request().url()).pathname;
@@ -67,6 +67,9 @@ test('report center keeps filters and distinguishes historical, missing and rest
       '历史报告',
       '采集失败',
     ]);
+    assert.equal(await page.locator('#passed-count').textContent(), '2');
+    assert.equal(await page.locator('#other-count').textContent(), '1');
+    assert.equal(await page.locator('.result-state-other').textContent(), '有跳过项');
     assert.equal(await page.locator('.report-video').count(), 1);
     assert.equal(requests, 0);
     await page.locator('.report-video').click();
@@ -97,8 +100,53 @@ test('report center keeps filters and distinguishes historical, missing and rest
       await badges.first().evaluate((link) => (link as HTMLAnchorElement).href),
     );
     assert.equal(reset.searchParams.get('from'), '/report/');
+    await page.locator('#status-filter').selectOption('other', { force: true });
+    assert.deepEqual(await badges.allTextContents(), ['采集失败']);
+    await page.locator('#status-filter').selectOption('passed', { force: true });
+    assert.deepEqual(await badges.allTextContents(), ['未采集', '历史报告']);
   } finally {
     await browser.close();
     rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('console distinguishes partial coverage from a passing batch and a failed sibling', async () => {
+  assert.equal(process.env.TESTER_CPU_BROWSER, '1', 'Run with scripts/browser-runtime.sh');
+  const browser = await chromium.launch(cpuBrowserLaunchOptions());
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    const results = {
+      project: { result: 'passed', counts: { skipped: 4 } },
+      wallet: { result: 'failed', counts: { skipped: 0 } },
+    };
+    const last = { result: 'failed', results };
+    await page.route('**/*', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ path: 'web/dist/index.html' });
+      if (path.startsWith('/assets/')) return route.fulfill({ path: 'web/dist' + path });
+      if (path === '/api/auth/status') return route.fulfill({ json: { authenticated: true } });
+      if (path === '/api/status') {
+        return route.fulfill({ json: { projects: { project: { last }, wallet: { last } } } });
+      }
+      if (path === '/api/overview') {
+        const full = {
+          last: { status: 'passed' },
+          summary: { passed: 999, total: 1000, failed: 0, skipped: 1 },
+        };
+        return route.fulfill({ json: { full } });
+      }
+      return route.abort();
+    });
+    await page.goto('https://report.invalid/');
+    await page.locator('#quality-state[data-result="incomplete"]').waitFor({ timeout: 5_000 });
+    assert.equal(await page.locator('#quality-score').textContent(), '<100%');
+    assert.deepEqual(await page.locator('#project-grid .status').allTextContents(), [
+      '有跳过项',
+      '失败',
+    ]);
+    await page.locator('input[data-project="project"]').check();
+    assert.match(await page.locator('#selected-status').innerText(), /有跳过项/);
+  } finally {
+    await browser.close();
   }
 });

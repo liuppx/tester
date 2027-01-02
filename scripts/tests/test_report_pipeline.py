@@ -90,6 +90,24 @@ class NotificationTests(unittest.TestCase):
         self.assertIn('/report/share#id=share&token=secret', rows[1]['skipped'])
         self.assertNotIn('/report/runs/', rows[0]['failed'])
 
+    def test_coverage_warning_is_distinct_from_failed_and_fully_passed_runs(self):
+        self.assertEqual(self.card()['card']['header']['template'], 'red')
+        passing = JUNIT.replace('<failure/>', '')
+        (self.root / STAMP / 'junit.xml').write_text(passing)
+        self.data.update(passed=2, failed=0)
+        self.write_summary()
+        card = self.card()['card']
+        self.assertEqual(card['header']['template'], 'orange')
+        self.assertIn('覆盖不完整', card['body']['elements'][0]['content'])
+        (self.root / STAMP / 'junit.xml').write_text(passing.replace('<skipped/>', ''))
+        self.data.update(passed=3, skipped=0)
+        self.write_summary()
+        self.assertEqual(self.card()['card']['header']['template'], 'green')
+
+    def test_document_service_error_is_a_dependency_failure(self):
+        case = ET.fromstring('<testcase><failure>Error: [ONLYOFFICE environment] Editor API is unavailable</failure></testcase>')
+        self.assertEqual(project_report.failure_hint(case)[0], '环境或依赖异常')
+
     def test_single_project_uses_project_scoped_share_path(self):
         self.data['project'] = 'chat'
         self.write_summary()

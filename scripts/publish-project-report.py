@@ -330,7 +330,7 @@ def failure_hint(case: ET.Element) -> tuple[str, str]:
     location = frame[1] if frame else ''
     # Ignore source excerpts after the first stack frame.
     head = text[:frame.start() if frame else 1600]
-    if re.search(r'ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_CONNECTION_REFUSED|ENOSPC|Executable doesn.t exist', head):
+    if re.search(r'\[ONLYOFFICE environment\]|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_CONNECTION_REFUSED|ENOSPC|Executable doesn.t exist', head):
         return '环境或依赖异常', location
     if re.search(r'strict mode violation|TimeoutError: locator\.|expect\(locator\)|waiting for getByRole', head):
         return '定位器与页面行为待核对', location

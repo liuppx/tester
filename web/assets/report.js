@@ -38,7 +38,9 @@ function projectName(value) {
   return projectNames[value] || value || '未知项目';
 }
 
-function statusKind(value) {
+function statusKind(item) {
+  const value = item.status;
+  if (value === 'passed' && Number(item.skipped) > 0) return 'other';
   if (value === 'passed') return 'passed';
   if (value === 'failed') return 'failed';
   return 'other';
@@ -63,9 +65,9 @@ function formatDate(value) {
 }
 
 function updateSummary() {
-  const passed = reports.filter((item) => statusKind(item.status) === 'passed').length;
-  const failed = reports.filter((item) => statusKind(item.status) === 'failed').length;
-  const other = reports.filter((item) => statusKind(item.status) === 'other').length;
+  const passed = reports.filter((item) => statusKind(item) === 'passed').length;
+  const failed = reports.filter((item) => statusKind(item) === 'failed').length;
+  const other = reports.filter((item) => statusKind(item) === 'other').length;
   document.querySelector('#total-count').textContent = String(reports.length);
   document.querySelector('#passed-count').textContent = String(passed);
   document.querySelector('#failed-count').textContent = String(failed);
@@ -180,9 +182,9 @@ function renderReport(item) {
   addCount(counts, '跳过', item.skipped, 'skipped');
 
   const state = document.createElement('span');
-  const kind = statusKind(item.status);
+  const kind = statusKind(item);
   state.className = `result-state result-state-${kind}`;
-  state.textContent = statusName(item.status);
+  state.textContent = item.status === 'passed' && kind === 'other' ? '有跳过项' : statusName(item.status);
 
   row.append(project, time, counts, state);
   if (typeof item.report === 'string' && item.report.startsWith('/report/')) {
@@ -241,11 +243,7 @@ function render() {
   const status = statusFilter.value;
   const visibleReports = reports.filter((item) => {
     const matchesProject = !project || item.project === project;
-    const matchesStatus =
-      !status ||
-      (status === 'other'
-        ? statusKind(item.status) === 'other'
-        : statusKind(item.status) === status);
+    const matchesStatus = !status || statusKind(item) === status;
     const searchable = `${projectName(item.project)} ${item.project} ${item.run} ${formatDate(item.finished_at)}`;
     const matchesQuery = !query || searchable.toLocaleLowerCase('zh-CN').includes(query);
     return matchesProject && matchesStatus && matchesQuery;

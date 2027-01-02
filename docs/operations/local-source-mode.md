@@ -105,7 +105,7 @@ Project 的 Vite 构建生成 `public/manifest.json`，供 Laravel 加载界面�
 
 每个 Project 源码批次都使用配套 Warehouse。启动器通过本轮 Warehouse 的临时账号签发目录凭据，向 Project 后端注入 `FILE_STORAGE_DISK=s3`、`S3_BUCKET=services`、随机的 `S3_PREFIX=project/e2e-<随机后缀>` 和路径式 S3 地址。启动后用 Project 的 `PersistentStorage` 写入一个随机探测对象，核对大小、正文、目录和删除结果。任一环节失败即中止批次，SDK 原始错误不进入报告。共享 Warehouse 配置和旧对象保持不变。
 
-默认跳过四项在线文档用例。若要启用，请先按[Project 在线文档](../integrations/project-dependency-map.md#project-在线文档)准备独立的 ONLYOFFICE Docs，再在启动批次前设置 `PROJECT_ONLYOFFICE_E2E=1`。该服务由部署方维护，测试结束时不会随临时产品进程停止。
+开发机手动运行 Playwright 时可跳过四项在线文档用例。受管源码批次要求执行这四项。先按[Linux 测试机接入手册](onlyoffice/README.md)准备独立的 ONLYOFFICE Docs，再在启动批次前设置 `PROJECT_ONLYOFFICE_E2E=1`。该服务由部署方维护，测试结束时不会随临时产品进程停止。
 
 ### Project 的真实 AI 项目生成
 

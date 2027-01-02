@@ -89,6 +89,7 @@ a:hover { color: var(--mint); text-decoration: underline; text-underline-offset:
 .quality-copy { max-width: 760px; }
 .quality-copy h2 { margin-bottom: 8px; font-size: clamp(23px, 3vw, 31px); }
 .quality-copy h2[data-result="passed"] { color: var(--mint); }
+.quality-copy h2[data-result="incomplete"] { color: var(--amber); }
 .quality-copy h2[data-result="failed"] { color: var(--red); }
 .quality-copy .muted { color: #c0d0d3; }
 .text-link { display: inline-block; margin-top: 13px; font-size: 13px; font-weight: 700; }
@@ -159,7 +160,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .status { flex: 0 0 auto; min-width: 63px; padding: 3px 7px; text-align: center; font-size: 11px; }
 .status-passed { background: #1d413b; color: var(--mint); }
 .status-failed, .status-deploy_or_runner_failed { background: #4a302f; color: var(--red); }
-.status-pending, .status-busy { background: #403a2d; color: var(--amber); }
+.status-incomplete, .status-pending, .status-busy { background: #403a2d; color: var(--amber); }
 
 .lower-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 16px; margin-top: 30px; }
 .history-panel, .admin-panel { min-width: 0; }
